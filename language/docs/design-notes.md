@@ -4594,21 +4594,28 @@ listed at the end.
   - **A time table of partitions** (LN-2344) runs as on the VM: an event
     task waits for a window of its partition with room for its budget;
     periodic releases already fall in theirs (L1408).
+  - **Values on connections** of any kind: characters, nullable values,
+    and records holding arrays and text, kept by their layout and
+    watched as the VM writes them (`{1, 2, 3}`, text as its characters
+    in use, `null`).
   - Not run yet, refused with L1430 (LN-2343): programs joined by links,
-    and a connection holding an array, text, character or nullable
-    value.
+    a channel of nullable items, and a watched value of more than 1,024
+    elements (the kernel writes each element by unrolled code).
 - **On an FPGA** (13.12), `lane fpga` with no `--top` builds a
   program's periodic and event tasks, interrupts and health step as one
   module:
   each task a process
   started by its release, shared values as registers that follow
   logical execution time, channels as FIFOs, budgets as tick counters
-  that stop an overrunning job; its tests match the VM's runs.
+  that stop an overrunning job; its tests match the VM's runs. A program
+  with a time table of partitions is refused (L1209, LN-2253): the
+  circuit has no windows, and building it as if it ran by priorities
+  alone would not be the program.
 
 Not built yet: preemption by priority on a target (LN-2340), with each
 job's budget its execution time; Taster's coverage of the coupling
-(5.3); a window's end enforced by a target's timer; an event task's wait for
-its window in `lane timing`'s response times (LN-2253); and multicore (3.9),
+(5.3); a window's end enforced by a target's timer; time tables on an
+FPGA (LN-2253); and multicore (3.9),
 with data placed per core, cross-core communication only through
 deterministic channels, and interference analysis inputs for AMC 20-193
 / AC 20-193.
@@ -5153,9 +5160,10 @@ function on the shared IR (13.11), for one simple core:
   the window's length is L1432, reported as L0873 is. An ARINC 653
   integrator makes the same check by hand, or with a tool, when sizing
   each partition's windows; AUTOSAR's timing tools do it per time
-  frame. The tasks' response times still come from priorities alone:
-  an event task's wait for its partition's window is not in them yet
-  (LN-2253).
+  frame. An event task's response, which counts from its release as its
+  deadline does, is shown beside its response from the arrival of what
+  released it, adding the longest wait for a window of its partition
+  with room for its budget (`from arrival`, LN-2253, LN-2349).
 
 ```
 $ lane timing idle_speed.lane

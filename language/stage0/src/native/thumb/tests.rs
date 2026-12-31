@@ -37,7 +37,7 @@ fn python_with(module: &'static str) -> Option<Vec<String>> {
     None
 }
 
-fn unicorn() -> Option<&'static Vec<String>> {
+pub(crate) fn unicorn() -> Option<&'static Vec<String>> {
     static P: OnceLock<Option<Vec<String>>> = OnceLock::new();
     P.get_or_init(|| python_with("unicorn")).as_ref()
 }

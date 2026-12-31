@@ -94,7 +94,7 @@ sits in the section where it was registered, whatever its ID):
 | Prover phase 3, part 2 | 2270-2274 | 2 | 0 | 0 | 2 | 0 | 0 | 1 | 5 |
 | Native kernel build | 2240-2253 | 0 | 11 | 0 | 3 | 0 | 0 | 0 | 14 |
 | Test and fuzz hygiene build, 2026-12-30 | 2300-2308 | 1 | 0 | 0 | 7 | 1 | 0 | 0 | 9 |
-| Kernel round 3 build, 2026-12-31 | 2340-2359 | 1 | 8 | 0 | 3 | 0 | 0 | 1 | 13 |
+| Kernel round 3 build, 2026-12-31 | 2340-2359 | 0 | 9 | 0 | 4 | 0 | 0 | 1 | 14 |
 | **Total** | | **384** | **166** | **107** | **576** | **10** | **1** | **8** | **1252** |
 
 Duplicates: LN-626 is a duplicate of LN-960, LN-1319 of LN-470, LN-1581, LN-1839 and LN-1888 of LN-1693, LN-1951 of LN-1944, LN-2063 of LN-2171, LN-2274 of LN-1580, and LN-2347 of LN-2310. The register's counts are
@@ -17552,7 +17552,7 @@ the second at 10 ms. Built: (a), which needs no response-time analysis;
 (L1432, LN-2348), while the kernel and the checker run (a).
 
 #### LN-2253: `lane timing` and `lane fpga` don't know the time table
-- Status: fixed in part (242f27e): `lane timing` checks each window against the budgets of the jobs it may hold (L1432, LN-2348); still to do: an event task's wait for its window in the response times, and `lane fpga`
+- Status: fixed (242f27e, KR3B): `lane timing` checks each window against the budgets of the jobs it may hold (L1432, LN-2348), and shows each event task's response from the arrival of what released it, with the longest wait for its window (LN-2349); `lane fpga` refuses a program with a time table (L1209) rather than build a circuit that ignores it
 - Source: native kernel build, 2026-12-30
 - Rules: LN-505, LN-2249, LN-2252
 
@@ -17792,14 +17792,18 @@ either, which a target with a free-running cycle counter (DWT) would
 fix. (c) comes with LN-2340 (b).
 
 #### LN-2343: What the Cortex-M4 kernel doesn't run yet
-- Status: open
+- Status: fixed in part (KR3B): connections of characters, nullable values, and records holding arrays and text are kept and watched (`characters_nullables_arrays_and_text_on_connections_agree`); still to build: links, channels of nullable items
 - Source: kernel round 3 build, 2026-12-31
 - Rules: LN-511, LN-2243
 
 A test program the Cortex-M4 kernel can't run is refused with L1430,
 which names why, and the tests print it as a note. Not built: programs
-joined by links (`with:`, LN-2164); a connection that holds an array,
-text, a character or a nullable value (a task's state may hold any
+joined by links (`with:`, LN-2164); a channel of nullable items (its
+`received` would need a null inside a null); a watched value of more
+than 1,024 elements, since the kernel writes each element by unrolled
+code. Built since: a connection may hold any other value, a character,
+a nullable value, or a record holding arrays and text, kept by its
+layout and watched as the VM writes it (a task's state may hold any
 value); `watch` of a fixed-point value shows its stored
 whole number, as on the VM and x86-64 (LN-2243). The kernel's text
 buffers hold 2,040 bytes each between flushes (what doesn't fit is
@@ -17902,6 +17906,31 @@ and the bakery's checks still run option (a) of LN-2252 (each job fits
 between its release and its window's end); this adds (b) as a warning,
 so the owner's choice there decides whether it stays a warning. Not
 done: the response times still come from priorities alone (LN-2253).
+
+#### LN-2349: Under a time table, an event task's deadline counts from its release in a window
+- Status: decision needed (built as (a))
+- Source: kernel round 3 build, 2026-12-31; LN-2253
+- Rules: LN-503, LN-2249, LN-2250
+
+An event task of a partition is released only in a window of its
+partition with room for its budget (LN-2249). Its deadline counts from
+that release, on the VM, under Oven and on the Cortex-M4: in the time
+table test, an item sent at 2 ms is taken at 10 ms, when `logging`'s
+window opens, by a logger whose deadline is 5 ms, and no deadline is
+missed. Options: (a) the deadline counts from the release, as built;
+`lane timing` checks the response from the release against it and
+shows the response from the arrival beside it (`from arrival`: the
+longest wait for a window, then the response); (b) the deadline counts
+from the arrival of the item that releases the job, so the logger above
+would miss it, and `lane timing` checks the response from the arrival.
+A tiny example: a logger with a 5 ms deadline whose window is 10 to 20
+ms in a 20 ms frame; an item arrives at 18.5 ms; its job starts at 30
+ms and ends at 32: (a) met (2 ms after its release), (b) missed (13.5
+ms after the arrival). ARINC 653 gives a process's deadline from its
+release in its partition's time, as (a) does; an end-to-end latency
+from an event to its answer is a separate requirement there, checked
+by the integrator. Recommended: (a), with `from arrival` for end-to-end
+reasoning.
 
 #### LN-2352: What the kernel does with a job past its budget, on every engine
 - Status: decision needed (built as (a), 1b42e0a)

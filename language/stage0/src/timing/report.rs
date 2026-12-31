@@ -148,6 +148,9 @@ struct Row {
     wcet: Result<(u128, i64), super::Why>,
     period: i64,
     blocking: i64,
+    /// Under a time table, the longest an event job waits for a window
+    /// of its partition before its release; `None` if none holds it.
+    wait: Option<i64>,
     /// `None`: more than its deadline.
     response: Option<i64>,
 }
@@ -518,6 +521,7 @@ fn tasks(
             wcet,
             period,
             blocking: 0,
+            wait: Some(0),
             response: None,
         });
     }
@@ -563,6 +567,17 @@ fn tasks(
             r = next;
         };
         rows[k].response = response;
+        // Under a time table, an event task of a partition is released
+        // only in a window of it with room for its budget, so what it
+        // answers waits first (LN-2253): the longest such wait, from just
+        // after one window's last start that holds the budget to the next
+        // window's first. Its deadline counts from its release, as the
+        // kernel checks it; the wait is shown beside. A periodic release
+        // is already in such a window (L1408).
+        rows[k].wait = match (&s.schedule, t.every, t.partition) {
+            (Some(table), None, Some(p)) => window_wait(table, p, t.budget),
+            _ => Some(0),
+        };
     }
     // Steps against budgets.
     let _ = writeln!(
@@ -611,10 +626,15 @@ fn tasks(
     tb.write(out);
     // Tasks by priority.
     let _ = writeln!(out, "\ntasks, highest priority first");
-    let mut tt = Table::new(&[
+    let tabled = s.schedule.is_some();
+    let mut header = vec![
         "name", "kind", "priority", "release", "deadline", "budget", "blocking", "response",
         "verdict",
-    ]);
+    ];
+    if tabled {
+        header.push("from arrival");
+    }
+    let mut tt = Table::new(&header);
     let mut load: f64 = 0.0;
     for (rank, &k) in order.iter().enumerate() {
         let t = &s.tasks[k];
@@ -653,7 +673,7 @@ fn tasks(
                 (format!("> {}", t.deadline), "MAY MISS".to_string())
             }
         };
-        tt.row(vec![
+        let mut cells = vec![
             t.name.clone(),
             block.kind().to_string(),
             (rank + 1).to_string(),
@@ -663,7 +683,18 @@ fn tasks(
             rows[k].blocking.to_string(),
             response,
             verdict,
-        ]);
+        ];
+        if tabled {
+            // What an event waits for its partition's window, then the
+            // job's response.
+            cells.push(match (rows[k].wait, rows[k].response) {
+                (Some(0), Some(r)) => r.to_string(),
+                (Some(w), Some(r)) => format!("{} ({w} for a window)", r.saturating_add(w)),
+                (Some(w), None) => format!("> {} ({w} for a window)", t.deadline.saturating_add(w)),
+                (None, _) => "no window holds it".to_string(),
+            });
+        }
+        tt.row(cells);
     }
     tt.write(out);
     let _ = writeln!(
@@ -686,8 +717,8 @@ fn tasks(
 /// window closed, at most what their channel holds plus what arrives in
 /// the window; and interrupts and the health step, which belong to no
 /// partition and run above every one (LN-2251 (a)), released in it.
-/// The tasks' response times above are from priorities alone; an event
-/// task's wait for its window isn't in them yet (LN-2253).
+/// The tasks' table shows, beside each response, an event task's longest
+/// wait for its window (LN-2253).
 fn windows(
     s: &System,
     table: &crate::tasks::schedule::Schedule,
@@ -803,8 +834,27 @@ fn windows(
     tw.write(out);
     let _ = writeln!(
         out,
-        "response times above count priorities alone; an event task's wait for its partition's window isn't in them yet (LN-2253)"
+        "a response counts from the job's release, as its deadline does; under the time table an event task is released only in a window of its partition with room for its budget, so `from arrival` adds the longest wait for one (LN-2253)"
     );
+}
+
+/// The longest an event job of partition `p` that runs `budget` may wait
+/// for a window of `p` with room for it: from just after a window's last
+/// start that holds the budget to the next such window's start, over
+/// the frame, which repeats. `None` if no window holds it (L1409).
+fn window_wait(table: &crate::tasks::schedule::Schedule, p: usize, budget: i64) -> Option<i64> {
+    let frame = table.major_frame.max(1);
+    let starts = table.starts(p, budget);
+    let mut most: Option<i64> = None;
+    for &(_, last) in &starts {
+        let next = starts
+            .iter()
+            .map(|&(first, _)| if first > last { first } else { first + frame })
+            .min()?;
+        let w = next - last;
+        most = Some(most.map_or(w, |m| m.max(w)));
+    }
+    most
 }
 
 /// `a / b` rounded up, for `a` at least 0 and `b` above 0.

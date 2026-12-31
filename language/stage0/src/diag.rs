@@ -3769,10 +3769,10 @@ pub const EXPLANATIONS: &[(&str, &str, &str)] = &[
         "`lane build --target cortex-m4` on a test program (LN-1265) compiles its scenario and \
       the program with tasks it drives into one image, with Oven running the tasks on SysTick \
       (LN-2005). It runs periodic, event and interrupt tasks, the health step, shared values \
-      and channels of single values (not characters) and records of them, device registers \
-      and a time table of partitions; not yet programs joined by links, or a connection that \
-      holds an array, text, character or nullable value (LN-2343). The message names what \
-      it doesn't run.\n\
+      and channels of any value (characters, nullable values, and records holding arrays and \
+      text too), device registers and a time table of partitions; not yet programs joined by \
+      links, a channel of nullable items, or a watched value of more than 1,024 elements \
+      (LN-2343). The message names what it doesn't run.\n\
       Fix: run the test program on the VM, `lane run`, or build it for x86-64.",
     ),
     (
@@ -4505,8 +4505,9 @@ pub const EXPLANATIONS: &[(&str, &str, &str)] = &[
       may hold a block RAM, and a deadline no longer than the period. Refused \
       for now: a device register, a channel two tasks send on \
       (`items__count_i_channel` sent on by `producer` and `producer_too`), an \
-      array as a step's state, a shared value or an item, and a record from \
-      outside.\n\
+      array as a step's state, a shared value or an item, a record from \
+      outside, and a time table of partitions (a `schedule` block, LN-2253), \
+      whose windows the circuit doesn't gate releases by.\n\
       Fix: give each connection one writer task, or build the program for a \
       processor. Compared: Vitis HLS's dataflow regions connect processes by \
       FIFOs with one writer and one reader each, as Kahn process networks do; \
