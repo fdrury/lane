@@ -263,7 +263,7 @@ COMMANDS
                                Call <package>__init() first; each entry
                                point returns a status (bad argument,
                                stopped, ...) and gives its result through
-                               the pointer it takes last; arguments are
+                               the pointers it takes last; arguments are
                                checked against their types and ranges
                                before anything runs, and a run-time stop
                                returns to C instead of ending the
