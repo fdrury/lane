@@ -326,7 +326,8 @@ fn a_c_program_calls_the_library_on_windows() {
 /// record inside a record, a text field, a float 32, bits, a choice field,
 /// an array field, a two-dimensional array parameter, array and text
 /// results, of fixed lengths and of lengths known only when running, and
-/// nullable values and records (LN-2328).
+/// nullable values and records (LN-2328), and fixed-point values as their
+/// steps (LN-2327).
 const PROBES_LINER: &str = r#"unit volts float 32;
 unit metres;
 type tag_name is text[8__count_i];
@@ -363,6 +364,14 @@ function firsts__count_i(many__flag) range 0 .. 9__count_i;
 function or_default__count_i(limit__count_i_n range 0 .. 10__count_i) range 0 .. 10__count_i;
 function halved__volts_f_n(level__volts_f_n);
 function nudged__point_n(old__point_n);
+function doubled__metres_q(length__metres_q range -10.0__metres_q .. 10.0__metres_q delta 0.01) range -20.0__metres_q .. 20.0__metres_q delta 0.01;
+
+record gauge {
+    level__metres_q range 0.0 .. 5.0__metres_q delta 0.5;
+    ok__flag;
+}
+
+function kept__gauge(old__gauge);
 "#;
 
 const PROBES_LANE: &str = r#"function moved__probe(old__probe, by__metres_i range -10__metres_i .. 10__metres_i) {
@@ -453,6 +462,17 @@ function nudged__point_n(old__point_n) {
     } end context_some;
     return null;
 } end nudged__point_n;
+
+function doubled__metres_q(length__metres_q range -10.0__metres_q .. 10.0__metres_q delta 0.01) range -20.0__metres_q .. 20.0__metres_q delta 0.01 {
+    return length__metres_q + length__metres_q;
+} end doubled__metres_q;
+
+function kept__gauge(old__gauge) {
+    return gauge {
+        level__metres_q := old__gauge.level__metres_q,
+        ok__flag := not old__gauge.ok__flag,
+    };
+} end kept__gauge;
 "#;
 
 const PROBES_MAIN: &str = r#"#include <stdio.h>
@@ -482,6 +502,8 @@ int main(void) {
     uint8_t present = 9;
     probes_point at = {41, -2};
     probes_point nudged = {0, 0};
+    probes_gauge gauge = {10, 0};
+    probes_gauge kept = {0, 0};
     setvbuf(stdout, NULL, _IONBF, 0);
     memset(&p, 0x55, sizeof p); /* padding full of junk */
     p.at__point.x__metres_i = 995;
@@ -550,6 +572,13 @@ int main(void) {
     printf("nudged %lld %lld present %d\n", (long long)nudged.x__metres_i,
            (long long)nudged.y__metres_i, present);
     show("null present", probes_nudged__point_n(NULL, &nudged, NULL));
+    show("doubled", probes_doubled__metres_q(-125, &total));
+    printf("doubled %lld\n", (long long)total);
+    show("doubled too long", probes_doubled__metres_q(1001, &total));
+    show("kept", probes_kept__gauge(&gauge, &kept));
+    printf("kept %lld %d\n", (long long)kept.level__metres_q, kept.ok__flag);
+    gauge.level__metres_q = 11;
+    show("gauge too high", probes_kept__gauge(&gauge, &kept));
     p.counts__count_i[1] = 10;
     show("count too big", probes_moved__probe(&p, 1, &out));
     p.counts__count_i[1] = 2;
@@ -612,6 +641,12 @@ nudged 42 -2 present 1
 nudged null: status 0, detail 0
 nudged 0 0 present 0
 null present: status 2, detail 3
+doubled: status 0, detail 0
+doubled -250
+doubled too long: status 2, detail 1
+kept: status 0, detail 0
+kept 10 1
+gauge too high: status 2, detail 1
 count too big: status 2, detail 1
 name too long: status 2, detail 1
 bad colour: status 2, detail 1
@@ -641,6 +676,17 @@ fn probes(name: &str, target: &str, object: &str) -> PathBuf {
     };
     std::fs::write(dir.join(object), &b.object).unwrap();
     std::fs::write(dir.join("probes.h"), &b.header).unwrap();
+    for line in [
+        "probes_doubled__metres_q(int64_t length__metres_q, int64_t *result);",
+        "   length__metres_q: steps of 0.01 (-1_000 .. 1_000 steps: -10.00 .. 10.00)",
+        "    int64_t level__metres_q; /* steps of 0.5 (0 .. 10 steps: 0.0 .. 5.0) */",
+    ] {
+        assert!(
+            b.header.contains(line),
+            "the header lacks `{line}`:\n{}",
+            b.header
+        );
+    }
     dir
 }
 
@@ -712,8 +758,8 @@ fn the_boundary_refuses_what_it_cannot_check() {
     assert!(m.contains("error[L1423]"), "{m}");
     let m = refusal(
         "fixed",
-        Some("unit metres;\nfunction half__metres_q(x__metres_q range 0.0 .. 10.0__metres_q delta 0.5) range 0.0 .. 10.0__metres_q delta 0.5;\n"),
-        "function half__metres_q(x__metres_q range 0.0 .. 10.0__metres_q delta 0.5) range 0.0 .. 10.0__metres_q delta 0.5 {\n    return x__metres_q;\n} end half__metres_q;\n",
+        Some("unit metres;\nconstant LIMIT__METRES_Q delta 0.5 := 10.0__metres_q;\nfunction half__metres_q(x__metres_q range 0.0 .. LIMIT__METRES_Q delta 0.5) range 0.0 .. 10.0__metres_q delta 0.5;\n"),
+        "function half__metres_q(x__metres_q range 0.0 .. LIMIT__METRES_Q delta 0.5) range 0.0 .. 10.0__metres_q delta 0.5 {\n    return x__metres_q;\n} end half__metres_q;\n",
         Some("linux-x86-64"),
     );
     assert!(
