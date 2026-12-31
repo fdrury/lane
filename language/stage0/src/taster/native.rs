@@ -73,6 +73,21 @@ pub fn run(
         }
     };
     let layout = built.cover.as_ref().expect("a covered build's layout");
+    // A probe the build compiled no counting code for would count 0, a
+    // gap the run didn't leave: refuse rather than report one.
+    if let Some(&at) = layout.unplaced.first() {
+        let span = ir.spans.get(at as usize).copied().unwrap_or_default();
+        let d = crate::diag::Diagnostic::error(
+            "L1457",
+            span,
+            "the native build can't count this line's coverage",
+        )
+        .with_help(
+            "measure the program on the VM (`lane taste` without `--native`); its counts merge with native runs'",
+        );
+        eprint!("{}", loaded.sources.render(&d));
+        return Err(ExitCode::from(crate::diag::exit::COMPILE));
+    }
     let exe = exe_path(program, &tag, target);
     if let Err(e) = write_exe(&exe, &built.exe) {
         eprintln!("cannot write `{}`: {e}", exe.display());
