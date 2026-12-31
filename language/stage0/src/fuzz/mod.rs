@@ -48,6 +48,27 @@ struct Case {
     outcome: Outcome,
 }
 
+/// The program for `seed` as the fuzz tests check it, repaired as
+/// `prepare` repairs it: its source, recipes and formats, for the
+/// WebAssembly back end's tests (`wasm/tests.rs`); `None` if it doesn't
+/// check.
+pub(crate) fn sample(
+    seed: u64,
+) -> Option<(String, Vec<crate::Recipe>, Vec<crate::bakery::Format>)> {
+    let none = Engines {
+        audit: false,
+        windows: false,
+        linux: false,
+    };
+    let c = prepare(seed, none);
+    c.outcome.vm.as_ref()?;
+    Some((
+        c.prog.render(),
+        oracle::recipes(&c.prog.recipe),
+        oracle::formats(),
+    ))
+}
+
 /// Generate the program for `seed`, repair what the checker's sharper
 /// intervals reject, and run it (Linux in a later batch).
 fn prepare(seed: u64, engines: Engines) -> Case {

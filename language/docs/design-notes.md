@@ -4929,10 +4929,11 @@ loop bounds to such tools instead).
   5. PowerPC
   6. RISC-V
 
-  WebAssembly is a target too: its structured control flow matches
-  contexts, and it would enable a browser playground. FPGA logic is a
-  target by direct synthesis: `lane fpga` writes Verilog for a pure
-  function, straight from the IR (13.12, LN-890).
+  WebAssembly is a target too, `wasi-wasm32` in stage 0: `lane build
+  --target wasi-wasm32` writes a module for WASI preview 1 that runs
+  under wasmtime and in a browser (13.13). FPGA logic is a target by
+  direct synthesis: `lane fpga` writes Verilog for a pure function,
+  straight from the IR (13.12, LN-890).
 - Self-hosting: Stage 1 is written in Lane and compiled by stage 0.
   Stage 2 must reproduce Stage 1's output byte for byte. Diverse
   double-compiling addresses "trusting trust". The plan, its subset,
@@ -6953,6 +6954,99 @@ range's.
 - **Not built yet** (LN-1805): outcomes, text, a pipeline that starts
   a new call every cycle (LN-1808), and the tasks L1209 refuses
   (LN-2057).
+
+### 13.13 The WebAssembly target (implemented in stage 0)
+
+`lane build <file.lane> --target wasi-wasm32 [--main <procedure>] [-o
+out.wasm]` writes a WebAssembly module, in the binary format, written
+directly as the native back end writes executables (R15, R52): no
+toolchain, no crate. The module imports WASI preview 1 (`fd_write`,
+`proc_exit`) and exports `_start` and its memory, so `wasmtime
+hello.wasm` runs it, and so does a browser with a small WASI shim.
+`language/stage0/src/wasm/README.md` has the details.
+
+- **The same behaviour as `lane run`.** A module writes the same output
+  and the same coded run-time errors, rendered as `lane run` renders
+  them, and exits 70 when a check fails. What the back end can't compile
+  yet is refused whole (L1320), never compiled wrong. The tests run each
+  program on the VM and under wasmtime, and compare: their own
+  programs, the shared stage 0 programs, bounded recursion, the
+  showcases, and 300 seeds of the random-program generator.
+- **From the IR**, as native code: the same instructions, the same
+  checks kept or left out (R100). WebAssembly has no jumps, so the IR's
+  jumps become nested `block`s and `loop`s by Ramsey's method ("Beyond
+  Relooper", 2022): a loop at each target of a backward jump, a block
+  before each place two paths meet. Lane code is reducible by
+  construction; anything else is refused (L1321). Compared: Emscripten's
+  relooper falls back to a dispatch variable, and Go's port to a jump
+  table of resumable blocks; neither is needed here.
+- **Values.** Whole numbers, characters, choices and bit patterns are
+  `i64`, a flag `i32`, a float `f64` and a binary32 float `f32`. A nullable scalar is two values, the value and a
+  presence flag, as Rust passes an `Option` (LN-2032). An array, text or
+  record is the address of its object; a nullable one is that address
+  and a presence flag, and a variable of the type has its own object, so
+  storing into it copies (LN-2038). Compared: Rust's `Option<&T>` uses a
+  null address instead of a flag; a copy keeps Lane's rule that a stored
+  value doesn't change with what it came from.
+- **Text with holes kept as a value** is made by the code that writes
+  it out, with the output pointed for the moment at a text object of
+  the instruction's own, sized from the text's longest form.
+- **Memory is laid out when compiling** (R5): no allocator, no heap, and
+  memory can't grow. Each variable that holds an array, text or record
+  has its object in static memory, and so does each instruction that
+  makes one. A routine that doesn't recurse has one frame at a time, so
+  its objects can be static, as the main procedure's are natively
+  (LN-1125). Compared: Clang and Rust keep a shadow stack in linear
+  memory and a heap from `malloc`; AssemblyScript has a garbage
+  collector; Zig's `wasm32-wasi` uses an allocator the program passes.
+- **Recursion** (R5) uses WebAssembly's own call stack for scalars, and
+  checks each cycle's depth and measures as the VM does. A routine that
+  recurses can't yet hold an object of its own (LN-2033), and the
+  engine's stack isn't sized from the program (LN-2034).
+- **Waiting on the owner**, built as the first option meanwhile: the
+  target's name (LN-2030), nullable scalars as two values (LN-2032),
+  objects in routines that recurse (LN-2033), 128-bit numbers in memory
+  (LN-2036), nullable arrays, text and records (LN-2038), file errors
+  (LN-2039), views of parameters (LN-2040), collections (LN-2041).
+- **Floats** are WebAssembly's own IEEE 754 instructions, which round
+  as the VM's Rust arithmetic does, bit for bit; the checks for an
+  infinite result, a zero divisor and a negative root are made where
+  the VM makes them. A float in a hole is its exact decimal, and a
+  bakery format rounds those digits as `formats::apply` does, by small
+  routines the module carries only when a hole needs them (no C
+  library, unlike Clang's `printf`).
+- **128-bit whole numbers** (LN-1403) are 16 bytes in memory, as
+  natively (LN-2036): sums and comparisons inline in two `i64`s,
+  products and quotients by routines the module carries when it needs
+  them, as Clang calls compiler-rt's `__multi3` and `__divti3`. Unit
+  conversions with an offset or a fraction, and fixed-point products
+  converted where they are stored (LN-1746), are worked out exactly in
+  128 bits by the same routines. `to_fixed` of a float is a small
+  routine that rounds as the VM does and reports overflow.
+- **Views** (R84) are copies, each into a buffer of its own with room
+  for every element of what it views, so a view reads as any array and
+  keeps the elements it was made with, as on the VM (LN-1103). Compared:
+  native code reads a view in place when nothing writes the array; a
+  Rust or Zig slice is a pointer and a length, and a view of several
+  dimensions would need strides in every later read.
+- **Files** are read from the folder WASI hands the module, each byte
+  checked as it is read, so the VM's stops are kept; a file that can't
+  be opened is reported in WASI's words (LN-2039).
+- **Text** methods are small routines carried when needed; a view of
+  text is text; a named text type is text of its capacity. A view of a
+  parameter of unknown length has room for the most any call passes,
+  worked out over the whole program (LN-2040). `==` and `/=` of text
+  compare lengths, then characters.
+- **Queues, sets and maps** are fixed blocks laid out when compiling:
+  a 16-byte header holding the count, the capacity and a queue's start,
+  then the items, then a map's values. A queue is a ring; a set's items
+  and a map's keys are kept sorted and found by binary search, so the
+  order is the VM's (LN-2041). A parameter reads the capacity from the
+  header.
+- **Not built yet** (LN-2035): fractions, conversions of 128-bit
+  numbers, module-level nullable objects, some formats, sets with an
+  order of their own, arrays of text, arguments and standard input, and a bakery `target`
+  block for the target (LN-2031).
 
 ---
 

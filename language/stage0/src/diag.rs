@@ -5080,6 +5080,27 @@ pub const EXPLANATIONS: &[(&str, &str, &str)] = &[
       would need a software library, which isn't built (LN-2004). Give the unit `float \
       32` in its recipe to compute its floats in hardware on the Cortex-M4.",
     ),
+    (
+        "L1320",
+        "Not compiled by the WebAssembly back end yet",
+        "`lane build --target wasi-wasm32` compiles a subset of what `lane run` runs. The \
+      message names what it met first, such as fractions or tasks. A \
+      program is refused whole, never built with a part left out, so a module that \
+      builds does what `lane run` does: the same output, the same run-time messages, the \
+      same exit status. `lane run` and the native targets still run the program. What is \
+      compiled is listed in language/stage0/src/wasm/README.md.",
+    ),
+    (
+        "L1321",
+        "A jump into a loop, met by the WebAssembly back end",
+        "WebAssembly has no jumps, only nested blocks and loops, so the back end rebuilds \
+      the program's loops and `if`s from its jumps. That works when every loop is \
+      entered at its top, which is how every Lane loop and context is written. A routine \
+      whose code jumps into the middle of a loop can't be rebuilt that way, so it is \
+      refused rather than compiled wrong. Lane code can't write such a jump, so this is a \
+      fault of the compiler: please report it. `lane run` and the native targets still \
+      run the program.",
+    ),
 ];
 
 /// A code written another way, `311` or `L311`, as `L0311` (LN-1498).

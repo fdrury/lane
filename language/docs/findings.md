@@ -88,8 +88,9 @@ sits in the section where it was registered, whatever its ID):
 | FPGA phase 2 build | 2050-2063 | 2 | 9 | 0 | 2 | 0 | 0 | 1 | 14 |
 | Declared commands, part 2 | 2140-2159 | 6 | 8 | 0 | 6 | 0 | 0 | 0 | 20 |
 | Decided features build, 2026-12-30 | 2200-2211 | 3 | 9 | 0 | 0 | 0 | 0 | 0 | 12 |
-| Thumb-2 target build | 2000-2008 | 4 | 5 | 0 | 0 | 0 | 0 | 0 | 9 |
-| **Total** | | **373** | **142** | **107** | **550** | **9** | **1** | **6** | **1188** |
+| Thumb-2 target build | 2000-2009 | 5 | 5 | 0 | 0 | 0 | 0 | 0 | 10 |
+| WebAssembly target build | 2030-2042 | 3 | 8 | 0 | 2 | 0 | 0 | 0 | 13 |
+| **Total** | | **377** | **150** | **107** | **552** | **9** | **1** | **6** | **1202** |
 
 Duplicates: LN-626 is a duplicate of LN-960, LN-1319 of LN-470, LN-1839 and LN-1888 of LN-1693, LN-1951 of LN-1944, and LN-2063 of LN-2171. The register's counts are
 re-run whenever entries change status in bulk; if the table and the entries
@@ -16421,3 +16422,268 @@ x86-64 back end lists each check left in its compiled code (L0853) from
 its listing, and the Cortex-M4 back end writes no listing yet.
 Expected: the unproven checks listed from the IR sites this back end
 keeps, then the image written only when there are none.
+
+## WebAssembly target build
+
+#### LN-2030: The WebAssembly target's name
+- Status: decision needed (built as (a))
+- Source: building the WebAssembly back end, 2026-12-30
+- Rules: notes 13.1
+
+`lane build --target wasi-wasm32` writes a `.wasm` module that imports
+WASI preview 1. The name follows the other two targets, system first and
+machine second (`windows-x86-64`, `linux-x86-64`). Options: (a) as
+built, `wasi-wasm32`; (b) `wasm32-wasi`, the machine first, as Rust and
+Clang triples were written until 2024; (c) `wasm32-wasip1`, Rust's name
+now, which also says which WASI. Rust renamed its target when WASI
+preview 2 came, so a Lane name for preview 2 would be needed anyway:
+`wasi2-wasm32`, say. Recommended: (a).
+
+#### LN-2031: The WebAssembly target has no bakery `target` block or `lane run --target`
+- Status: open
+- Source: building the WebAssembly back end, 2026-12-30
+- Rules: LN-524
+
+`project::load_with` selects a target from the bakery's `target` blocks
+(LN-524), and native builds check the program against it (its stack,
+its sizes). `wasi-wasm32` isn't one of the known targets there, so
+`lane build --target wasi-wasm32` loads the project with no target
+selected, as for the machine running the compiler. A program that names
+a `target` block for WebAssembly can't yet say so. What the target needs
+from the bakery is small (no stack size: WebAssembly's call stack is the
+engine's; memory is laid out when compiling), so this is a short
+change to `native/target.rs` and the bakery's target list, left out here
+to keep this build's edits to shared files small.
+
+#### LN-2032: A nullable scalar in WebAssembly is two values
+- Status: decision needed (built as (a))
+- Source: building the WebAssembly back end, 2026-12-30
+- Rules: R82, R91
+
+A nullable whole number (`best__count_i_n`), flag or choice has to carry
+"no value" as well as a value. Options: (a) as built: two WebAssembly
+values, the value and an `i32` presence (1 present, 0 null), in two
+locals, two parameters, or a two-value result, as Rust passes an
+`Option<i64>` in two registers; where the checker has proved it present,
+only the value is kept. `x__count_i_n := null;` sets both to 0. (b) In
+memory, as native code keeps it (the value, then a presence byte), and
+its address passed around: one layout everywhere, but every nullable
+local becomes a memory object, and a call's result needs a buffer. (c) A
+spare value as null (`-9_223_372_036_854_775_808` for a whole number
+whose range leaves it out), as Rust uses a niche for `Option<&T>`: one
+value, but only for ranges that leave a value spare, so not every
+program. Recommended: (a). Records still hold a nullable field as native
+code does, value and presence byte, so a record has one layout.
+
+#### LN-2033: A routine that recurses can't hold an array, text or record in WebAssembly
+- Status: decision needed (built as (a))
+- Source: building the WebAssembly back end, 2026-12-30
+- Rules: R5, LN-1125
+
+Every object (an array, a text, a record) has its storage in static
+memory, laid out when compiling: one per variable, one per instruction
+that makes one. A routine that doesn't recurse has one frame at a time,
+so that is safe. A routine that recurses has as many frames as its
+depth, and they would share the one copy. Scalars are no problem:
+WebAssembly's call stack gives each call its locals. Options: (a) as
+built: such a routine is refused (L1320) if it has an array, text or
+record variable, or makes one, or calls a routine that gives one;
+`largest__count_i(xs__count_i, at__count_i)`, which only reads an array
+parameter, compiles. (b) A shadow stack in linear memory, as Clang and
+Rust keep one for WebAssembly (`__stack_pointer`): each call takes its
+objects' bytes from it, and the cycle's stated depth (`-- recursion <=
+N;`) times the frame's bytes bounds it when compiling, as native code
+sizes its stack. (c) Copy the routine's objects out on each call and
+back on each return. Recommended: (b), when a program needs it.
+
+#### LN-2034: WebAssembly's call stack isn't sized from the program
+- Status: open
+- Source: building the WebAssembly back end, 2026-12-30
+- Rules: R5
+
+Native code works out the deepest stack a program can use, from its
+calls and each cycle's stated depth, and reserves it. In WebAssembly the
+call stack is the engine's, outside the module, and its size is the
+engine's choice (wasmtime's default is 512 KiB; browsers differ). A
+module checks each cycle's depth as the VM does, but a deep enough
+recursion with large frames could run out of the engine's stack first,
+which the engine reports as a trap (exit status 134 under
+`tools/wasm/run_wasi.py`), not as a coded Lane error. The bound the
+compiler knows could be written into the module's documentation, or
+checked against a host's stated limit: nothing does that yet.
+
+#### LN-2035: What the WebAssembly back end doesn't compile yet
+- Status: open
+- Source: building the WebAssembly back end, 2026-12-30
+- Rules: R59, R84, R92, R95, LN-1403
+
+Refused with L1320, never compiled wrong: fractions (`_r`);
+conversions of 128-bit numbers, 128-bit products, and holes of 128-bit
+numbers with a format; holes with a format of a converted number or of
+text, and nullable holes with a format; views whose base's size is
+known only when running and isn't a parameter every call bounds
+(LN-2040); transposes, sets with an order of their own, making a
+collection whose capacity is known only when running, and arrays of
+text or of a named text type; a file name made when running, arguments, standard input and
+the outcome built-ins; module-level nullable records, text and arrays,
+and arrays of nullable values; tasks. A proven build (`--checks none`)
+is refused with exit status 64: it lists the checks left in the code
+built, which only the native back ends can do yet.
+`src/wasm/README.md` lists what is compiled. 128-bit whole numbers,
+fixed point's range checks, `to_float` and `to_fixed`, fixed-point
+products, conversions with an offset or a fraction, views, rows of
+arrays, for-each over rows, `fill_like` and `fit_like`, `compare` of
+whole numbers, nullable records, text and arrays in routines and
+fields (LN-2038), text with holes kept as a value, views of text, the
+text methods, named text types, and `read_file` and `file_length`
+(LN-2039), queues, sets and maps (LN-2041), and `==` and `/=` of text
+were refused at first and are built now (see the commits
+that change this entry).
+
+#### LN-2036: A 128-bit whole number in WebAssembly is 16 bytes in memory
+- Status: decision needed (built as (a))
+- Source: building the WebAssembly back end, 2026-12-30
+- Rules: LN-1403
+
+A whole number whose range passes 64 bits needs two `i64`s. Options:
+(a) as built: 16 bytes in static memory, low word then high word, as
+native code holds it; the value is the address, so it is stored,
+copied, passed, returned and kept in arrays and records by the code
+that does those for records, and each instruction that computes one has
+its own 16 bytes (so, like other objects, not in a routine that
+recurses, LN-2033). (b) Two `i64` values on WebAssembly's stack, in two
+locals, two parameters, or a two-value result, as LN-2032 does for a
+nullable scalar and as Clang passes `__int128` arguments: no memory and
+no limit in recursion, but every instruction that moves a value has a
+second case, and arrays and records still need (a)'s layout. Compared:
+Rust and Clang return `i128` through a pointer to the caller's memory
+on WebAssembly, and Zig the same; AssemblyScript and Go have no 128-bit
+type. Recommended: (a) now; (b) if 128-bit numbers in recursive
+routines matter.
+
+#### LN-2037: WebAssembly copied a list of literal bit patterns at the wrong element size
+- Status: fixed in 5417bde
+- Source: building the WebAssembly back end, 2026-12-30 (Advent of Code 2015 day 4's MD5 gave another digest than `lane run`)
+- Rules: R63, R113
+
+A list or fill of literal bit patterns, `{ all := 0x0000_0000 }` or
+`START__BITS32 := { 0x6745_2301, ... }`, is typed in the IR as patterns
+of no width yet, 8 bytes an element, while the variable it initializes
+holds 32-bit patterns, 4 bytes an element. The back end built the list
+at 8 bytes an element and copied the variable's size of bytes from it,
+so the second element read back as 0 and the third as the second. It
+was a wrong result, not a refusal: the copy checked the two headers
+but not the element sizes. Now a list or fill is built at the size of
+the place it is stored in, passed to or returned to, and a copy between
+arrays of different element sizes is refused (L1320) rather than made.
+Found when MD5 compiled for the first time; the differential tests now
+cover it (day 4's `check_md5`).
+
+#### LN-2038: A nullable array, text or record in WebAssembly is an address and a presence
+- Status: decision needed (built as (a))
+- Source: building the WebAssembly back end, 2026-12-30
+- Rules: R82, R91, LN-2032
+
+A routine that gives a record or nothing (`problem_9__right_triangle_n`,
+`present_of__present_n`) needs "no value" beside an object. Options:
+(a) as built: two `i32`s, the object's address and a presence, as a
+nullable scalar is its value and a presence (LN-2032), so the same
+locals, parameters, two-value results and `is null` tests serve both; a
+variable of the type has its own object, and a present value stored in
+it is copied there, so it never changes when what it came from does; a
+call's result is copied out at once, as for a record that can't be
+null. (b) One `i32`, 0 for null: every object is above address 0, so
+the address alone says it, as Rust keeps `Option<&T>` and
+`Option<Box<T>>` in one pointer; one value fewer, but a nullable object
+would be the only nullable value without a presence of its own, so
+every test of presence needs a second case. (c) As native code keeps it
+in memory, the object then a presence byte. Recommended: (a). A field
+of a record of such a type is (c)'s layout, since it lives in the
+record: a presence byte, then the object from offset 8. Not yet built:
+module-level values of these types, and such results in a routine that
+recurses (LN-2033).
+
+#### LN-2039: WebAssembly reads files from its own folder, and says why it can't in WASI's words
+- Status: decision needed (built as (a))
+- Source: building the WebAssembly back end, 2026-12-30
+- Rules: R24, LN-195, LN-232
+
+`read_file("input_day01.txt")` and `file_length` open the file in the
+folder WASI hands the module (its first preopened folder, which
+`tools/wasm/run_wasi.py` makes the module's own folder), as `lane run`
+opens it in the program's folder. The file is read in pieces, each byte
+checked to be ASCII, so a file longer than its text still stops with
+the VM's count ("text of 23 characters doesn't fit in a text of 8"), and
+a byte that isn't ASCII with the VM's message. Only a file name known
+when compiling is built. The VM's message for a file it can't open
+names the whole path and the host's words for the error ("cannot read
+`C:\work\missing.txt`: The system cannot find the file specified. (os
+error 2)"); a module sees neither. Options: (a) as built: the name as
+written and WASI's error, "cannot read `missing.txt`: No such file or
+directory (WASI error 44)", the same code (L1008) and exit status (70).
+(b) Ask the host for the full path and its words through an import of
+our own: exact, but the module would no longer run on any WASI host.
+Compared: Rust's `std::fs` on `wasm32-wasip1` and Go's `wasip1` report
+WASI's error numbers the same way; Zig returns them as error values.
+Recommended: (a).
+
+#### LN-2040: A view of a parameter of unknown length is copied into room for the most any call passes
+- Status: decision needed (built as (a))
+- Source: building the WebAssembly back end, 2026-12-30
+- Rules: R5, R84, LN-058, LN-1103
+
+A view is a copy (LN-1103), so it needs room laid out when compiling;
+a parameter `text__text[]` has no length then. Options: (a) as built:
+the room is the most any call passes, worked out over the whole
+program: an argument of known length gives it, a parameter passed on
+gives its own room, and a view of one gives the room of what it views,
+followed until nothing changes; a call whose argument has no such
+bound leaves the parameter's views refused (L1320). (b) Read a view in
+place where nothing writes the array while it is used, as native code
+does, which needs the same aliasing proof (LN-1103). (c) A stack in
+linear memory for views, as Clang and Rust keep a shadow stack: any
+length, but memory sized at run time, which R5 rules out. Compared: Ada
+sizes such objects from the actual parameter at elaboration, as (a)
+does once for the whole program. Recommended: (a) now, (b) when the
+native proof is shared.
+
+#### LN-2041: A queue, set or map in WebAssembly is a fixed block with its capacity in its header
+- Status: decision needed (built as (a))
+- Source: building the WebAssembly back end, 2026-12-30
+- Rules: R5, R88, R92
+
+A collection's capacity is known when compiling (R92), so each one is
+a block of memory laid out then, as a record is: the count, the
+capacity and a queue's start in a 16-byte header, then the items, then
+a map's values. `variable q__count_i_queue[3__count_i]` takes 16 bytes
+of header and 3 items of 8 bytes. A parameter of unknown capacity
+reads it from the header, so one routine takes collections of every
+capacity. A copy takes the items and keeps the target's capacity, as
+the VM's does. A queue is a ring, as on the VM. Options for sets and maps:
+(a) as built: the items (a map's keys) kept sorted from the start of
+the block, found by binary search, with an added or taken item moving
+the ones after it; the order and every result are the VM's, and
+`for each` reads the items in place. (b) A ring for sets and maps too,
+moving the nearer side, as the VM does: half the moves at most, but
+every look-up and loop pays for wrapping around. (c) A hash table:
+quicker look-ups, but R88's order would need sorting on every loop.
+Compared: Rust's `BTreeSet` and Go's maps allocate as they grow, which
+R5 rules out; Zig's `BoundedArray` and Ada's bounded containers keep a
+fixed capacity in place, as (a) does; AssemblyScript's `Set` and `Map`
+are hash tables on its heap. Sets with an order of their own (`order
+by`) and making a collection whose capacity is known only when running
+are refused (L1320, LN-2035). Recommended: (a).
+
+#### LN-2042: A view of text in WebAssembly had the capacity of its room, not its length
+- Status: fixed in e553d6d
+- Source: `LANE_WASM_DIFF=1` run of the native differential tests, 2026-12-30
+- Rules: R84, LN-1103
+
+`constant PART__TEXT := GREETING__TEXT[first + 1__count_i .. first +
+3__count_i];` of `"hello"` is a text of 3 on the VM, so
+`PART__TEXT.capacity()` is 3. The module laid the copy out with room
+for the whole base and left that room as its capacity, so it showed 5.
+The copy now takes its length as its capacity, as the VM's slice does;
+the room it is laid out in is unchanged. Found by
+`readings_named_numbers_and_constant_sizes_match_the_vm`, which the
+narrower runs before 9d8c399 didn't cover.
