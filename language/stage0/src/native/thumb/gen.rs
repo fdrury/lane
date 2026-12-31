@@ -335,6 +335,13 @@ pub struct Gen<'a> {
     /// Each recursion cycle's static state: the calls of it running (a
     /// word, then a spare one), then its measures, two words each.
     cycle_state: HashMap<u32, u32>,
+    /// Every failure path left in the code, as the x86-64 listing traces
+    /// them: a check's stub, and a statement that stops each time it runs
+    /// (LN-2009, `--checks none`).
+    pub trace: crate::native::listing::Trace,
+    /// The length of the view just made, when it has one dimension and
+    /// its brackets are known when compiling and inside its array.
+    known_view_len: Option<u64>,
 }
 
 const FP: Reg = R11;
@@ -391,6 +398,8 @@ impl<'a> Gen<'a> {
             compiled: false,
             call_line,
             cycle_state: HashMap::new(),
+            trace: Default::default(),
+            known_view_len: None,
         }
     }
 
@@ -616,6 +625,7 @@ impl<'a> Gen<'a> {
     }
 
     fn stub(&mut self, d: &Diagnostic, args: Vec<StubArg>) -> Label {
+        self.trace.stubs.push((0, d.code, d.span));
         let record = self.record(d);
         let label = self.a.new_label();
         self.f.stubs.push(Stub {
@@ -631,6 +641,7 @@ impl<'a> Gen<'a> {
     /// the position, argument 1 its dimension's length; the stub picks
     /// the message.
     fn bounds_stub(&mut self, span: Span, dim: Option<usize>) -> Label {
+        self.trace.stubs.push((0, "L1001", span));
         let within = crate::value::in_dimension(dim);
         let p0 = "\u{1}p0\u{1}";
         let past = self.record(&Diagnostic::error(
@@ -659,6 +670,7 @@ impl<'a> Gen<'a> {
     }
 
     fn fail_now(&mut self, d: &Diagnostic) {
+        self.trace.stops.push((d.code, d.span));
         let rec = self.record(d);
         self.a.data_address(R0, rec, 0);
         self.a.bl(self.rt.fail);
@@ -2508,6 +2520,7 @@ impl<'a> Gen<'a> {
             _ => return Err(unsupported(span, "a store into a view of this array")),
         };
         self.view(Some(base), shape, at, span)?;
+        let known_len = self.known_view_len;
         let (view, _) = self.pop();
         let (v, _) = self.pop();
         let V::Dyn(w, elem, rank) = view else {
@@ -2540,20 +2553,24 @@ impl<'a> Gen<'a> {
             {
                 self.asked.borrow_mut().insert("L1011".to_string());
                 let n = dims[0];
-                let stub = self.stub(
-                    &Diagnostic::error(
-                        "L1011",
-                        span,
-                        format!("cannot store {n} items into an array of \u{1}d0\u{1}"),
-                    )
-                    .with_help("an array is stored whole, from an array of its length"),
-                    vec![StubArg::A0FromR6],
-                );
-                self.a.ldr(R6, FP, w as i64 + 4);
-                self.a.movw(R7, 0);
-                self.a.mov32(R0, n as u32);
-                self.a.cmp(R6, R0);
-                self.a.bcond(Cond::Ne, stub);
+                // A view of a length known when compiling, the array's:
+                // nothing to check.
+                if known_len != Some(n) {
+                    let stub = self.stub(
+                        &Diagnostic::error(
+                            "L1011",
+                            span,
+                            format!("cannot store {n} items into an array of \u{1}d0\u{1}"),
+                        )
+                        .with_help("an array is stored whole, from an array of its length"),
+                        vec![StubArg::A0FromR6],
+                    );
+                    self.a.ldr(R6, FP, w as i64 + 4);
+                    self.a.movw(R7, 0);
+                    self.a.mov32(R0, n as u32);
+                    self.a.cmp(R6, R0);
+                    self.a.bcond(Cond::Ne, stub);
+                }
                 self.a.ldr(R0, FP, w as i64);
                 self.addr(R1, src, 0);
                 self.a.mov32(R2, (n * e.size()) as u32);
@@ -2634,15 +2651,50 @@ impl<'a> Gen<'a> {
             }
         }
         self.asked.borrow_mut().insert("L1001".to_string());
-        let check = self
-            .sites
-            .get(&at)
-            .map(Vec::as_slice)
-            .unwrap_or(&[])
-            .iter()
-            .any(|&k| {
-                self.ir.sites[k].code == "L1001" && self.ir.sites[k].decision == Decision::Kept
-            });
+        // A view whose brackets and dimensions are all known when
+        // compiling is checked then: one inside its array needs no code
+        // (as x86-64 folds it), so a proven build accepts it (LN-2009).
+        let known: Option<u64> = {
+            let mut length = None;
+            let mut fine = true;
+            for (k, (kind, (v, _), len)) in cuts.iter().enumerate().take(r + 1) {
+                let (Len::K(n), V::Imm(s, _)) = (&dims[k], v) else {
+                    fine = false;
+                    break;
+                };
+                let (n, s) = (*n as i128, *s as i128);
+                if *kind == CutKind::Index {
+                    fine &= 0 <= s && s < n;
+                    continue;
+                }
+                let l = match len {
+                    Some((V::Imm(l, _), _)) => *l as i128,
+                    Some(_) => {
+                        fine = false;
+                        break;
+                    }
+                    None => n - s,
+                };
+                fine &= 0 <= s && s <= n && 0 <= l && n - s - l >= 0;
+                length = Some(l as u64);
+            }
+            if fine {
+                length
+            } else {
+                None
+            }
+        };
+        self.known_view_len = known.filter(|_| dims.len() - r == 1);
+        let check = known.is_none()
+            && self
+                .sites
+                .get(&at)
+                .map(Vec::as_slice)
+                .unwrap_or(&[])
+                .iter()
+                .any(|&k| {
+                    self.ir.sites[k].code == "L1001" && self.ir.sites[k].decision == Decision::Kept
+                });
         let len_into = |g: &mut Gen, l: &Len, lo: Reg, hi: Reg| {
             match l {
                 Len::K(n) => g.a.mov32(lo, *n as u32),

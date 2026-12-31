@@ -60,6 +60,8 @@ pub struct Output {
     pub stack_bytes: u64,
     pub flash_bytes: u64,
     pub ram_bytes: u64,
+    /// The failure paths left in the code, for a proven build (LN-2009).
+    pub trace: crate::native::listing::Trace,
 }
 
 /// The runtime's own stack: its deepest routine and the stop.
@@ -225,7 +227,9 @@ pub fn build_ir(
     let (reset, patches) =
         g.rt.emit_reset(&mut g.a, &mut g.d, init, main_label, exit_codes, g.uses_fpu);
     let functions = order.len();
-    let gen::Gen { a, d, rt, .. } = g;
+    let gen::Gen {
+        a, d, rt, trace, ..
+    } = g;
     let fault = rt.fault;
     let code = a.finish().map_err(|e| {
         Diagnostic::error(
@@ -327,6 +331,7 @@ pub fn build_ir(
         stack_bytes: stack,
         flash_bytes,
         ram_bytes: ram_needed,
+        trace,
     })
 }
 
@@ -360,23 +365,21 @@ pub fn is_target(file: &str, name: &str) -> bool {
 /// Cortex-M4.
 pub fn build_command(args: &[String]) -> ExitCode {
     let usage = || {
-        eprintln!("usage: lane build <file.lane> --target cortex-m4|<target> [--main <procedure>] [-o out] [--checks needed|all]");
+        eprintln!("usage: lane build <file.lane> --target cortex-m4|<target> [--main <procedure>] [-o out] [--checks needed|all|none]");
         ExitCode::from(crate::diag::exit::USAGE)
     };
     let Some(file) = args.first() else {
         return usage();
     };
     let (mut entry, mut output, mut target) = (None, None, None);
+    let mut proven = false;
     let mut k = 1;
     while k < args.len() {
-        // `--checks needed|all` (LN-1334): `all` keeps every check, as
-        // the x86-64 back end does; a proven build isn't built here yet.
+        // `--checks needed|all|none` (LN-1334): `all` keeps every check,
+        // and `none` is a proven build (R115, LN-2009), as on x86-64.
         match crate::checks_option::read(args, k) {
-            Some(Ok(checks)) if checks.proven() => {
-                eprintln!("`--checks none`: the cortex-m4 target doesn't make a proven build yet; it takes `--checks needed` or `--checks all` (LN-2009)");
-                return ExitCode::from(crate::diag::exit::USAGE);
-            }
             Some(Ok(checks)) => {
+                proven = checks.proven();
                 checks.apply();
                 k += 2;
                 continue;
@@ -392,7 +395,7 @@ pub fn build_command(args: &[String]) -> ExitCode {
             ("-o", Some(o)) => output = Some(std::path::PathBuf::from(o)),
             ("--target", Some(t)) => target = Some(t.clone()),
             (flag, _) => {
-                eprintln!("`{flag}`: the cortex-m4 target takes `--main`, `-o`, `--target` and `--checks needed|all` only (LN-2000)");
+                eprintln!("`{flag}`: the cortex-m4 target takes `--main`, `-o`, `--target` and `--checks needed|all|none` only (LN-2000)");
                 return usage();
             }
         }
@@ -421,8 +424,11 @@ pub fn build_command(args: &[String]) -> ExitCode {
     };
     // The program is checked as for the host (its target block names no
     // system); what differs is the code.
-    let loaded = match crate::project::load_with(path, &source, &crate::project::Options::default())
-    {
+    let options = crate::project::Options {
+        proven,
+        ..crate::project::Options::default()
+    };
+    let loaded = match crate::project::load_with(path, &source, &options) {
         Ok(l) => l,
         Err(e) => {
             eprintln!("{e}");
@@ -447,7 +453,15 @@ pub fn build_command(args: &[String]) -> ExitCode {
         return ExitCode::from(crate::diag::exit::COMPILE);
     }
     let output = output.unwrap_or_else(|| path.with_extension("elf"));
-    let program = &loaded.program;
+    // A proven build lowers no code for proof lines, which are proved
+    // instead (LN-150), as on x86-64.
+    let proven_program;
+    let program = if proven {
+        proven_program = crate::native::proven_program(&loaded.program);
+        &proven_program
+    } else {
+        &loaded.program
+    };
     let start = match crate::start::find(program, &entry) {
         Ok(ef) => (ef.name.norm.clone(), crate::start::exit_codes(program, ef)),
         Err(d) => {
@@ -469,13 +483,29 @@ pub fn build_command(args: &[String]) -> ExitCode {
             return ExitCode::from(crate::diag::exit::COMPILE);
         }
     };
+    // R115: a proven build is written only when no run-time check is
+    // left in its code (LN-2009); each one left is listed (L0853).
+    if proven {
+        if let Some((diags, summary)) =
+            crate::native::certify_trace(&built.trace, &loaded.program, &entry)
+        {
+            crate::native::report(&loaded.sources, &diags, false);
+            eprintln!("proven build refused: {summary}");
+            return ExitCode::from(crate::diag::exit::COMPILE);
+        }
+    }
     if let Err(e) = std::fs::write(&output, &built.elf) {
         eprintln!("error: cannot write {}: {e}", output.display());
         return ExitCode::from(crate::diag::exit::CANT_CREATE);
     }
     eprintln!(
-        "built {} for {} ({} bytes: {} bytes of code, {} function(s); flash {} bytes, RAM {} bytes with {} of stack)",
+        "built {}{} for {} ({} bytes: {} bytes of code, {} function(s); flash {} bytes, RAM {} bytes with {} of stack)",
         output.display(),
+        if proven {
+            ", proven: no run-time check remains"
+        } else {
+            ""
+        },
         layout.name,
         built.elf.len(),
         built.code_bytes,

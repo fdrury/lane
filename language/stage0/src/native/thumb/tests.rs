@@ -1134,3 +1134,119 @@ fn fuzz_seeds_match_the_vm_on_the_cortex_m4() {
     );
     assert!(differs.is_empty(), "{}", differs.join("\n"));
 }
+
+/// The unproven checks of a build, as `--checks none` lists them: each
+/// one's code, position and whether it is a stop.
+fn unproven_of(trace: &crate::native::listing::Trace) -> Vec<(&'static str, u32, u32, bool)> {
+    let (list, _) = crate::native::certify::unproven(trace, &[]);
+    let mut out: Vec<_> = list
+        .iter()
+        .map(|u| (u.code, u.span.line, u.span.col, u.stop))
+        .collect();
+    out.sort();
+    out.dedup();
+    out
+}
+
+/// LN-2009: a proven build of the Cortex-M4 lists the checks x86-64's
+/// lists, for every test program both build: the same codes at the same
+/// positions, since both compile the IR's kept checks (R100).
+#[test]
+fn a_proven_build_lists_the_checks_x86_64_lists() {
+    let mut programs = stage0_programs();
+    programs.extend(own_programs());
+    crate::ranges::allow_unshown_here(true);
+    let (mut compared, mut differ) = (0, Vec::new());
+    for p in &programs {
+        let (program, diags) = front(&p.src, &p.recipes);
+        if diags
+            .iter()
+            .any(|d| d.severity == crate::diag::Severity::Error)
+        {
+            continue;
+        }
+        let files = vec![(FILE.to_string(), p.src.to_string())];
+        let Ok(m4) =
+            super::build_program(&program, &p.entry, files.clone(), &Layout::default_map())
+        else {
+            continue;
+        };
+        let Ok(x86) = crate::native::codegen::build_files_for(
+            &program,
+            &p.entry,
+            files,
+            crate::native::target::Target::WindowsX64,
+        ) else {
+            continue;
+        };
+        compared += 1;
+        let (a, b) = (unproven_of(&m4.trace), unproven_of(&x86.listing.trace));
+        let key = |v: &[(&'static str, u32, u32, bool)]| -> std::collections::BTreeSet<(&'static str, u32, u32)> {
+            v.iter().map(|&(c, l, k, _)| (c, l, k)).collect()
+        };
+        if key(&a) != key(&b) {
+            let only_m4: Vec<_> = key(&a).difference(&key(&b)).copied().collect();
+            let only_x86: Vec<_> = key(&b).difference(&key(&a)).copied().collect();
+            differ.push(format!(
+                "{}: only on the Cortex-M4 {only_m4:?}; only on x86-64 {only_x86:?}\n  Cortex-M4: {a:?}\n  x86-64: {b:?}",
+                p.name
+            ));
+        }
+    }
+    eprintln!("cortex-m4: {compared} programs' unproven checks compared with x86-64's");
+    assert!(compared >= 20, "{compared}");
+    assert!(differ.is_empty(), "{}", differ.join("\n"));
+}
+
+/// LN-2009: `lane build --target cortex-m4 --checks none` writes the
+/// image only when no run-time check is left in its code, and otherwise
+/// lists each one (L0853) and writes nothing.
+#[test]
+fn a_proven_build_is_written_only_when_no_check_is_left() {
+    let dir = scratch("proven");
+    let _ = std::fs::create_dir_all(&dir);
+    let run = |name: &str, src: &str| -> (bool, bool) {
+        let file = dir.join(format!("{name}.lane"));
+        let out = dir.join(format!("{name}.elf"));
+        let _ = std::fs::remove_file(&out);
+        std::fs::write(&file, src).unwrap();
+        let args: Vec<String> = [
+            file.display().to_string(),
+            "--target".into(),
+            "cortex-m4".into(),
+            "--main".into(),
+            "main".into(),
+            "--checks".into(),
+            "none".into(),
+            "-o".into(),
+            out.display().to_string(),
+        ]
+        .into();
+        let code = super::build_command(&args);
+        let ok = format!("{code:?}") == format!("{:?}", std::process::ExitCode::SUCCESS);
+        (ok, out.exists())
+    };
+    let clean = "procedure main(void) {
+    variable total__count_i range 0 .. 100__count_i := 0;
+    start loop_sum if loop_sum.restarts() < 10__count_i {
+        total__count_i := total__count_i + 1__count_i;
+        restart loop_sum;
+    } end loop_sum;
+    write_output(\"{total__count_i}\\n\");
+    return;
+} end main;
+";
+    assert_eq!(run("clean", clean), (true, true));
+    // `n * n` of up to a billion overflows no 64 bits, but the range of
+    // the result isn't shown to fit 0 to 100.
+    let unproven = "function square__count_i(n__count_i range 0 .. 1_000_000_000__count_i) range 0 .. 100__count_i {
+    return n__count_i * n__count_i;
+} end square__count_i;
+procedure main(void) {
+    write_output(\"{square__count_i(3__count_i)}\\n\");
+    return;
+} end main;
+";
+    assert_eq!(run("unproven", unproven), (false, false));
+    let _ = std::fs::remove_dir_all(&dir);
+}
