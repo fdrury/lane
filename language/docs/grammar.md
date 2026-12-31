@@ -195,11 +195,10 @@ reserved_word = "map" | "queue" | "set" .
    LN-994). Any other letter or `_` straight after a number is L0106:
    there are no other suffixes. Checked: the name's unit is one the
    recipes declare (L0710) and the one where the number stands (L0712,
-   L0713, L0313); and it is a whole number of at most 128 bits, at most
-   170_141_183_460_469_231_731_687_303_715_884_105_727, or
-   170_141_183_460_469_231_731_687_303_715_884_105_728 straight after a
-   unary `-`; one beyond 64 bits is a 128-bit number (LN-1343, LN-1403,
-   L0106). *)
+   L0713, L0313); and it is a whole number of at most 256 bits, at most
+   2^255 - 1 (a number of 77 digits), or 2^255 straight after a unary
+   `-`; one beyond 64 bits is held in 128 bits, one beyond 128 in 256
+   (LN-1343, LN-1403, LN-1940, L0106). *)
 whole_number = ( short_digits | grouped_digits ) [ "__" number_name "_i" ]
              | bit_pattern "__" number_name "_i" .
 
@@ -254,9 +253,10 @@ fraction = short_digits
 (* A bit pattern (R61, R63): hex after `0x`, binary after `0b`, at most
    64 bits (L0106). More than four digits are grouped by fours from the
    right (R105, L0107): `0xFFFF_FFFF`. A bit pattern has no unit, so no
-   name; with a name it is a whole number, a raw code, at most 2^127 - 1,
-   held in 128 bits beyond 64 (`0b1111_1111_1111__kilopascals_i`, LN-994,
-   LN-1144, LN-1576, L0106). *)
+   name; with a name it is a whole number, a raw code, at most 2^255 - 1,
+   held in 128 bits beyond 64 and 256 beyond 128
+   (`0b1111_1111_1111__kilopascals_i`, LN-994, LN-1144, LN-1576, LN-1940,
+   L0106). *)
 bit_pattern = "0x" hex_digits | "0b" binary_digits .
 
 (* Hex digits, grouped by fours. *)

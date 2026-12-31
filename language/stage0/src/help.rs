@@ -191,8 +191,8 @@ COMMANDS
       name it with -o, and the files read_file reads are relative to its
       folder. It prints the same output and the same errors as `lane
       run`, much faster. Whole numbers are 64-bit here as on the VM
-      (128-bit where a range goes beyond 64 bits), and an overflow
-      stops both the same way (L1009).
+      (128-bit or 256-bit where a range goes beyond 64 or 128 bits),
+      and an overflow stops both the same way (L1009).
       --target windows-x86-64  a Windows .exe (the default on Windows)
       --target linux-x86-64    a Linux program for x86-64 PCs and
                                servers (and WSL), with no libc
@@ -633,8 +633,8 @@ RANGES OF WHOLE NUMBERS
   whose number of passes is known (a for-each over an array,
   `if loop_x.restarts() < N`, or a counter `if i__count_i < LIMIT`
   stepped on every pass). A calculated range beyond 64 bits makes the
-  local 128 bits, and what is stored in it is worked out in 128 (one
-  beyond 128 bits is L0723). Otherwise Lane says which store is unbounded
+  local 128 bits, beyond 128 bits 256, and what is stored in it is
+  worked out in that width (one beyond 256 bits is L0723). Otherwise Lane says which store is unbounded
   (L0723), and you declare the range. Constants need none. Until the
   prover exists, every store the compiler can't prove in range is checked
   while the program runs (L1020); one it can prove has no check at all.

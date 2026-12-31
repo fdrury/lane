@@ -172,7 +172,7 @@ function parsed__parsed_leg(line__log_line);
   `at__index_i - first` is how far a position is from the start, and that count is what is
   printed: `{at__index_i}` is L0867. Run-time messages say `first + 4 is past last (first + 2)`.
   Declare every other unit in a recipe (L0710).
-- A number ends in `_i` (whole: 64-bit, or 128-bit where its range goes beyond 64 bits), `_q` (fixed point, section 4), `_r`
+- A number ends in `_i` (whole: 64-bit, or 128-bit or 256-bit where its range goes beyond 64 or 128 bits), `_q` (fixed point, section 4), `_r`
   (bounded fraction, below), or `_f` (float, binary64, or binary32 by its unit's recipe). Nullable adds `_n`, always last: `best__count_i_n`,
   `found__flag_n`; on an array it marks the elements (`signals__count_i_n[729__count_i]`). A choice, record, outcome, or text type value has its
   type as its unit and no letter: `facing__heading`, `here__point`, `line__log_line`.
@@ -242,10 +242,11 @@ procedure declarations(void) {
   value, a float too (`share__count_f`), if every path assigns it before a read (L0628).
 - Only whole numbers declare `range LOW .. HIGH`; a local may write `range ?` (calculated,
   or L0723). A range beyond 64 bits holds 128 bits, `range 0 ..
-  170_141_183_460_469_231_731_687_303_715_884_105_727__count_i` (as does a literal or constant
-  beyond 64 bits, and `?` holding one); a 64-bit number widens to meet one, and one narrows
-  only where it is stored into a 64-bit range, which is checked (an index, a size, or a
-  built-in's argument other than `minimum`, `maximum`, `absolute_value`, `to_count`, `to_float` is L0866); 64-bit arithmetic stored straight into a 128-bit name is done in 128 bits. Whole-number parameters, results, fields, payloads, and file-level variables
+  170_141_183_460_469_231_731_687_303_715_884_105_727__count_i`, and one beyond 128 bits holds
+  256, the widest (to 2^255 - 1; beyond is L0723 or L0106) (as does a literal or constant that
+  wide, and `?` holding one); a narrower number widens to meet one, and one narrows only
+  where it is stored into a narrower range, which is checked (an index, a size, or a
+  built-in's argument other than `minimum`, `maximum`, `absolute_value`, `to_count`, `to_float` is L0866); narrower arithmetic stored straight into a wider name is done in its width. Whole-number parameters, results, fields, payloads, and file-level variables
   need a real range. A file-level `variable` (`trips__kilometres_i`, `mean__count_f`)
   needs a value; any procedure may assign it. Floats, flags, and constants take no range.
 - An array has a size `[64]`, named dimensions `[x: 10][y: 10]`, or a choice `[gear_state]`.

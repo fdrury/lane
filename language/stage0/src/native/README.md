@@ -334,6 +334,7 @@ Each value's machine type is fixed when compiling:
 |------|--------------|
 | whole number (`_i`, or a name with no type) | 64-bit signed whatever its declared range (widths from ranges come next, R86), every `+ - *` and `/` checked for overflow (L1009) |
 | 128-bit whole number (`_i` whose declared range goes beyond 64 bits, LN-1403) | its low word, then its high word, two's complement, kept in memory as a record is (`AggKind::Wide`, `codegen/wide.rs`): stored, copied, passed by address and returned through a result slot by the record code; worked out in a register pair (LN-1577): `+ -` and negation with `add`/`adc`, `sub`/`sbb` (the high word's overflow flag), comparisons and range checks with `cmp`/`sbb`, `*` of numbers within 64 bits with one `imul`, `/` toward zero and `rem` of such numbers by a positive divisor with one `idiv`; a larger product, the other roundings, `mod`, a unit conversion (exact in 256 bits, LN-1574), `to_float` (LN-1575), text (a fixed-point value's too, LN-1573) and `parse_integer` by the routines of `wide_runtime.rs`; a 64-bit operand widens (`cqo`), and a 128-bit value narrows to its low word only where a 64-bit range is checked or proved |
+| 256-bit whole number (`_i` whose range goes beyond 128 bits, LN-1940) | its four words, least significant first, two's complement, kept in memory as a 128-bit one is (`AggKind::Wide(256)`, 32 bytes): `+ -` and negation as a carry chain of four `adc`s or `sbb`s (the top word's overflow flag), comparisons and range checks with `cmp` and three `sbb`s (equality with `xor`s and `or`s), inline; `*` (sixteen `mul`s into eight words), every rounding of `/`, `rem`, `mod` (shift and subtract over all 256 bits), a unit conversion (exact inside in five words), `to_float` (binary64), text and `parse_integer` by the routines of `huge_runtime.rs`; a narrower operand widens (its top word's sign copied up), and a value narrows to its low words only where a narrower range is checked or proved |
 | float (`_f`, R116) | the 64 bits of an IEEE 754 binary64 value, held like a whole number and computed in `xmm0` and `xmm1` by SSE2 scalar instructions only (no x87, no FMA; `codegen/floats.rs`); a divisor of zero is L1002 and an infinite result L1009; shown by `fmt_f64` (`runtime.rs`) as its exact decimal, as `floats::show` |
 | `__flag` | 0 or 1; one byte in arrays |
 | `__character` | one byte |
@@ -501,7 +502,7 @@ register:
   far as they need, so a view to the end of a long input costs no more
   than a short one.
   `find`, `find_last`, and `parse_integer` give a nullable whole number; `parse_integer` gives
-  null beyond 64 bits (beyond 128 where it is stored straight into a 128-bit number, LN-1571), as the VM does (the value is built negative, so
+  null beyond 64 bits (beyond 128 or 256 where it is stored straight into a number that wide, LN-1571, LN-1940), as the VM does (the value is built negative, so
   `-9_223_372_036_854_775_808` parses). `character_from_code` checks
   0..127 (L1019).
 - **Collection layout:** one block, `[count][head][capacity]` (8 bytes

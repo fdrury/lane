@@ -334,18 +334,18 @@ pub const EXPLANATIONS: &[(&str, &str, &str)] = &[
       lost `-` shows, and only a float has one (`1.0e+3__count_q` is this error). C, \
       Rust and Fortran write `6.022e23` with the sign optional; Ada writes `6.022E+23` \
       and allows `E23` too. A named float has no `f` (LN-1144; its form is L0312). A \
-      whole number written in binary or hex and named (LN-994, LN-1144) is at most 2^127 \
-      - 1 (`0x7FFF_FFFF_FFFF_FFFF_FFFF_FFFF_FFFF_FFFF__count_i`, LN-1576), as one in \
+      whole number written in binary or hex and named (LN-994, LN-1144) is at most 2^255 \
+      - 1 (`0x7FFF` and fifteen more groups of `FFFF`, LN-1576, LN-1940), as one in \
       decimal is: `constant TOO_BIG__COUNT_I := \
-      0xFFFF_FFFF_FFFF_FFFF_FFFF_FFFF_FFFF_FFFF__count_i;` is this error. A whole number \
-      written in decimal is at most 128 \
-      bits (LN-1343, LN-1403): one beyond 64 bits is a 128-bit one, as a range beyond 64 \
-      bits makes a value one (L0866), up to \
-      `170_141_183_460_469_231_731_687_303_715_884_105_727`, and \
-      `170_141_183_460_469_231_731_687_303_715_884_105_728` only straight after a `-`, \
-      the least whole number; `constant BIG__COUNT_I := \
-      999_999_999_999_999_999_999_999_999_999_999_999_999__count_i;` is this error when \
-      checking, never a stop when the program runs.",
+      0x8000_0000_0000_0000_0000_0000_0000_0000_0000_0000_0000_0000_0000_0000_0000_0000__count_i;` is this error. A whole number \
+      written in decimal is at most 256 \
+      bits (LN-1343, LN-1403, LN-1940): one beyond 64 bits is held in 128, one beyond 128 \
+      in 256, as a range beyond them makes a value one (L0866), up to 2^255 - 1 \
+      (`57_896_044_618_658_097_711_785_492_504_343_953_926_634_992_332_820_282_019_728_792_003_956_564_819_967`, \
+      about 5.8 * 10^76), and 2^255 only straight after a `-`, the least whole number; \
+      `constant BIG__COUNT_I := \
+      1_000_000_000_000_000_000_000_000_000_000_000_000_000_000_000_000_000_000_000_000_000_000_000_000_000_000__count_i;` is this error when checking, never a stop \
+      when the program runs. A larger quantity needs a larger unit, or a float.",
     ),
     (
         "L0107",
@@ -1697,7 +1697,8 @@ pub const EXPLANATIONS: &[(&str, &str, &str)] = &[
       `range 0 .. WAYPOINT__TEXT.capacity()`), folded when compiling. A constant worked \
       out while the program runs, from its input or a call, has no value yet, so it \
       can't be a bound: write the largest value it can reach. The lower bound comes \
-      first, and both fit 128 bits: a range beyond 64 bits is held in 128 (LN-1403, LN-1573).",
+      first, and both fit 256 bits: a range beyond 64 bits is held in 128, one beyond 128 \
+      in 256 (LN-1403, LN-1573, LN-1940).",
     ),
     (
         "L0723",
@@ -1711,10 +1712,11 @@ pub const EXPLANATIONS: &[(&str, &str, &str)] = &[
       loop_x.restarts() < N`, or a counter on the start line (`if i__count_i < \
       LIMIT__COUNT_I`, with `i__count_i` stepped by at least 1 before every `restart`). \
       Then the range is the stored values plus the passes times the step. A range that \
-      passes 64 bits makes the local a 128-bit one, and what is stored in it is calculated \
-      in 128 bits (`variable p__count_i range ? := a__count_i * b__count_i;` takes any \
-      product of two 64-bit numbers, LN-1753); a range calculated beyond 128 bits is this \
-      error. Otherwise declare a range (`range LOW .. HIGH`), which is checked where the \
+      passes 64 bits makes the local a 128-bit one, one that passes 128 bits a 256-bit one, \
+      and what is stored in it is calculated in that width (`variable p__count_i range ? := \
+      a__count_i * b__count_i;` takes any product of two 64-bit numbers, LN-1753, and the \
+      cube of one takes 256 bits, LN-1940); a range calculated beyond 256 bits, the widest \
+      a whole number is held in, is this error, and the message says so. Otherwise declare a range (`range LOW .. HIGH`), which is checked where the \
       value is stored, or bound the loop. The message names the store that makes the range \
       unbounded, or the range calculated.",
     ),
@@ -1797,8 +1799,9 @@ pub const EXPLANATIONS: &[(&str, &str, &str)] = &[
         "Constant arithmetic (an array size, a capacity, or a constant's initializer made of \
       literals and constants, L0615) is worked out when checking, so its failures are \
       reported then, not when the program runs: a step that divides by zero (`/`, `rem`, \
-      `mod`), or a value outside the 64-bit range of whole numbers \
-      (-9_223_372_036_854_775_808 to 9_223_372_036_854_775_807).",
+      `mod`), or a value outside the range of whole numbers its operands are held in: 64 \
+      bits (-9_223_372_036_854_775_808 to 9_223_372_036_854_775_807), or 128 or 256 bits \
+      where an operand is a constant beyond 64 or 128 bits (LN-1403, LN-1940).",
     ),
     (
         "L0626",
@@ -4518,7 +4521,8 @@ pub const EXPLANATIONS: &[(&str, &str, &str)] = &[
       a product of two 64-bit values is 128 bits, and nothing wraps. An intermediate \
       whose interval goes beyond 128 bits (a product of 128-bit values, say) is \
       refused, since the processor engines stop on it too (L1009) and the widths would \
-      only grow.\n\
+      only grow; so is a whole number the program holds in 256 bits (its range beyond \
+      128 bits, LN-1940), which the processor engines compute with.\n\
       Fix: give the operands narrower ranges, or split the computation.",
     ),
     (
@@ -4752,20 +4756,22 @@ pub const EXPLANATIONS: &[(&str, &str, &str)] = &[
     ),
     (
         "L0866",
-        "A 128-bit whole number where a 64-bit one is needed",
-        "A whole number whose declared range goes beyond 64 bits is held in 128 (LN-1403), \
-      as Ada lets a range choose its type: a literal or a constant beyond 64 bits is one \
+        "A whole number beyond 64 bits where a 64-bit one is needed",
+        "A whole number whose declared range goes beyond 64 bits is held in 128, and one \
+      beyond 128 bits in 256 (LN-1403, LN-1940), as Ada lets a range choose its type: a \
+      literal or a constant beyond 64 bits is one \
       too, and so is an operation with one as an operand. It is computed with, compared, \
       stored, passed, returned, kept in arrays, records and collections, shown in a hole, \
       and parsed (`parse_integer()` stored straight into one). A 64-bit number widens to it \
       exactly wherever they meet. It narrows to 64 bits only where it is stored into a \
       declared range of 64 bits, which is checked (L1020). Anywhere else a 64-bit number is \
-      needed, a 128-bit one is this error: an index or a view's bracket, an array's size, \
+      needed, a 128-bit or 256-bit one is this error: an index or a view's bracket, an array's size, \
       the argument of a built-in other than `minimum`, `maximum`, `absolute_value`, \
       `to_count`, `compare` and `to_float` (which rounds it to the nearest float, ties to \
       even, LN-1575), a shift's amount, the value an `on` chooses by, a \
       recursion's measure, a hole with a bakery format, and an array operation on 128-bit \
-      elements. `variable c__character := character_from_code(100_000_000_000_000_000_000__count_i);` \
+      elements. A 256-bit one also can't become a binary32 float or a fixed-point one's \
+      float (binary64 only, by `to_float`). `variable c__character := character_from_code(100_000_000_000_000_000_000__count_i);` \
       is this error. Rust and Ada convert explicitly; C and `_BitInt(128)` narrow silently; \
       Zig refuses a narrowing at compile time and asks for `@intCast`.\n\
       Fix: store the value first in a variable whose declared range fits 64 bits, which \
@@ -5327,7 +5333,7 @@ pub const EXPLANATIONS: &[(&str, &str, &str)] = &[
       whole numbers, flags, characters, bit patterns and choices; contexts, `on`, calls \
       and the checks the IR keeps; arrays, records, text and text holes; nullable values, \
       views, unit conversions, fixed point, binary32 floats and bounded recursion. The \
-      rest, such as collections, 128-bit whole numbers, fractions, the text helpers and \
+      rest, such as collections, 128-bit and 256-bit whole numbers, fractions, the text helpers and \
       tasks, is refused with this error naming what isn't built, never compiled wrongly \
       (LN-2000). `lane run` still runs the program, and `lane build` for an x86-64 target \
       covers more.",

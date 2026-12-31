@@ -354,6 +354,8 @@ queues, sets and maps, with `add`, `without_first`, `without_last`,
 
 Each is refused with L1320:
 
+- 256-bit whole numbers (a range beyond 128 bits, LN-1940), named by
+  their width;
 - fractions (`_r`), conversions of 128-bit numbers and 128-bit
   products, and holes of 128-bit numbers with a format;
 - holes with a format of a converted number or of text;

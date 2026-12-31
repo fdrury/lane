@@ -188,7 +188,7 @@ a real name carries its unit (L0406).
 | R83 | Containers start empty with `:= {}`; items may be listed to pre-fill them, as with arrays (a queue or set; a map starts empty). | Decided; implemented in stage 0, natively too |
 | R84 | Views (windows into any array, internally a pointer, a length per dimension, and a step per dimension, existing only for the statement or call that reads them): `line__text[first + 6__count_i .. first + 12__count_i]` (the 7 elements from 6 after `first` to 12 after it, both ends included, LN-010), `line__text[first + 6__count_i .. last]` (to the end). On an array of more dimensions each one a view fixes or narrows is named (R56), in any order: a position drops it, a range keeps it, and a dimension not named is kept whole: `grid[x: first + 2__count_i .. first + 4__count_i][y: first + 4__count_i .. first + 8__count_i]` is a 3 by 5 block, `grid[y: first + 2__count_i]` a column, `grid[x: first + 1__count_i]` a row; `all` is not written in an index, so `grid[x: first + 1__count_i][y: all]` is L0823, as `[y: first .. last]` and a one-dimensional `x[all]` are, each with a help that drops the bracket (LN-254, LN-1656, LN-2600). A view is read where it is written, a constant in a block may hold one for the rest of the block, a snapshot that is read in place when nothing writes its array meanwhile (LN-1103), and a view of a variable is also a place of `:=`, which writes the array (R113). Both ends are positions, anchored (R99); an empty view ends one before it starts, and an end further back is L0232. The form before LN-010, `[first + 6__count_i for 7__count_i]`, is L0231, whose help gives the end. See 10.4. A view is an operand of an array operation and the place it is computed into (LN-590, 10.7). | Decided; implemented in stage 0, natively too: blocks, columns, and view places on every engine (LN-250); a view of text is text, as long as the view (LN-195), and a column of characters is a character array |
 | R85 | Methods without OOP: `x.f(args)` means `f(x, args)`, in expressions only. There is no statement shorthand for changing `x`: a change is always written `x := x.f(args);` (R37). With the same variable on both sides, `x := x.f(...)` updates `x` in place: a language rule, not an optimisation, so no copy of `x` is ever made and the stack and timing a program states don't rest on something hidden (LN-312, 7.2). No inheritance, no dynamic dispatch, no hidden `this`. | Decided; implemented (the statement form is L0809; the update runs in place on every engine and natively) |
-| R86 | Whole-number widths come only from declared ranges (R22); there is no default width. A whole number whose declared range goes beyond 64 bits is held in 128 bits on every engine (LN-1403), as Ada lets a range choose its type: no new letter or type name. So is a literal or constant beyond 64 bits, an operation with a 128-bit operand, a `range ?` local a 128-bit value is stored in (LN-1570), and a `range ?` local whose calculated range passes 64 bits (LN-1753); every other whole number is held in 64. Every intermediate fits its width or stops with L1009 (`semantics.rs` and `semantics::wide`, the one definition the VM, native code, constant folding, and the ranges share). A 64-bit operand meeting a 128-bit one widens, exactly, and arithmetic on 64-bit numbers whose result goes straight into a 128-bit name (a declaration's value, an assignment, a `return` from a 128-bit function, an argument for a 128-bit parameter) is done in 128 bits, all of it (LN-1572, LN-1745); a 128-bit value narrows only where it is stored into a declared range of 64 bits, which is checked (L1020) or proved, and anywhere else a 64-bit number is needed it is L0866, but for `to_float`, which rounds it once to the nearest float (LN-1575). A fixed-point range beyond 64 bits of steps is held in 128 bits too (LN-1573), and a fixed-point product converted where it is stored is one operation, exact inside, so only its rounded result must fit (LN-1746). Narrower widths following from ranges are the next step. `lane ranges` shows the width each range implies. | Decided; 64 and 128 bits implemented on every engine, and the overflow checks the ranges prove left out natively (5.2a); narrower widths next (LN-106) |
+| R86 | Whole-number widths come only from declared ranges (R22); there is no default width. A whole number whose declared range goes beyond 64 bits is held in 128 bits, and one whose range goes beyond 128 bits in 256, on the VM and natively (LN-1403, LN-1940): the smallest of 64, 128 and 256 bits that holds the range, fixed when compiling, as Ada lets a range choose its type: no new letter or type name. 256 bits is the widest (`semantics::MAX_BITS`, one constant; LN-2450 asks whether it should be wider); a range beyond it is L0723 (calculated) or L0106 (a literal), and the message gives the range and the widest. So is a literal or constant beyond 64 (or 128) bits, an operation with an operand that wide (as wide as its widest operand), a `range ?` local such a value is stored in (LN-1570), and a `range ?` local whose calculated range passes 64 or 128 bits (LN-1753); every other whole number is held in 64. Every intermediate fits its width or stops with L1009 (`semantics.rs`, `semantics::wide` and `semantics::huge`, the one definition the VM, native code, constant folding, and the ranges share; `int.rs` is the fixed-width arithmetic beneath, no heap allocation). A narrower operand meeting a wider one widens, exactly, and arithmetic on narrower numbers whose result goes straight into a wider name (a declaration's value, an assignment, a `return` from a wider function, an argument for a wider parameter) is done in the name's width, all of it (LN-1572, LN-1745); a value narrows only where it is stored into a declared range of a narrower width, which is checked (L1020) or proved, and anywhere else a 64-bit number is needed it is L0866, but for `to_float`, which rounds it once to the nearest float (LN-1575; binary64 only for 256 bits). A fixed-point range beyond 64 bits of steps is held in 128 bits too (LN-1573), and no wider (LN-2451), and a fixed-point product converted where it is stored is one operation, exact inside, so only its rounded result must fit (LN-1746). Narrower widths following from ranges are the next step. `lane ranges` shows the width each range implies. | Decided; 64 and 128 bits implemented on every engine, 256 on the VM and x86-64 (WebAssembly, Cortex-M and the FPGA refuse it by name), and the overflow checks the ranges prove left out natively (5.2a); narrower widths next (LN-106) |
 | R87 | No constructors: records are built with a literal naming every field, and setup logic lives in ordinary functions that return a record. No inheritance: composition plus variants handled with `on` instead. | Decided |
 | R88 | All maps and sets are sorted: predictable lookup time (no hash-collision worst case), ordered iteration, and deterministic behaviour. | Decided; implemented in stage 0, natively too |
 | R89 | A collection's kind is part of its name, after the element type: `todo__point_queue`, `seen__point_set`, `signals__wire_name_to_count_i_map` (R92, R95). | Decided; implemented in stage 0, natively too |
@@ -1345,7 +1345,7 @@ outcome parsed { NUMBER__PARSED gives value__count_i range 0 .. 9, }
   context's pass bound; `parse_integer()` gives any 64-bit number, or
   null for digits that don't fit 64 bits (a value from outside is
   validated where it is stored, R100), and stored straight into a 128-bit
-  whole number any 128-bit one (LN-1571); a division by its rounding (every
+  or 256-bit whole number any number of that width (LN-1571, LN-1940); a division by its rounding (every
   rounding is monotonic, so the bounds are the rounded quotients of the
   corners). Every built-in has an entry (`ranges::builtin_range`, which a
   test holds to `builtins::ALL`): a rule of its own, any 64-bit number
@@ -1378,16 +1378,20 @@ outcome parsed { NUMBER__PARSED gives value__count_i range 0 .. 9, }
   context steps it by at least 1 and every `restart` comes after such a
   step. The range is then the stored values' hull plus the passes times
   the step. A range that passes 64 bits makes the local a 128-bit one
-  (LN-1753), and what is stored in it is then worked out in 128 bits
-  (LN-1572): `variable p__count_i range ? := a__count_i * b__count_i;`
-  holds the exact product of any two 64-bit numbers. Since the types
-  come before the ranges, the ranges name such locals, calculating them
-  as if every calculation stored into them were exact, and the program
-  is checked again from the start with them held in 128 bits
-  (`check_parsed_in`). Otherwise the compiler reports L0723, naming the
-  variable, the store that makes the range unbounded, and the fix:
-  declare the range, or bound the loop; a range calculated beyond what
-  the local can hold, 128 bits, is L0723 too, which names the range. The analysis is sound but simple, and its
+  (LN-1753), one that passes 128 bits a 256-bit one (LN-1940), and what
+  is stored in it is then worked out in that width (LN-1572):
+  `variable p__count_i range ? := a__count_i * b__count_i;` holds the
+  exact product of any two 64-bit numbers, and `variable q__count_i
+  range ? := p__count_i * p__count_i * p__count_i;` the cube of one near
+  2^64. Since the types come before the ranges, the ranges name such
+  locals with the width each needs, calculating them as if every
+  calculation stored into them were exact, and the program is checked
+  again from the start with them held that wide, until no local widens
+  further (`check_parsed_in`). Otherwise the compiler reports L0723,
+  naming the variable, the store that makes the range unbounded, and the
+  fix: declare the range, or bound the loop; a range calculated beyond
+  what any local can hold, 256 bits, is L0723 too, which names the range
+  and the widest. The analysis is sound but simple, and its
   limits are deliberate: relations only as 5.2a's rules find them,
   `-- requires` used only as facts at the function's entry, a for-each over
   an array parameter bounded only when every call of its function passes
@@ -1412,21 +1416,38 @@ outcome parsed { NUMBER__PARSED gives value__count_i range 0 .. 9, }
 - **`lane ranges <file>`** lists every range, declared or calculated
   (with the stores each `?` came from), the width it implies, the `?`
   that couldn't be calculated and why, and every check, kept or omitted.
-- **Widths (R86).** A range beyond 64 bits chooses 128 bits (LN-1403):
-  every engine holds such a whole number in 128 bits, and every other in
-  64 (`semantics.rs`); a calculated range (`range ?`) chooses the same
-  way (LN-1753). Bounds may be any 128-bit numbers; beyond is
-  L0106 for a literal and L0722 for arithmetic. A fixed-point range's
-  stored numbers may go beyond 64 bits too, and are then held in 128
-  (LN-1573). The intervals themselves
-  are kept in 256 bits (`ranges/big.rs`), so a sum or product of two
-  128-bit bounds is exact up to where it saturates (`2^200`, beyond any
-  value), as `2^100` was beyond every 64-bit one; a 64-bit expression's
-  bound of `2^100` or more counts as unbounded, as before. Narrower
-  widths are next: by a fixed rule in the spec, the compiler will store a
-  value as signed only if its range includes negatives, in the smallest
-  of 8/16/32/64/128 bits that holds it; `lane ranges` already shows that
-  width ("signed 128" for one beyond 64 bits).
+- **Widths (R86).** A range beyond 64 bits chooses 128 bits (LN-1403),
+  one beyond 128 bits chooses 256 (LN-1940): the engines hold such a
+  whole number in that many bits, and every other in 64 (`semantics.rs`);
+  a calculated range (`range ?`) chooses the same way (LN-1753). The
+  widths double, 64, 128, 256, so a value's size and every operation's
+  steps are known when compiling: no heap, no loop whose length depends
+  on the value (a 256-bit division always shifts all 256 bits). 256 is
+  the widest, one constant (`semantics::MAX_BITS`); whether it should be
+  wider is LN-2450. Bounds may be any 256-bit numbers; beyond is L0106
+  for a literal and L0722 for arithmetic. A fixed-point range's stored
+  numbers may go beyond 64 bits too, and are then held in 128 (LN-1573),
+  not wider (LN-2451). The intervals themselves are kept in 576 bits
+  (`ranges/big.rs`, twice the widest and a word), so a sum or product of
+  two 256-bit bounds is exact up to where it saturates (`2^520`, beyond
+  any value), as `2^100` was beyond every 64-bit one; a 64-bit
+  expression's bound of `2^100` or more counts as unbounded, as before.
+  Other languages: C23's `_BitInt(N)` lets the programmer name any width
+  up to an implementation's limit (Clang allows 8,388,608 bits) and
+  leaves signed overflow undefined; Zig's `i256` is a named type of any
+  width with overflow a checked illegal behaviour in safe builds; Rust
+  stops at `i128` and leaves wider numbers to crates (`ruint`,
+  `primitive-types`, or the heap-allocating `num-bigint`); Ada's range
+  types choose a base type from the range, as Lane does, but GNAT's
+  widest is `Long_Long_Long_Integer`, 128 bits, and a range beyond it is
+  a compile error. Lane keeps Ada's rule (the range chooses, nothing is
+  named) with Zig's checked overflow, and a doubling ladder like the
+  fixed sizes Rust and Zig compile best, rather than C's any-width
+  `_BitInt`. Narrower widths are next: by a fixed rule in the spec, the
+  compiler will store a value as signed only if its range includes
+  negatives, in the smallest of 8/16/32/64/128/256 bits that holds it;
+  `lane ranges` already shows that width ("signed 128" or "signed 256"
+  for one beyond 64 or 128 bits).
 - Because overflow is ruled out by proof and arithmetic is exact, width
   affects memory and speed, not meaning. The compiler report lists every
   chosen layout.
@@ -1865,15 +1886,17 @@ every check, and one that fails reports its own code (LN-2201).
 - Every expression means its exact mathematical value. A
   subexpression's range follows from its operands' ranges.
 - Each intermediate is stored at a width chosen by a fixed spec rule,
-  at most 64 bits, or 128 where an operand is a 128-bit number (R86,
-  LN-1403). A subexpression that can't be shown to fit is a
+  at most 64 bits, or 128 or 256 where an operand is a number that wide
+  (R86, LN-1403, LN-1940). A subexpression that can't be shown to fit is a
   compile error: there is no wraparound and no saturation. Until the
   prover exists, stage 0 checks it while running instead: every
   intermediate fits its width or stops with L1009, on every engine
-  (`semantics.rs`, `semantics::wide`; Ada's rule with a 64-bit base
-  range, or 128 for a range beyond it, where Java and Go wrap and C
-  leaves overflow undefined). A 128-bit unit conversion is exact inside
-  too, its product in 256 bits (LN-1574). `rem` and `mod` always fit
+  (`semantics.rs`, `semantics::wide`, `semantics::huge`; Ada's rule with
+  a 64-bit base range, or 128 or 256 for a range beyond it, where Java
+  and Go wrap and C leaves overflow undefined). A 128-bit unit conversion
+  is exact inside too, its product in 256 bits (LN-1574), and a 256-bit
+  one in 512 (natively five words: the product of a 256-bit number and a
+  64-bit factor). `rem` and `mod` always fit
   (`MIN rem -1` is 0); a unit conversion is one operation whose product
   is exact and only its rounded result must fit, and so is a fixed-point
   product converted where it is stored (LN-1746): `(a * b * num + add) /
@@ -1923,8 +1946,9 @@ every check, and one that fails reports its own code (LN-2201).
   running.
 - **Run time:** the VM divides with
   `semantics::divide` (64-bit operands, rounded as written) or
-  `semantics::wide::divide` (128-bit ones); native code divides 128-bit
-  numbers by shifting and subtracting (`wide_runtime.rs`, the quotient
+  `semantics::wide::divide` (128-bit ones) or `semantics::huge::divide`
+  (256-bit ones); native code divides 128-bit and 256-bit numbers by
+  shifting and subtracting (`wide_runtime.rs`, `huge_runtime.rs`, the quotient
   rounded on its magnitude), and 64-bit ones with `idiv` and
   adjusts the truncated quotient by the remainder's sign against the
   divisor's (and, for nearest, `|r|` against `|d| - |r|`). A remainder
@@ -2133,14 +2157,15 @@ mix__bits32 := (b__bits32 and c__bits32) or ((not b__bits32) and d__bits32);
   else (an assignment, an operand, an array's items) a bare binary or
   hex literal is a bit pattern, so storing it in a whole number is L0834;
   named, `0xFFF__kilopascals_i`, it is a whole number anywhere (LN-1395).
-  A named one may be up to 2^127 - 1, as a decimal one
+  A named one may be up to 2^255 - 1, as a decimal one
   (`0xFFFF_FFFF_FFFF_FFFF__count_i` is 2^64 - 1, held in 128 bits); beyond
-  is L0106 (LN-1576). So the base still says what a number is: decimal is
+  is L0106 (LN-1576, LN-1940). So the base still says what a number is: decimal is
   never bits (a decimal number where a bit pattern is held, passed or
   compared is L0315, whose help writes it in hex, LN-1344), and binary or
   hex in a whole number is a code. A decimal whole number is at most
-  2^127 - 1 (LN-1343, LN-1403; one beyond 64 bits is a 128-bit number),
-  or 2^127 straight after a unary `-` (the least whole number); beyond,
+  2^255 - 1 (LN-1343, LN-1403, LN-1940; one beyond 64 bits is held in
+  128 bits, one beyond 128 in 256), or 2^255 straight after a unary `-`
+  (the least whole number); beyond,
   it is L0106 when checking, never a stop when the program runs.
 - Plain `+`, `-`, `*`, `/` on bit patterns are errors, which prevents
   accidental wrapping.
@@ -6386,7 +6411,7 @@ interpolation, lookup tables; unit- and frame-aware) and `plotting`
   hashes checked on every build (L0885, L0886, L0847); `lane fetch`
   (`fetch.rs`) copies from folders and writes the hashes; targets,
   limits, and program starts feed the build (L0887 to L0889).
-- **Value model:** integers (128-bit), characters, flags, bit patterns,
+- **Value model:** integers (64, 128 or 256 bits, LN-1940), characters, flags, bit patterns,
   nested arrays, records, choice members, collections, and `null`.
   Arrays, records, and collections are shared when copied (`Rc`, copied
   on the first change while shared), so arguments and loads cost a
@@ -7148,7 +7173,8 @@ range's.
   (`range 0 .. 120` is 7 bits), signed otherwise. A comparison the
   intervals decide is a constant, and a test such as `i < 8` narrows
   `i` on its path, as the ranges do (5.2a). A value beyond 128 bits is
-  refused (L1204).
+  refused (L1204), and so is a program that holds a 256-bit whole number
+  (LN-1940).
 - **Numbers.** Whole numbers, fixed point (its stored whole number:
   a delta of 1/2^k rescales with a shift and a rounding step, a decimal
   delta with a constant multiply and divide), flags, characters, bytes,
@@ -7542,7 +7568,9 @@ hello.wasm` runs it, and so does a browser with a small WASI shim.
   conversions with an offset or a fraction, and fixed-point products
   converted where they are stored (LN-1746), are worked out exactly in
   128 bits by the same routines. `to_fixed` of a float is a small
-  routine that rounds as the VM does and reports overflow.
+  routine that rounds as the VM does and reports overflow. A 256-bit
+  whole number (LN-1940) is refused by name (L1320), as Cortex-M (L1300)
+  and the FPGA (L1204) refuse it.
 - **Views** (R84) are copies, each into a buffer of its own with room
   for every element of what it views, so a view reads as any array and
   keeps the elements it was made with, as on the VM (LN-1103). Compared:
@@ -7655,11 +7683,18 @@ design"):
     numbers within 64 bits one `imul` or `idiv`, in a register pair; a
     larger product or quotient and a number's text are routines
     (`wide_runtime.rs`), on numbers kept in memory between operations
-    (LN-1577).
+    (LN-1577). 256-bit ones are built the same way on x86-64 (LN-1940):
+    a sum, a difference and a negation a carry chain four words long and
+    a comparison `cmp` and three `sbb`s, inline; a product (sixteen
+    `mul`s), a quotient (shift and subtract, all 256 bits), a unit
+    conversion, text, parsing and a float are routines
+    (`huge_runtime.rs`), as Clang calls library routines for
+    `_BitInt(256)`.
 14x. Integer width rule (LN-106, LN-026). Direction: width follows from the declared range
     and is identical on every target (unlike C's `int`), so it is not a
     per-project setting, which would also make libraries incompatible.
-    Ranges exist (5.2), and choose 128 bits beyond 64 (LN-1403); below
+    Ranges exist (5.2), and choose 128 bits beyond 64 (LN-1403) and 256
+    beyond 128 (LN-1940); below
     that, storage doesn't follow them yet: stage 0's engines store every
     other whole number in 64 bits (`semantics.rs`), stopping with an error
     on overflow; narrower widths from ranges are the next step. Open: frozen widths and atomicity for shared or persisted data
