@@ -5700,7 +5700,11 @@ impl UnitChecker {
             | Method::MatchesExtended
             | Method::FindCompiled
             | Method::FindBacktrackingCompiled
-            | Method::MatchesCompiled => {
+            | Method::MatchesCompiled
+            | Method::FindCompiledFrom
+            | Method::FindBacktrackingCompiledFrom
+            | Method::FindCompiledWithin
+            | Method::FindBacktrackingCompiledWithin => {
                 args.iter().for_each(|a| {
                     self.expr(a);
                 });

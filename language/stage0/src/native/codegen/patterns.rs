@@ -117,6 +117,8 @@ impl<'p> Cg<'p> {
         self.a.load(W64, Rdx, tp.mem(0));
         self.a.load(W64, R8, tn.mem(0));
         self.a.mov_ri(W32, R9, 1);
+        self.a.mov_rr(W64, R10, R8);
+        self.a.alu_rr(Alu::Xor, W32, R11, R11);
         self.a.call(self.regex.pike);
         Ok(())
     }
@@ -173,8 +175,8 @@ impl<'p> Cg<'p> {
         let backtracking = m
             .compiled()
             .unwrap_or_else(|| m.pattern().is_some_and(|p| p.1));
-        // The receiver, the pattern, then the budget, as the VM evaluates
-        // them.
+        // The receiver, the pattern, the budget, the start, then the end, as
+        // the VM evaluates them.
         let (tp, tn) = self.pattern_subject(m, receiver, span)?;
         let (code, caps) = self.pattern_code(m, args, span)?;
         let budget = if backtracking {
@@ -182,10 +184,58 @@ impl<'p> Cg<'p> {
         } else {
             None
         };
+        let from = if m.starts_at() {
+            let at = args.len() - if m.ends_at() { 2 } else { 1 };
+            Some(self.int_operand(args[at])?)
+        } else {
+            None
+        };
+        let end = if m.ends_at() {
+            Some(self.int_operand(*args.last().expect("an end"))?)
+        } else {
+            None
+        };
+        // A start past the text's end is refused (L1062, LN-1838).
+        if let Some(f) = from {
+            self.a.load(W64, Rax, f.mem(0));
+            self.a.load(W64, Rcx, tn.mem(0));
+            self.a.cmp_rr(W64, Rax, Rcx);
+            let message = regex::engine::start_message(m);
+            let stop = self.fail_stub("L1062", span, &message, vec![]);
+            self.a.jcc(Cond::A, stop);
+        }
+        // An end past the text's end, or before the start, is refused
+        // (L1063, LN-2084).
+        if let (Some(f), Some(e)) = (from, end) {
+            let message = regex::engine::end_message(m);
+            let stop = self.fail_stub("L1063", span, &message, vec![]);
+            self.a.load(W64, Rax, e.mem(0));
+            self.a.load(W64, Rcx, tn.mem(0));
+            self.a.cmp_rr(W64, Rax, Rcx);
+            self.a.jcc(Cond::A, stop);
+            self.a.load(W64, Rcx, f.mem(0));
+            self.a.cmp_rr(W64, Rax, Rcx);
+            self.a.jcc(Cond::B, stop);
+        }
         self.load_code(code);
         self.a.load(W64, Rdx, tp.mem(0));
-        self.a.load(W64, R8, tn.mem(0));
-        self.a.alu_rr(Alu::Xor, W32, R9, R9);
+        // The search is cut at the end, and `$` matches only at the text's
+        // whole length (LN-2084): r10 for the Pike machine, r9 for
+        // backtracking.
+        match end {
+            Some(e) => self.a.load(W64, R8, e.mem(0)),
+            None => self.a.load(W64, R8, tn.mem(0)),
+        }
+        if backtracking {
+            self.a.load(W64, R9, tn.mem(0));
+        } else {
+            self.a.alu_rr(Alu::Xor, W32, R9, R9);
+            self.a.load(W64, R10, tn.mem(0));
+        }
+        match from {
+            Some(f) => self.a.load(W64, R11, f.mem(0)),
+            None => self.a.alu_rr(Alu::Xor, W32, R11, R11),
+        }
         let match_sc = self
             .record_type("pattern_match", span)?
             .ok_or_else(|| unsupported(span, "`pattern_match` is not a record"))?;

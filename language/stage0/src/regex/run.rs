@@ -65,6 +65,7 @@ fn add(
     pc: u32,
     mut caps: Captures,
     pos: usize,
+    eol: bool,
 ) {
     stack.push(Frame::Explore(pc));
     while let Some(f) = stack.pop() {
@@ -97,13 +98,13 @@ fn add(
                 }
             }
             Inst::End => {
-                if pos == text.len() {
+                if eol && pos == text.len() {
                     stack.push(Frame::Explore(pc + 1));
                 }
             }
             Inst::Mark(_) | Inst::Moved(_) => stack.push(Frame::Explore(pc + 1)),
             // Refused when compiling for this search.
-            Inst::Back(_) => {}
+            Inst::Back(..) => {}
             Inst::Char(_) | Inst::Any | Inst::Set(..) | Inst::Match => {
                 list.pcs.push(pc);
                 list.caps.push(caps);
@@ -119,21 +120,28 @@ fn add(
 /// thread that started later always comes after one that started earlier,
 /// so once a match is found no new thread starts, and the ones that
 /// started after it are dropped.
-pub(super) fn search(p: &Program, text: &[u8]) -> Option<Captures> {
-    search_with(p, text, false)
-}
-
-/// [`search`], or with `whether` only whether any match exists: the search
-/// stops at the first thread that reaches `Match` (LN-1837), with its
-/// captures, which need not be the leftmost-longest match's.
-pub(super) fn search_with(p: &Program, text: &[u8], whether: bool) -> Option<Captures> {
+///
+/// With `whether`, only whether any match exists: the search stops at the first thread that reaches `Match` (LN-1837), with its
+/// captures, which need not be the leftmost-longest match's. The search
+/// starts at position `from` (LN-1838), and positions stay the whole
+/// text's: `^` matches only at 0 and `$` only at the text's end, as with
+/// POSIX's `REG_NOTBOL` from any later start. Without `eol`, `$` doesn't
+/// match at the end of `text`, which is then a cut before the end of the
+/// text searched (POSIX's `REG_NOTEOL`, LN-2084).
+pub(super) fn search_with(
+    p: &Program,
+    text: &[u8],
+    from: usize,
+    whether: bool,
+    eol: bool,
+) -> Option<Captures> {
     let n = p.insts.len();
     let mut now = Threads::new(n);
     let mut next = Threads::new(n);
     let mut mark = vec![0usize; n];
     let mut stack = Vec::with_capacity(2 * n + 2);
     let mut best: Option<Captures> = None;
-    let mut pos = 0usize;
+    let mut pos = from;
     loop {
         if best.is_none() {
             add(
@@ -145,6 +153,7 @@ pub(super) fn search_with(p: &Program, text: &[u8], whether: bool) -> Option<Cap
                 0,
                 [None; SLOTS],
                 pos,
+                eol,
             );
         }
         if now.pcs.is_empty() && (best.is_some() || pos >= text.len()) {
@@ -179,6 +188,7 @@ pub(super) fn search_with(p: &Program, text: &[u8], whether: bool) -> Option<Cap
                     pc + 1,
                     caps,
                     pos + 1,
+                    eol,
                 );
             }
         }
@@ -204,12 +214,20 @@ enum Step {
 /// that has one is the answer; the first path found to reach it gives the
 /// groups. Each instruction run is a step, and the search ends with
 /// [`Spent`] when `budget` steps have run. A stack entry is pushed only by
-/// a step, so the stack never holds more than `budget` entries.
-pub(super) fn backtrack(p: &Program, text: &[u8], budget: u64) -> Result<Option<Captures>, Spent> {
+/// a step, so the stack never holds more than `budget` entries. The first
+/// start is `from` (LN-1838), and `eol` says whether `$` matches at the end
+/// of `text`, as in [`search_with`].
+pub(super) fn backtrack(
+    p: &Program,
+    text: &[u8],
+    from: usize,
+    budget: u64,
+    eol: bool,
+) -> Result<Option<Captures>, Spent> {
     let mut steps: u64 = 0;
     let mut stack: Vec<Step> = Vec::new();
     let mut loops = vec![usize::MAX; p.loops];
-    for start in 0..=text.len() {
+    for start in from..=text.len() {
         let mut caps: Captures = [None; SLOTS];
         let mut best: Option<Captures> = None;
         stack.push(Step::Try(0, start));
@@ -257,7 +275,7 @@ pub(super) fn backtrack(p: &Program, text: &[u8], budget: u64) -> Result<Option<
                         pc += 1;
                     }
                     Inst::End => {
-                        if pos != text.len() {
+                        if !eol || pos != text.len() {
                             break;
                         }
                         pc += 1;
@@ -274,13 +292,20 @@ pub(super) fn backtrack(p: &Program, text: &[u8], budget: u64) -> Result<Option<
                         }
                         pc += 1;
                     }
-                    Inst::Back(g) => {
+                    Inst::Back(g, folded) => {
                         let g = usize::from(g);
                         let (Some(s), Some(e)) = (caps[2 * g], caps[2 * g + 1]) else {
                             break;
                         };
                         let len = e - s;
-                        if pos + len <= text.len() && text[s..e] == text[pos..pos + len] {
+                        let same = |a: &[u8], b: &[u8]| {
+                            if folded {
+                                a.eq_ignore_ascii_case(b)
+                            } else {
+                                a == b
+                            }
+                        };
+                        if pos + len <= text.len() && same(&text[s..e], &text[pos..pos + len]) {
                             pos += len;
                             pc += 1;
                         } else {

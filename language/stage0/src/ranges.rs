@@ -4407,7 +4407,11 @@ impl<'p, 'g> Fa<'p, 'g> {
             | Method::MatchesExtended
             | Method::FindCompiled
             | Method::FindBacktrackingCompiled
-            | Method::MatchesCompiled => None,
+            | Method::MatchesCompiled
+            | Method::FindCompiledFrom
+            | Method::FindBacktrackingCompiledFrom
+            | Method::FindCompiledWithin
+            | Method::FindBacktrackingCompiledWithin => None,
             // LN-504: a count that only grows, held in 64 bits.
             Method::Dropped => Some(Iv::new(0, i128::from(semantics::MAX))),
         }

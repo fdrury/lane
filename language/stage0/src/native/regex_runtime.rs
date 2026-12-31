@@ -28,13 +28,17 @@ const THREAD: i32 = 8 + 8 * SLOTS as i32;
 /// Labels of the routines, the captures they give, and how large their
 /// buffers must be.
 pub struct RegexRuntime {
-    /// `pike(rcx = program, rdx = text, r8 = length, r9 = whether) -> rax =
-    /// 1 (a match, its captures in [`RegexRuntime::caps`]) or 0`. With
-    /// `whether` 1 it stops at the first match found (LN-1837).
+    /// `pike(rcx = program, rdx = text, r8 = length, r9 = whether, r10 =
+    /// where `$` matches, r11 = from) -> rax = 1 (a match, its captures in
+    /// [`RegexRuntime::caps`]) or 0`. With `whether` 1 it stops at the
+    /// first match found (LN-1837); it starts at position `from`, at most
+    /// the length (LN-1838). The length is where the search is cut, and `$`
+    /// matches only at the text's whole length, past a cut (LN-2084).
     pub pike: Label,
-    /// `backtrack(rcx = program, rdx = text, r8 = length, r10 = budget) ->
-    /// rax = 1 (a match, its captures in [`RegexRuntime::caps`]), 0 (none),
-    /// or 2 (the budget ran out)`.
+    /// `backtrack(rcx = program, rdx = text, r8 = length, r9 = where `$`
+    /// matches, r10 = budget, r11 = from) -> rax = 1 (a match, its captures
+    /// in [`RegexRuntime::caps`]), 0 (none), or 2 (the budget ran out)`, as
+    /// `pike`.
     pub backtrack: Label,
     add: Label,
     /// The captures of the last match, made on first use.
@@ -109,12 +113,12 @@ impl RegexRuntime {
             let stack = img.bss(16 * (2 * n + 4), 16);
             let vars = img.bss(64, 16);
             self.emit_pike(a, caps, work, best, lists, mark, stack, vars);
-            self.emit_add(a, work, mark, stack);
+            self.emit_add(a, work, mark, stack, vars);
         }
         if self.backtrack_used {
             let stack = img.bss(16 * (BUDGET_MAX as u32 + 2), 16);
             let loops = img.bss(8 * self.loops.max(1) as u32, 16);
-            let vars = img.bss(16, 16);
+            let vars = img.bss(32, 16);
             self.emit_backtrack(a, caps, work, best, stack, loops, vars);
         }
     }
@@ -173,10 +177,11 @@ impl RegexRuntime {
         a.jmp(yes);
     }
 
-    /// The Pike machine, as `regex::run::search`. r12 = the first
+    /// The Pike machine, as `regex::run::search_with`. r12 = the first
     /// instruction, r13 = the text, r14 = its length, r15 = the position,
     /// rbx = the list of threads at it; `vars` holds the other list (0),
-    /// whether a match was found (8), and the thread being run (16).
+    /// whether a match was found (8), the thread being run (16), whether
+    /// groups are wanted (24), and where `$` matches (32).
     #[allow(clippy::too_many_arguments)]
     fn emit_pike(
         &self,
@@ -199,11 +204,14 @@ impl RegexRuntime {
         let found = Mem::Symbol(vars, 8);
         let k = Mem::Symbol(vars, 16);
         let whether = Mem::Symbol(vars, 24);
+        // Where `$` matches (LN-2084), read by `add`.
+        let eol_at = Mem::Symbol(vars, 32);
         a.bind(self.pike);
         for r in [R12, R13, R14, R15] {
             a.push(r);
         }
         a.store(W64, whether, R9);
+        a.store(W64, eol_at, R10);
         a.lea(R12, Mem::Base(Rcx, INSTRUCTION_BYTES as i32));
         a.mov_rr(W64, R13, Rdx);
         a.mov_rr(W64, R14, R8);
@@ -218,7 +226,8 @@ impl RegexRuntime {
         a.lea(Rax, Mem::Symbol(lists[1], 0));
         a.store_imm(W64, Mem::Base(Rax, 0), 0);
         a.store(W64, next_list, Rax);
-        a.alu_rr(Alu::Xor, W32, R15, R15);
+        // The first position is `from` (LN-1838).
+        a.mov_rr(W64, R15, R11);
 
         a.bind(top);
         // While nothing has matched, a thread starts here, last.
@@ -346,8 +355,10 @@ impl RegexRuntime {
     /// `work`, added to the list in priority order, as `regex::run::add`.
     /// A stack entry is (-1, instruction) to explore, or (slot, value) to
     /// restore. r8 = the stack's top, r9 = its base, r10 = the mark.
-    /// Keeps rbx and r12 to r15.
-    fn emit_add(&self, a: &mut Asm, work: Symbol, mark: Symbol, stack: Symbol) {
+    /// `$` matches where `pike` stored (`vars` at 32). Keeps rbx and r12
+    /// to r15.
+    fn emit_add(&self, a: &mut Asm, work: Symbol, mark: Symbol, stack: Symbol, vars: Symbol) {
+        let eol_at = Mem::Symbol(vars, 32);
         let l = |a: &mut Asm| a.new_label();
         let (pop, explore, done, step, keep, copy) = (l(a), l(a), l(a), l(a), l(a), l(a));
         let (no_jump, no_split, no_save, no_start, no_end) = (l(a), l(a), l(a), l(a), l(a));
@@ -419,7 +430,8 @@ impl RegexRuntime {
         a.bind(no_start);
         a.cmp_ri(W32, Rdx, i32::from(code::END));
         a.jcc(Cond::Ne, no_end);
-        a.cmp_rr(W64, R11, R14);
+        a.load(W64, Rdx, eol_at);
+        a.cmp_rr(W64, R11, Rdx);
         a.jcc(Cond::Ne, pop);
         a.jmp(step);
         a.bind(no_end);
@@ -463,7 +475,8 @@ impl RegexRuntime {
     /// rdi = the position. A stack entry is (kind << 32 | operand, value):
     /// kind 0 tries the operand's instruction at the value's position, 1
     /// restores a capture slot, 2 a loop register. `vars` holds whether a
-    /// match was found from this start (0).
+    /// match was found from this start (0), whether a back-reference
+    /// ignores case (8), and where `$` matches (16).
     #[allow(clippy::too_many_arguments)]
     fn emit_backtrack(
         &self,
@@ -483,11 +496,17 @@ impl RegexRuntime {
         let (no_start, no_end, no_mark, no_moved, no_back, set_read) =
             (l(a), l(a), l(a), l(a), l(a), l(a));
         let (same, take, back_top, back_ok) = (l(a), l(a), l(a), l(a));
+        let back_same = l(a);
         let matched = Mem::Symbol(vars, 0);
+        // Whether the back-reference being matched ignores case (LN-1838).
+        let folded = Mem::Symbol(vars, 8);
+        // Where `$` matches (LN-2084).
+        let eol_at = Mem::Symbol(vars, 16);
         a.bind(self.backtrack);
         for r in [R12, R13, R14, R15] {
             a.push(r);
         }
+        a.store(W64, eol_at, R9);
         a.lea(R12, Mem::Base(Rcx, INSTRUCTION_BYTES as i32));
         a.mov_rr(W64, R13, Rdx);
         a.mov_rr(W64, R14, R8);
@@ -498,7 +517,8 @@ impl RegexRuntime {
         a.lea(Rdi, Mem::Symbol(loops, 0));
         a.mov_ri(W64, Rax, -1);
         a.rep_stos(8);
-        a.alu_rr(Alu::Xor, W32, R15, R15);
+        // The first start is `from` (LN-1838).
+        a.mov_rr(W64, R15, R11);
 
         a.bind(start);
         a.cmp_rr(W64, R15, R14);
@@ -619,7 +639,8 @@ impl RegexRuntime {
         a.bind(no_start);
         a.cmp_ri(W32, Rcx, i32::from(code::END));
         a.jcc(Cond::Ne, no_end);
-        a.cmp_rr(W64, Rdi, R14);
+        a.load(W64, Rcx, eol_at);
+        a.cmp_rr(W64, Rdi, Rcx);
         a.jcc(Cond::Ne, fail);
         a.alu_ri(Alu::Add, W64, Rsi, 1);
         a.jmp(run);
@@ -651,7 +672,10 @@ impl RegexRuntime {
         a.bind(no_moved);
         a.cmp_ri(W32, Rcx, i32::from(code::BACK));
         a.jcc(Cond::Ne, no_back);
-        // What group g matched, text[s .. e], again at the position.
+        // What group g matched, text[s .. e], again at the position, in
+        // either case if its operand y says so.
+        a.load(W32, Rax, Mem::Base(R9, 8));
+        a.store(W64, folded, Rax);
         a.load(W32, Rax, Mem::Base(R9, 4));
         a.lea(Rcx, Mem::Symbol(work, 0));
         a.shift_ri(Shift::Shl, W64, Rax, 4);
@@ -675,7 +699,20 @@ impl RegexRuntime {
         a.load_u8(Rcx, Mem::Base(Rdx, 0));
         a.load_u8(R9, Mem::Base(Rax, 0));
         a.cmp_rr(W32, Rcx, R9);
+        a.jcc(Cond::E, back_same);
+        // Different bytes: the same letter in the other case, if folded.
+        a.load(W64, R9, folded);
+        a.test_rr(W64, R9, R9);
+        a.jcc(Cond::E, fail);
+        a.load_u8(R9, Mem::Base(Rax, 0));
+        a.alu_ri(Alu::Or, W32, Rcx, 0x20);
+        a.alu_ri(Alu::Or, W32, R9, 0x20);
+        a.cmp_rr(W32, Rcx, R9);
         a.jcc(Cond::Ne, fail);
+        a.alu_ri(Alu::Sub, W32, Rcx, i32::from(b'a'));
+        a.cmp_ri(W32, Rcx, 25);
+        a.jcc(Cond::A, fail);
+        a.bind(back_same);
         a.alu_ri(Alu::Add, W64, Rdx, 1);
         a.alu_ri(Alu::Add, W64, Rax, 1);
         a.alu_ri(Alu::Sub, W64, R11, 1);

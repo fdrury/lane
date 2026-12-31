@@ -18,6 +18,25 @@ pub fn back_reference_message(m: Method) -> String {
         m.name()
     )
 }
+
+/// L1063's message: a search's end past the text's end, or before its
+/// start (LN-2084).
+pub fn end_message(m: Method) -> String {
+    format!(
+        "`{}` ends outside what it may search: its end is a position from its start to one past `last`",
+        m.name()
+    )
+}
+
+/// L1062's message: a search's start past the end of what it searches
+/// (LN-1838).
+pub fn start_message(m: Method) -> String {
+    format!(
+        "`{}` starts past the end of what it searches: its start is a position from `first` to one past `last`, where it can still find an empty match",
+        m.name()
+    )
+}
+
 use crate::builtins::Method;
 use crate::span::Span;
 use crate::value::{rt, RecordInfo, RecordValue, Value, R};
@@ -200,8 +219,36 @@ pub fn run(
     if m.only_whether() {
         return Ok(Value::Bool(p.matches(&text)));
     }
+    // LN-1838: a start, from `first` to one past `last`; LN-2084: then an
+    // end, from the start to one past `last`.
+    let ends = m.ends_at();
+    let from = if m.starts_at() {
+        let at = args.len().saturating_sub(if ends { 2 } else { 1 });
+        match args.get(at) {
+            Some(Value::Int(n)) if (0..=text.len() as i128).contains(&i128::from(*n)) => {
+                *n as usize
+            }
+            Some(Value::Int(_)) => return Err(rt("L1062", span, start_message(m))),
+            _ => return Err(rt("L1010", span, "a start is a whole number")),
+        }
+    } else {
+        0
+    };
+    let end = if ends {
+        match args.last() {
+            Some(Value::Int(n))
+                if (from as i128..=text.len() as i128).contains(&i128::from(*n)) =>
+            {
+                *n as usize
+            }
+            Some(Value::Int(_)) => return Err(rt("L1063", span, end_message(m))),
+            _ => return Err(rt("L1010", span, "an end is a whole number")),
+        }
+    } else {
+        text.len()
+    };
     if !backtracking {
-        return match p.search(&text) {
+        return match p.search_within(&text, from, end) {
             Some(caps) => matched(&caps, records, span),
             None => Ok(Value::Null),
         };
@@ -223,13 +270,15 @@ pub fn run(
             ],
         )
     };
-    Ok(match p.search_backtracking(&text, budget) {
-        Ok(Some(caps)) => member(
-            0,
-            "FOUND__BACKTRACKED_MATCH",
-            matched(&caps, records, span)?,
-        ),
-        Ok(None) => member(1, "NOT_FOUND__BACKTRACKED_MATCH", Value::Null),
-        Err(_) => member(2, "BUDGET_SPENT__BACKTRACKED_MATCH", Value::Null),
-    })
+    Ok(
+        match p.search_backtracking_within(&text, from, end, budget) {
+            Ok(Some(caps)) => member(
+                0,
+                "FOUND__BACKTRACKED_MATCH",
+                matched(&caps, records, span)?,
+            ),
+            Ok(None) => member(1, "NOT_FOUND__BACKTRACKED_MATCH", Value::Null),
+            Err(_) => member(2, "BUDGET_SPENT__BACKTRACKED_MATCH", Value::Null),
+        },
+    )
 }

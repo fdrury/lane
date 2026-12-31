@@ -2115,17 +2115,27 @@ fn method_type(m: Method, receiver: &Type) -> Type {
         | Method::FindBacktrackingBasic
         | Method::FindBacktrackingExtended
         | Method::FindCompiled
-        | Method::FindBacktrackingCompiled => Type::Unknown,
+        | Method::FindBacktrackingCompiled
+        | Method::FindCompiledFrom
+        | Method::FindBacktrackingCompiledFrom
+        | Method::FindCompiledWithin
+        | Method::FindBacktrackingCompiledWithin => Type::Unknown,
     }
 }
 
 /// The type of the language's recipe a pattern method gives (LN-476).
 pub fn pattern_result(m: Method) -> Option<&'static str> {
     match m {
-        Method::FindBasic | Method::FindExtended | Method::FindCompiled => Some("pattern_match"),
+        Method::FindBasic
+        | Method::FindExtended
+        | Method::FindCompiled
+        | Method::FindCompiledFrom
+        | Method::FindCompiledWithin => Some("pattern_match"),
         Method::FindBacktrackingBasic
         | Method::FindBacktrackingExtended
-        | Method::FindBacktrackingCompiled => Some("backtracked_match"),
+        | Method::FindBacktrackingCompiled
+        | Method::FindBacktrackingCompiledFrom
+        | Method::FindBacktrackingCompiledWithin => Some("backtracked_match"),
         _ => None,
     }
 }

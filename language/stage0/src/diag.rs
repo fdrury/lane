@@ -5039,6 +5039,26 @@ pub const EXPLANATIONS: &[(&str, &str, &str)] = &[
       `find_backtracking_compiled(p, BUDGET__COUNT_I)`, whose budget bounds its time.",
     ),
     (
+        "L1062",
+        "A pattern search started past the end",
+        "`t.find_compiled_from(p, AT__INDEX_I)` and \
+      `t.find_backtracking_compiled_from(p, BUDGET__COUNT_I, AT__INDEX_I)` search `t` from \
+      position `AT`, which runs from `first` to one past `last`: at one past `last` only an \
+      empty match can be found. A start further on, or before `first`, stops the program. A \
+      loop that searches on after each match takes its next start from the match's end, \
+      and one past it after an empty match, so it ends once the start is past `last`.",
+    ),
+    (
+        "L1063",
+        "A pattern search ended outside the text",
+        "`t.find_compiled_within(p, AT__INDEX_I, END__INDEX_I)` and \
+      `t.find_backtracking_compiled_within(p, BUDGET__COUNT_I, AT__INDEX_I, END__INDEX_I)` \
+      search `t` from position `AT` up to position `END`, where the search is cut: a match \
+      ends at `END` or before it, and `$` still matches only at the end of `t` itself. \
+      `END` runs from `AT` to one past `last`; an end before the start, or further on than \
+      one past `last`, stops the program.",
+    ),
+    (
         "L1300",
         "Not built for the Cortex-M target yet",
         "`lane build --target cortex-m4` compiles a program to Thumb-2 for a bare-metal \

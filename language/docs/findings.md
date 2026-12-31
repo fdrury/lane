@@ -14784,7 +14784,7 @@ matters, `matches_basic` and `matches_extended` giving a flag, checked
 the same way.
 
 #### LN-1838: What `grep`, `sed`, `csplit` and `nl -b p` need besides
-- Status: open; built: (2) bytes searched, a byte from 128 up matching `.` and a negated bracket expression (0d1e8d9, LN-2076), and a minimal `grep` on them (21c5e0c, 05f10df: `-G -E -F -e -x -v -n -m -c -l -L -q -s -h -H`, back-references, binary files, and `-i` by writing each letter of the pattern as both cases); still needed: (1), for `grep -o` and `-w`, `sed s///g`; (3) for `sed`'s `N`; (4) a compiler flag for case, so a back-reference under `grep -i` matches either case; (5) for `sed`; (6) GNU's extensions (LN-1833), which `grep -E` takes as characters (`a{1`, `)`) or as empty (`a|`); more than 8 patterns at once, or `grep -f` (LN-2082); and GNU's usage line after a usage error (LN-2081)
+- Status: open; built: (2) bytes searched, a byte from 128 up matching `.` and a negated bracket expression (0d1e8d9, LN-2076), and a minimal `grep` on them (21c5e0c, 05f10df); (1) a search on from a position, `^` not matching there, the caller keeping the rule after an empty match, used by `grep -o` and `-w` (8eca94b, LN-2085, LN-2086); (4) compilers ignoring case, so a back-reference under `grep -i` matches either case (b65f514, LN-2087); (5) a minimal `sed`, whose replacement takes `&` and `\1` to `\9` from the groups (a7926ab, LN-2089); and a `csplit` (ca4bc24, LN-2180); a search within a span, for `grep -w` (f2ca416, LN-2084). (3) isn't needed for `sed`'s default, since GNU's `.` matches a newline after `N` too; only `sed`'s `M` flag needs it. Still needed: (3) for `M`; (6) GNU's extensions (LN-1833), which `grep -E` takes as characters (`a{1`, `)`) or as empty (`a|`); more than 8 patterns at once, or `grep -f` (LN-2082); GNU's usage line after a usage error (LN-2081); and `nl -b p`, another agent's tool
 - Source: building LN-476, 2026-12-25; coreutils blocker (LN-180)
 - Rules: LN-476
 
@@ -15364,6 +15364,166 @@ groups kept apart; (c) a capacity declared at the variable (LN-1836's
 (b)), so small patterns take less. Recommended: (b) when `grep -f` is
 built: a file of a hundred short patterns fits one program of 4096
 instructions, never a hundred slots.
+
+#### LN-2083: A short pattern compiled alone fails the range checks
+- Status: fixed (8eca94b)
+- Source: building LN-1838's search from a position, 2026-12-30
+- Rules: LN-1836, LN-980
+
+`constant R__PATTERN_RESULT := compile_extended("^a");`, alone in a
+program, was refused with L0724 inside the run-time compiler: for a
+text of 2 or 3 bytes the range checks see that the code reading a
+class name (`[[:alpha:]]`) can't be reached, and its length comes out
+always below 0, "always outside" the range of the parameter it is
+passed to. A program that compiles several patterns, or one read when
+running, never showed it, since the checks then join the lengths.
+Fixed: the length is `maximum(..., 0)`, which it always is when the
+code runs; a test compiles every short pattern alone with each
+compiler. Expected: no other "always outside" in code that can't be
+reached.
+
+#### LN-2084: `grep -w` lets `$` match where the line was cut
+- Status: fixed (f2ca416)
+- Source: building `grep -w`, 2026-12-30
+- Rules: LN-1838
+
+GNU's `grep -w` tries a match that isn't a whole word again, shorter at
+the same start, by matching in the line cut just before the match's
+end, with `$` told not to match at the cut (`not_eol`). Lane's
+`grep` cuts the line with a view, where `$` does match at the cut. So
+`grep -wE 'ab$|ab-'` selects the line `ab-x`: `ab-` is followed by a
+letter, and in the cut line `ab` matches `ab$`, followed by `-`. GNU
+selects nothing. Only a pattern with `$` inside an alternative or
+group meets this. Expected: a search with an end, as Rust's
+`Input::range` and RE2's `Match` take one, where `$` still matches
+only at the text's end: `t.find_compiled_within(p, AT, END)`. Fixed:
+`find_compiled_within` and `find_backtracking_compiled_within` cut the
+search at `END`, where `$` matches only if it is the text's end (L1063
+for an end outside), and `grep -w` tries its shorter match with them;
+two cases in `compare.sh` check it against GNU's.
+
+#### LN-2085: How a search starts from a position
+- Status: decision needed (built as (a), 8eca94b; (c)'s end as a further method, `find_compiled_within`, f2ca416)
+- Source: building LN-1838 (1), 2026-12-30
+- Rules: LN-1836, LN-1838
+
+`grep -o` and `sed`'s `s///g` search a line again after each match,
+with `^` not matching at the new start. Built: (a) two methods,
+`t.find_compiled_from(p, AT__INDEX_I)` and
+`t.find_backtracking_compiled_from(p, BUDGET__COUNT_I, AT__INDEX_I)`,
+the start last as in Rust's `find_at(haystack, start)`; positions stay
+the text's own, so `^` matches only at `first`, `$` only past `last`,
+and the match's `at__index_i` needs no adding. A start past one beyond
+`last` stops the program (L1062). Options: (a) as built; (b) the start
+as an optional argument of `find_compiled` (no new name, but Lane has
+no optional arguments); (c) a search over a span with an end too, as
+Rust's `Input::range` (LN-2084 needs one); (d) GNU's flags: a view
+plus `not_bol`, where `^` is a flag of the call and positions are the
+view's. Example: `line__byte.find_compiled_from(p, first + 4__count_i)`
+on `abcab` with `^ab` finds nothing, where the view `line__byte[first +
+4__count_i .. last]` would find `ab`. Recommended: (a) now, and (c)'s
+end as a further method when `sed` or `grep -w` needs it.
+
+#### LN-2086: Who keeps the rule after an empty match
+- Status: decision needed (built as (a), 8eca94b)
+- Source: building LN-1838 (1), 2026-12-30
+- Rules: LN-1838
+
+A search on from a match's end finds the same empty match forever
+unless the caller moves one further. GNU's `grep -o` searches on from
+one past an empty match; GNU's `sed` `s/x*/-/g` also skips an empty
+match right at the end of the one before (`abc` gives `-a-b-c-`).
+Rust's `find_iter` and Go's `FindAll` build the second rule in. Built:
+(a) the caller's loop keeps it, as `grep -o` does, and the design notes
+say how. Options: (a) as built; (b) a method giving each match in turn,
+with the rule built in (an iterator, `for m in t.matches_of(p)`),
+which Lane's loops don't take yet. Example: `grep -o 'x*'` on `axb`
+finds the empty match at 0 and searches on from 1, writes the `x` at 1
+and searches on from 2, finds the empty match at 2 and searches on
+from 3, where the empty match at the end stops it. Recommended: (a)
+until Lane has iterators.
+
+#### LN-2087: How a pattern is compiled ignoring case
+- Status: decision needed (built as (a), b65f514)
+- Source: building LN-1838 (4), 2026-12-30
+- Rules: LN-1836, LN-1838
+
+`grep -i` wrote each letter of a pattern as both cases before compiling,
+so a back-reference still matched its group's own case: `grep -i
+'\(a\)\1'` missed `aA`, which GNU's matches. Built: (a) four more
+compilers, `compile_basic_ignoring_case(p)` and the like, whose program
+is folded: a letter is a set of both cases, a bracket expression takes
+the other case of each letter, a negated one keeps out a letter unless
+it named both cases, and a back-reference compares in either case.
+`grep -i` and `sed`'s `I` flag use them. Options: (a) as built, a name
+for each; (b) a second argument, `compile_basic(p, IGNORING_CASE)`, as
+GNU's `regcomp` takes `REG_ICASE` (one name, but arity checks become
+per-compiler); (c) `(?i)` inside the pattern, as RE2, Rust and Go take
+it (not POSIX syntax, and a pattern from a user could switch it). Example:
+`compile_backtracking_basic_ignoring_case("\\(a\\)\\1")` matches `xaAy`
+at 1 for 2. Recommended: (a) while there is one flag; (b) once a second
+(`REG_NEWLINE`, LN-1838's (3)) is wanted.
+
+#### LN-2088: The checker's time grows much faster than a procedure
+- Status: open
+- Source: building `sed`, 2026-12-30
+- Rules: LN-980
+
+`sed`'s first draft was one procedure of about 900 lines, with the
+parser and the line loop nested inside its main loop and four calls of
+the run-time compilers. `lane check` ran for more than 4 minutes and was
+stopped. The same code split into 20 functions and procedures, with the
+compilers called from one function, checks in about 6 seconds. Each
+call of a run-time compiler adds the compiler's own checks again, and
+the range checks seem to revisit a loop's body for each loop around it.
+A safety-critical program is often one long state machine, so a writer
+can't always split it. Expected: checking time close to linear in a
+procedure's size and its nesting, and the run-time compiler checked once
+per program, not once per call.
+
+#### LN-2089: What `sed` refuses, and what it would take
+- Status: open (built: a7926ab)
+- Source: building LN-1838 (5), 2026-12-30
+- Rules: LN-1838, LN-2081
+
+The minimal `sed` (`projects/coreutils/sed.lane`) runs `s p d q = N`,
+addresses (a line number, `$`, `/RE/`, `0,/RE/`, ranges, `!`), `-n`,
+`-e`, `-E`. It refuses, with a message and exit status 1: blocks (`{`
+and `}`), branches (`b t T :`), the hold space (`h H g G x`), `a i c y
+l n D P r w R W e F z`, the `s` flags `w e M`, GNU's address forms
+(`first~step`, `addr,+N`, `addr,~N`, refused as an unknown command), and
+GNU's case conversions in a replacement (`\U \L \u \l
+\E`). Its command refuses GNU's options `-i -f -s -z -u -l -b --posix
+--debug --sandbox --follow-symlinks` as "not supported yet" (LN-2142).
+It holds a line of up to 65536 bytes, 64 commands and 8 patterns. GNU's usage on no script and after an unknown option is the
+whole help text; `sed` writes its first line (LN-2081). Expected, in
+order of use in scripts: blocks and `n`, the hold space, `y`, branches,
+`a i c`, then `-i`, which writes a file in place. `M` needs LN-1838's
+(3), `REG_NEWLINE`; without it `.` already matches a newline after `N`,
+as GNU's does.
+
+#### LN-2180: A program can't remove a file
+- Status: decision needed (built as (a), ca4bc24)
+- Source: building `csplit`, 2026-12-30
+- Rules: LN-1838
+
+GNU's `csplit` writes each piece's file as it cuts, and when a later
+pattern fails (`csplit f /x/`: "match not found") it removes the files
+it made, unless `-k`. Lane has `create_file` but no `remove_file`, so
+Lane's `csplit` cuts all of its input first, in static memory, and
+makes the files only when the cutting succeeded or `-k` was given. The
+sizes and messages are the same, and so are the files left; the cost is
+the input held at once (16 MiB) where GNU's streams it. `sed -i` meets
+a like need (LN-2089). Options: (a) as built, cut first;
+(b) `remove_file(path)`, giving a `file_error` as `create_file` does,
+as C's `remove` and Rust's `std::fs::remove_file`; (c) a file made
+under a temporary name and renamed into place when it is complete
+(`rename`), which `sed -i` needs anyway. Example: `csplit big.log
+'/^ERROR/' '{*}'` on a 100 MiB log is refused today; with (b) it would
+stream. Recommended: (b) and (c) together, each as a procedure with a
+`file_error` result, when a tool next needs them. GNU's `-b FORMAT`
+(a `printf` format for the number) and `--suppress-matched` are also
+refused for now, as "not supported yet" (LN-2142).
 
 ## FPGA phase 2 build
 

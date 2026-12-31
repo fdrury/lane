@@ -4029,6 +4029,52 @@ constant TWICE__BACKTRACKED_MATCH :=
   `find_backtracking_compiled`. The time is that of a pattern known when
   compiling of the largest size, 4096 instructions, which `lane timing`
   counts.
+- **Searching on from a position** (LN-1838, LN-2085):
+  `t.find_compiled_from(p, AT__INDEX_I)` and
+  `t.find_backtracking_compiled_from(p, BUDGET__COUNT_I, AT__INDEX_I)`
+  give the first match that starts at `AT` or after. Positions stay
+  `t`'s own, so `^` matches only at `first` and `$` only past `last`,
+  as POSIX's `REG_NOTBOL` does from a later start, and the match's
+  `at__index_i` is a position in `t`. `AT` runs from `first` to one
+  past `last`, where only an empty match can be found; any other start
+  stops the program (L1062). This is Rust's `Regex::find_at` and RE2's
+  start position, where look-around sees the whole text; GNU's
+  `re_search` takes a start in the same way. A view
+  (`t[first + k .. last]`) is not the same: its first byte is its own
+  start, so `^` matches there. The rule after a match is the caller's
+  (LN-2086): search on from its end, and from one past it after an
+  empty match, as GNU's `grep -o` does; `sed`'s `s///g` also skips an
+  empty match right after the match before it. The searches start at
+  the given position on the VM and in native code (the routines take
+  it in a register).
+- **Searching within a span** (LN-2084, LN-2085):
+  `t.find_compiled_within(p, AT__INDEX_I, END__INDEX_I)` and
+  `t.find_backtracking_compiled_within(p, BUDGET__COUNT_I, AT__INDEX_I,
+  END__INDEX_I)` give the first match that starts at `AT` or after and
+  ends at `END` or before. `$` still matches only past `last`, so at a
+  cut before `t`'s end it doesn't, as POSIX's `REG_NOTEOL`; `^` keeps
+  its rule from a later start. `END` runs from `AT` to one past `last`;
+  any other end stops the program (L1063). This is Rust's
+  `Input::range` and RE2's `Match` with a start and an end, where the
+  anchors see the whole text; GNU's `grep -w` gets the same from a cut
+  and `not_eol`. `grep -w` uses it to try a shorter match at the same
+  start without `$` matching at the cut. The routines take the cut as
+  the length and the text's whole length as where `$` matches.
+- **Ignoring case** (LN-1838, LN-2087): `compile_basic_ignoring_case(p)`,
+  `compile_extended_ignoring_case(p)`,
+  `compile_backtracking_basic_ignoring_case(p)` and
+  `compile_backtracking_extended_ignoring_case(p)` compile as the four
+  others do, then fold the program, as POSIX's `REG_ICASE` does in the C
+  locale: a letter becomes a set of both its cases, a bracket expression
+  takes the other case of each letter it holds, a negated one keeps a
+  letter out unless it named both cases (`[^a]` matches neither `a` nor
+  `A`, as GNU's), and a back-reference's instruction says to compare in
+  either case, so `\(a\)\1` matches `aA`. The compile-time compiler
+  folds the same way (`Program::folded`), and a test holds the two to the
+  same bytes. RE2 and Rust's `regex` take `(?i)` or a builder's
+  `case_insensitive`, Go's `regexp` `(?i)`, GNU's `regcomp` the
+  `REG_ICASE` flag; Lane has no flags inside a pattern (POSIX syntax has
+  none), so the case is the compiler's name.
 - **How the run-time compiler is built.** It is Lane code
   (`regex/compiler.lane`), compiled by stage 0 into a program that calls
   one of the compilers, so it runs the same on the VM and natively and

@@ -692,3 +692,321 @@ fn a_program_decodes_to_itself_and_changed_bytes_are_refused() {
         assert!(Program::decode(&bytes).is_err(), "{why}");
     }
 }
+
+/// `search_from(text, result, at)`: `find_compiled_from` and
+/// `find_backtracking_compiled_from` from position `at` (LN-1838).
+const SEARCH_FROM: &str = r#"
+procedure search_from(text__text[], result__pattern_result, at__index_i range 0 .. 1_000__index_i) {
+    start context_result on result__pattern_result {
+        COMPILED__PATTERN_RESULT {
+            show(text__text.find_compiled_from(result__pattern_result.compiled__compiled_pattern, at__index_i));
+            show_backtracked(text__text.find_backtracking_compiled_from(result__pattern_result.compiled__compiled_pattern, 100_000__count_i, at__index_i));
+            leave context_result;
+        }
+        MALFORMED__PATTERN_RESULT {
+            write_output("malformed\n");
+            leave context_result;
+        }
+    } end context_result;
+    return;
+} end search_from;
+"#;
+
+/// Each pattern of `tests_patterns`' cases searched from the start, the
+/// second position and the end: the matcher's matches, on the VM and
+/// natively (LN-1838).
+#[test]
+fn a_search_from_a_position_agrees_with_the_matcher_on_every_engine() {
+    let mut src = shows() + SEARCH_FROM;
+    let mut want = String::new();
+    src.push_str("\nprocedure main(void) {\n");
+    for (flavour, pattern, texts) in crate::tests_patterns::CASES {
+        let p = compile(pattern.as_bytes(), *flavour, false, super::INSTRUCTIONS_MAX)
+            .unwrap_or_else(|e| panic!("{pattern}: {}", e.message()));
+        for text in *texts {
+            let mut froms = vec![0, 1, text.len()];
+            froms.retain(|&f| f <= text.len());
+            froms.dedup();
+            for from in froms {
+                src.push_str(&format!(
+                    "    search_from({}, {}({}), first + {from}__count_i);\n",
+                    literal(text.as_bytes()),
+                    compiler(*flavour, false),
+                    literal(pattern.as_bytes())
+                ));
+                want.push_str(&shown(p.search_from(text.as_bytes(), from)));
+                want.push_str(
+                    &match p.search_backtracking_from(text.as_bytes(), from, 100_000) {
+                        Ok(c) => shown(c),
+                        Err(_) => "spent\n".to_string(),
+                    },
+                );
+            }
+        }
+    }
+    src.push_str("    return;\n} end main;\n");
+    assert_eq!(run_in(&[], &src, "main", ".".into()).unwrap(), want);
+}
+
+/// From a later position `^` doesn't match, `$` still matches only at the
+/// end, an empty match is found at the end itself, and a start past the
+/// end stops the program (L1062), on the VM and natively (LN-1838).
+#[test]
+fn a_search_from_a_position_keeps_the_whole_texts_anchors() {
+    let src = shows()
+        + SEARCH_FROM
+        + r#"
+procedure main(void) {
+    search_from("aa", compile_extended("^a"), first + 1__count_i);
+    search_from("aa", compile_extended("^a"), first);
+    search_from("aba", compile_extended("a$"), first + 1__count_i);
+    search_from("abc", compile_extended("x*"), first + 3__count_i);
+    search_from("abc", compile_extended("c"), first + 4__count_i);
+    return;
+} end main;
+"#;
+    let (out, r) = crate::tests::run_shown(&[], &src, "main", ".".into());
+    let none = "none\n";
+    assert_eq!(
+        out,
+        [
+            none,
+            none,
+            "0+1 - - - - - - - - -\n",
+            "0+1 - - - - - - - - -\n",
+            "2+1 - - - - - - - - -\n",
+            "2+1 - - - - - - - - -\n",
+            "3+0 - - - - - - - - -\n",
+            "3+0 - - - - - - - - -\n",
+        ]
+        .concat()
+    );
+    let errors = r.unwrap_err();
+    assert_eq!(
+        errors.iter().map(|d| d.code).collect::<Vec<_>>(),
+        vec!["L1062"]
+    );
+}
+
+/// `search_within(text, result, at, end)`: `find_compiled_within` and
+/// `find_backtracking_compiled_within` from position `at` up to `end`
+/// (LN-2084).
+const SEARCH_WITHIN: &str = r#"
+procedure search_within(text__text[], result__pattern_result, at__index_i range 0 .. 1_000__index_i,
+        end__index_i range 0 .. 1_000__index_i) {
+    start context_result on result__pattern_result {
+        COMPILED__PATTERN_RESULT {
+            show(text__text.find_compiled_within(result__pattern_result.compiled__compiled_pattern, at__index_i, end__index_i));
+            show_backtracked(text__text.find_backtracking_compiled_within(result__pattern_result.compiled__compiled_pattern, 100_000__count_i, at__index_i, end__index_i));
+            leave context_result;
+        }
+        MALFORMED__PATTERN_RESULT {
+            write_output("malformed\n");
+            leave context_result;
+        }
+    } end context_result;
+    return;
+} end search_within;
+"#;
+
+/// Each pattern of `tests_patterns`' cases searched within the whole text,
+/// all but its last byte, and from its second byte to its last but one:
+/// the matcher's matches, on the VM and natively (LN-2084).
+#[test]
+fn a_search_within_agrees_with_the_matcher_on_every_engine() {
+    let mut src = shows() + SEARCH_WITHIN;
+    let mut want = String::new();
+    src.push_str("\nprocedure main(void) {\n");
+    for (flavour, pattern, texts) in crate::tests_patterns::CASES {
+        let p = compile(pattern.as_bytes(), *flavour, false, super::INSTRUCTIONS_MAX)
+            .unwrap_or_else(|e| panic!("{pattern}: {}", e.message()));
+        for text in *texts {
+            let n = text.len();
+            let mut spans = vec![(0, n)];
+            if n >= 1 {
+                spans.push((0, n - 1));
+            }
+            if n >= 2 {
+                spans.push((1, n - 1));
+            }
+            for (from, end) in spans {
+                src.push_str(&format!(
+                    "    search_within({}, {}({}), first + {from}__count_i, first + {end}__count_i);\n",
+                    literal(text.as_bytes()),
+                    compiler(*flavour, false),
+                    literal(pattern.as_bytes())
+                ));
+                want.push_str(&shown(p.search_within(text.as_bytes(), from, end)));
+                want.push_str(&match p.search_backtracking_within(
+                    text.as_bytes(),
+                    from,
+                    end,
+                    100_000,
+                ) {
+                    Ok(c) => shown(c),
+                    Err(_) => "spent\n".to_string(),
+                });
+            }
+        }
+    }
+    src.push_str("    return;\n} end main;\n");
+    assert_eq!(run_in(&[], &src, "main", ".".into()).unwrap(), want);
+}
+
+/// Within a cut text `$` doesn't match at the cut, only at the text's own
+/// end; a match ends at the cut or before it; and an end before the start
+/// stops the program (L1063), on the VM and natively (LN-2084).
+#[test]
+fn a_search_within_matches_dollar_only_at_the_texts_end() {
+    let src = shows()
+        + SEARCH_WITHIN
+        + r#"
+procedure main(void) {
+    search_within("ab-x", compile_extended("ab$|ab-"), first, first + 3__count_i);
+    search_within("ab-x", compile_extended("ab$|ab-"), first, first + 2__count_i);
+    search_within("aba", compile_extended("a$"), first + 1__count_i, first + 3__count_i);
+    search_within("abcd", compile_extended("b.*"), first, first + 3__count_i);
+    search_within("abc", compile_extended("c"), first + 2__count_i, first + 1__count_i);
+    return;
+} end main;
+"#;
+    let (out, r) = crate::tests::run_shown(&[], &src, "main", ".".into());
+    let none = "none\n";
+    assert_eq!(
+        out,
+        [
+            "0+3 - - - - - - - - -\n",
+            "0+3 - - - - - - - - -\n",
+            none,
+            none,
+            "2+1 - - - - - - - - -\n",
+            "2+1 - - - - - - - - -\n",
+            "1+2 - - - - - - - - -\n",
+            "1+2 - - - - - - - - -\n",
+        ]
+        .concat()
+    );
+    let errors = r.unwrap_err();
+    assert_eq!(
+        errors.iter().map(|d| d.code).collect::<Vec<_>>(),
+        vec!["L1063"]
+    );
+}
+
+/// A short pattern compiled alone, so the range checks see only its
+/// length: the compiler's code that can't run for it is never "always out
+/// of range" (LN-2083).
+#[test]
+fn a_short_pattern_compiled_alone_passes_the_checks() {
+    let short: Vec<&str> = PATTERNS
+        .iter()
+        .map(|p| p.0)
+        .filter(|p| p.len() <= 4)
+        .chain(["^a", "[[:", "[[.a.]", "a]"])
+        .collect();
+    std::thread::scope(|s| {
+        let handles: Vec<_> = short
+            .iter()
+            .map(|p| {
+                let b = std::thread::Builder::new().stack_size(256 << 20);
+                b.spawn_scoped(s, move || {
+                    let src = format!(
+                        "procedure main(void) {{\n    constant B__PATTERN_RESULT := compile_basic({0});\n    constant E__PATTERN_RESULT := compile_backtracking_extended({0});\n    return;\n}} end main;\n",
+                        literal(p.as_bytes())
+                    );
+                    let errors: Vec<_> = crate::check_source(&src)
+                        .into_iter()
+                        .filter(|d| d.severity == crate::diag::Severity::Error)
+                        .map(|d| (d.code, d.message))
+                        .collect();
+                    assert!(errors.is_empty(), "{p:?}: {errors:?}");
+                })
+                .unwrap()
+            })
+            .collect();
+        for h in handles {
+            h.join().unwrap();
+        }
+    });
+}
+
+/// The compilers that ignore case give the compile-time compiler's
+/// program, folded (LN-1838).
+#[test]
+fn the_compilers_ignoring_case_give_the_folded_program() {
+    let mut src = dump_procedure();
+    let mut want = String::new();
+    src.push_str("\nprocedure main(void) {\n");
+    for (p, flavour) in PATTERNS {
+        for backtracking in [false, true] {
+            let name = format!("{}_ignoring_case", compiler(*flavour, backtracking));
+            src.push_str(&format!("    dump({name}({}));\n", literal(p.as_bytes())));
+            want.push_str(&match compile(
+                p.as_bytes(),
+                *flavour,
+                backtracking,
+                super::INSTRUCTIONS_MAX,
+            ) {
+                Ok(program) => {
+                    let mut out = String::new();
+                    for b in program.folded().encode() {
+                        out.push_str(&format!(" {b}"));
+                    }
+                    out.push('\n');
+                    out
+                }
+                Err(e) => format!("malformed {} at {}\n", e.reason().member(), e.at),
+            });
+        }
+    }
+    src.push_str("    return;\n} end main;\n");
+    let got = run_vm(&src);
+    for (g, w) in got.lines().zip(want.lines()) {
+        assert_eq!(g, w);
+    }
+    assert_eq!(got.lines().count(), want.lines().count());
+}
+
+/// A pattern compiled ignoring case: letters, sets, negated sets and a
+/// back-reference match either case, on the VM and natively (LN-1838).
+#[test]
+fn a_pattern_ignoring_case_matches_either_case_on_every_engine() {
+    let src = shows()
+        + r#"
+procedure search(text__text[], result__pattern_result) {
+    start context_result on result__pattern_result {
+        COMPILED__PATTERN_RESULT {
+            show_backtracked(text__text.find_backtracking_compiled(result__pattern_result.compiled__compiled_pattern, 10_000__count_i));
+            leave context_result;
+        }
+        MALFORMED__PATTERN_RESULT {
+            write_output("malformed\n");
+            leave context_result;
+        }
+    } end context_result;
+    return;
+} end search;
+
+procedure main(void) {
+    search("xaAy", compile_backtracking_basic_ignoring_case("\\(a\\)\\1"));
+    search("xaAy", compile_backtracking_basic("\\(a\\)\\1"));
+    search("b-B", compile_backtracking_extended_ignoring_case("(b).\\1"));
+    search("aAb", compile_extended_ignoring_case("[^a]"));
+    search("say HeLLo", compile_basic_ignoring_case("hello"));
+    search("abC1", compile_extended_ignoring_case("[[:upper:]]+"));
+    search("1Zz", compile_extended_ignoring_case("[^[:lower:]]+"));
+    return;
+} end main;
+"#;
+    let want = [
+        "1+2 1+1 - - - - - - - -\n",
+        "none\n",
+        "0+3 0+1 - - - - - - - -\n",
+        "2+1 - - - - - - - - -\n",
+        "4+5 - - - - - - - - -\n",
+        "0+3 - - - - - - - - -\n",
+        "0+1 - - - - - - - - -\n",
+    ]
+    .concat();
+    assert_eq!(run_in(&[], &src, "main", ".".into()).unwrap(), want);
+}
