@@ -324,7 +324,8 @@ fn a_c_program_calls_the_library_on_windows() {
 
 /// A package whose boundary has every kind of leaf the example lacks: a
 /// record inside a record, a text field, a float 32, bits, a choice field,
-/// an array field and a two-dimensional array parameter.
+/// an array field, a two-dimensional array parameter, and array results
+/// (LN-2328).
 const PROBES_LINER: &str = r#"unit volts float 32;
 unit metres;
 type tag_name is text[8__count_i];
@@ -354,6 +355,8 @@ function total__count_i(grid__count_i[row:][column:] range 0 .. 9__count_i) rang
 function boosted__volts_f(level__volts_f);
 function flipped__bits16(mask__bits16);
 function tagged__flag(old__probe, tag__text[]);
+function spread__count_i(base__count_i range 0 .. 100__count_i) range 0 .. 200__count_i;
+function halves__volts_f(level__volts_f);
 "#;
 
 const PROBES_LANE: &str = r#"function moved__probe(old__probe, by__metres_i range -10__metres_i .. 10__metres_i) {
@@ -388,6 +391,20 @@ function flipped__bits16(mask__bits16) {
 function tagged__flag(old__probe, tag__text[]) {
     return old__probe.name__tag_name == tag__text;
 } end tagged__flag;
+
+function spread__count_i(base__count_i range 0 .. 100__count_i) range 0 .. 200__count_i {
+    variable grid__count_i[row: 2__count_i][column: 3__count_i] range 0 .. 200__count_i := { all := base__count_i };
+    grid__count_i[row: first][column: first + 1__count_i] := base__count_i + 1__count_i;
+    grid__count_i[row: first + 1__count_i][column: first + 2__count_i] := base__count_i * 2__count_i;
+    return grid__count_i;
+} end spread__count_i;
+
+function halves__volts_f(level__volts_f) {
+    variable parts__volts_f[3__count_i] := { all := level__volts_f };
+    parts__volts_f[first + 1__count_i] := level__volts_f / 2.0__count_f;
+    parts__volts_f[first + 2__count_i] := level__volts_f / 4.0__count_f;
+    return parts__volts_f;
+} end halves__volts_f;
 "#;
 
 const PROBES_MAIN: &str = r#"#include <stdio.h>
@@ -406,6 +423,8 @@ int main(void) {
     float boosted = 0;
     uint16_t flipped = 0;
     uint8_t tagged = 9;
+    int64_t spread[PROBES_SPREAD__COUNT_I_RESULT_LENGTH_1][PROBES_SPREAD__COUNT_I_RESULT_LENGTH_2];
+    float parts[PROBES_HALVES__VOLTS_F_RESULT_LENGTH];
     setvbuf(stdout, NULL, _IONBF, 0);
     memset(&p, 0x55, sizeof p); /* padding full of junk */
     p.at__point.x__metres_i = 995;
@@ -439,6 +458,14 @@ int main(void) {
     printf("boosted %.2f\n", boosted);
     show("flipped", probes_flipped__bits16(0x00F0, &flipped));
     printf("flipped %x\n", flipped);
+    show("spread", probes_spread__count_i(7, &spread[0][0]));
+    printf("spread %lld %lld %lld / %lld %lld %lld\n", (long long)spread[0][0],
+           (long long)spread[0][1], (long long)spread[0][2], (long long)spread[1][0],
+           (long long)spread[1][1], (long long)spread[1][2]);
+    show("spread too big", probes_spread__count_i(101, &spread[0][0]));
+    show("halves", probes_halves__volts_f(3.0f, parts));
+    printf("halves %.2f %.2f %.2f\n", parts[0], parts[1], parts[2]);
+    show("null result", probes_halves__volts_f(3.0f, NULL));
     p.counts__count_i[1] = 10;
     show("count too big", probes_moved__probe(&p, 1, &out));
     p.counts__count_i[1] = 2;
@@ -472,6 +499,12 @@ boosted: status 0, detail 0
 boosted 3.00
 flipped: status 0, detail 0
 flipped ff0f
+spread: status 0, detail 0
+spread 7 8 7 / 7 7 14
+spread too big: status 2, detail 1
+halves: status 0, detail 0
+halves 3.00 1.50 0.75
+null result: status 2, detail 2
 count too big: status 2, detail 1
 name too long: status 2, detail 1
 bad colour: status 2, detail 1
@@ -590,4 +623,93 @@ fn the_boundary_refuses_what_it_cannot_check() {
         m.contains("error[L1422]") && m.contains("argument_count"),
         "{m}"
     );
+}
+
+/// `--checks none` (LN-2335): the example keeps a check that fails (a
+/// sample past the end), so its proven build is refused; a package whose
+/// every check is proven builds.
+#[test]
+fn a_proven_library_builds_only_when_every_check_is_proven() {
+    use crate::checks_option::Checks;
+    let o = library::build_checked(
+        &example().join("thermostat.lane"),
+        Some("linux-x86-64"),
+        Checks::None,
+    );
+    assert!(o.built.is_none(), "the example's proven build was built");
+    assert!(o.messages.contains("L0853"), "{}", o.messages);
+    assert!(
+        o.messages.contains("proven build refused"),
+        "{}",
+        o.messages
+    );
+    let dir = scratch("proven");
+    std::fs::write(
+        dir.join("lane.bakery"),
+        "project p {\n    lane: \"0.0.1\",\n}\n",
+    )
+    .unwrap();
+    let signature =
+        "function doubled__count_i(x__count_i range 0 .. 100__count_i) range 0 .. 200__count_i";
+    std::fs::write(dir.join("p.liner"), format!("{signature};\n")).unwrap();
+    std::fs::write(
+        dir.join("p.lane"),
+        format!("{signature} {{\n    return x__count_i * 2__count_i;\n}} end doubled__count_i;\n"),
+    )
+    .unwrap();
+    let o = library::build_checked(&dir.join("p.lane"), Some("windows-x86-64"), Checks::None);
+    assert!(o.built.is_some(), "{}", o.messages);
+}
+
+/// LLVM's linker, as rustup installs it beside the compiler, if it is
+/// there: `rustc --print sysroot`, then `lib/rustlib/<host>/bin`.
+fn rust_lld() -> Option<PathBuf> {
+    let out = Command::new("rustc")
+        .args(["--print", "sysroot"])
+        .output()
+        .ok()?;
+    let sysroot = PathBuf::from(String::from_utf8(out.stdout).ok()?.trim());
+    let exe = if cfg!(windows) {
+        "rust-lld.exe"
+    } else {
+        "rust-lld"
+    };
+    std::fs::read_dir(sysroot.join("lib").join("rustlib"))
+        .ok()?
+        .filter_map(|e| e.ok())
+        .map(|e| e.path().join("bin").join(exe))
+        .find(|p| p.is_file())
+}
+
+/// A linker that shares no code with ours takes the ELF object, into an
+/// executable and into a shared library (whose code must be independent
+/// of where it is loaded), with no symbol left undefined: this runs
+/// where WSL doesn't (LN-2336).
+#[test]
+fn a_linker_takes_the_elf_object() {
+    let Some(lld) = rust_lld() else {
+        eprintln!("note: rust-lld is not installed, so the ELF object is not linked");
+        return;
+    };
+    let b = built("linux-x86-64");
+    let dir = scratch("lld");
+    std::fs::write(dir.join("thermostat.o"), &b.object).unwrap();
+    for (out, how) in [
+        ("thermostat.elf", ["-static", "-e", "thermostat__init"]),
+        ("thermostat.so", ["-shared", "--no-undefined", "-soname=t"]),
+    ] {
+        let o = Command::new(&lld)
+            .args(["-flavor", "gnu"])
+            .arg(dir.join("thermostat.o"))
+            .args(how)
+            .arg("-o")
+            .arg(dir.join(out))
+            .output()
+            .unwrap();
+        assert!(
+            o.status.success(),
+            "rust-lld refused the object ({out}):\n{}",
+            String::from_utf8_lossy(&o.stderr)
+        );
+    }
 }
