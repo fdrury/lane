@@ -89,13 +89,13 @@ sits in the section where it was registered, whatever its ID):
 | Declared commands, part 2 | 2140-2159 | 6 | 8 | 0 | 6 | 0 | 0 | 0 | 20 |
 | Decided features build, 2026-12-30 | 2200-2211 | 2 | 9 | 0 | 1 | 0 | 0 | 0 | 12 |
 | Thumb-2 target build | 2000-2009 | 5 | 5 | 0 | 0 | 0 | 0 | 0 | 10 |
-| WebAssembly target build | 2030-2042 | 3 | 8 | 0 | 2 | 0 | 0 | 0 | 13 |
+| WebAssembly target build | 2030-2310 | 4 | 8 | 0 | 2 | 0 | 0 | 0 | 14 |
 | Stage 1 parser build | 2090-2102 | 9 | 1 | 0 | 3 | 0 | 0 | 0 | 13 |
 | Prover phase 3, part 2 | 2270-2274 | 2 | 0 | 0 | 2 | 0 | 0 | 1 | 5 |
 | Native kernel build | 2240-2253 | 1 | 11 | 0 | 2 | 0 | 0 | 0 | 14 |
 | Test and fuzz hygiene build, 2026-12-30 | 2300-2308 | 1 | 0 | 0 | 7 | 1 | 0 | 0 | 9 |
 | Taster round 2 build, 2026-12-31 | 2380-2394 | 4 | 3 | 0 | 5 | 0 | 0 | 0 | 12 |
-| **Total** | | **383** | **166** | **107** | **576** | **10** | **1** | **8** | **1251** |
+| **Total** | | **384** | **166** | **107** | **576** | **10** | **1** | **8** | **1252** |
 
 Duplicates: LN-626 is a duplicate of LN-960, LN-1319 of LN-470, LN-1581, LN-1839 and LN-1888 of LN-1693, LN-1951 of LN-1944, LN-2063 of LN-2171, and LN-2274 of LN-1580. The register's counts are
 re-run whenever entries change status in bulk; if the table and the entries
@@ -16859,6 +16859,33 @@ The copy now takes its length as its capacity, as the VM's slice does;
 the room it is laid out in is unchanged. Found by
 `readings_named_numbers_and_constant_sizes_match_the_vm`, which the
 narrower runs before 9d8c399 didn't cover.
+
+#### LN-2310: Random program 34 builds WebAssembly that wasmtime refuses
+- Status: fixed (see the commit that changes this entry)
+- Source: merging the test and fuzz hygiene build with main, 2026-12-30 (`wasm::tests::fuzz_seeds_agree_with_the_vm`)
+- Rules: LN-2035; LN-2302
+
+Once the random-program generator learned what the checker folds
+(LN-1693), seed 34 makes a different program, and the WebAssembly back
+end builds a module wasmtime won't compile: "type mismatch: expected
+i64, found i32" in `main`. The VM stops that program at a division by
+zero (L1002) on `(a4__count_i / a3__count_i).round_nearest_even()`
+stored into a nullable `range -10 .. 10` local. Expected: a valid
+module that stops with the same L1002. Neither branch alone showed it:
+the WebAssembly target joined main after the hygiene branch last merged
+it.
+
+The cause wasn't the division: the program also calls
+`f15__flag(f2__count_i(...), ..., f67__flag or ...)`. A whole number
+passed for a nullable parameter is two WebAssembly values, the value
+and a presence (LN-2032), and the `or` in a later argument ends a basic
+block with both on the stack. The locals that carry a stack slot from
+one block to the next held one value a slot, so the presence was lost
+and the next block read the flag where the value belonged. Now a slot
+is carried as its value and, where its taker wants it nullable, its
+presence, in two locals. Seed 588 (a nullable argument before an `and`)
+was the same fault. All 1,882 seeds of 2,000 that build now agree with
+the VM; `nullable_argument_across_or` in `wasm/tests.rs` keeps it.
 
 ## Stage 1 parser build
 

@@ -545,6 +545,30 @@ procedure main(void) {
 } end main;
 ",
     ),
+    (
+        // LN-2310: a whole number passed for a nullable parameter is two
+        // values, and the `or` in the next argument ends the block with
+        // both on the stack.
+        "nullable_argument_across_or",
+        "function is_none__flag(n__count_i_n range -100__count_i .. 100__count_i, f__flag) {
+    return n__count_i_n is null;
+} end is_none__flag;
+
+procedure main(void) {
+    variable a__flag := false;
+    variable b__flag := true;
+    variable t__text[5__count_i] := \"abc\";
+    start context_show if is_none__flag(t__text.used(), a__flag or b__flag) {
+        write_output(\"null\\n\");
+        leave context_show;
+    } else {
+        write_output(\"present\\n\");
+        leave context_show;
+    } end context_show;
+    return;
+} end main;
+",
+    ),
 ];
 
 #[test]
@@ -698,6 +722,17 @@ fn fuzz_seeds_agree_with_the_vm() {
         };
         crate::ranges::allow_constant_conditions_here(true);
         let (program, diags) = crate::front_end_formats(&src, &recipes, &formats);
+        // `LANE_WASM_FUZZ_KEEP=<folder>` keeps each program, to look at
+        // one that disagrees.
+        if let Ok(keep) = std::env::var("LANE_WASM_FUZZ_KEEP") {
+            let dir = Path::new(&keep).join(format!("seed{seed}"));
+            let _ = std::fs::create_dir_all(&dir);
+            let _ = std::fs::write(dir.join("program.lane"), &src);
+            for r in &recipes {
+                let _ = std::fs::write(dir.join(&r.file), &r.source);
+            }
+            let _ = std::fs::write(dir.join("lane.bakery"), crate::fuzz::oracle::BAKERY);
+        }
         let files = vec![("program.lane".to_string(), src.clone())];
         let render = |d: &Diagnostic| crate::render(d, "program.lane", &src, &recipes);
         cases.extend(case(
@@ -1351,3 +1386,35 @@ const FILES: &str = r#"procedure main(void) {
     return;
 } end main;
 "#;
+
+/// One kept program (`LANE_WASM_FUZZ_KEEP`'s folder for a seed, named by
+/// `LANE_WASM_ONE`), built and run as the fuzz seeds are: for looking at
+/// one that disagrees. Without `LANE_WASM_ONE` it does nothing.
+#[test]
+fn one_kept_program_agrees_with_the_vm() {
+    let Ok(dir) = std::env::var("LANE_WASM_ONE") else {
+        return;
+    };
+    let dir = Path::new(&dir);
+    let src = std::fs::read_to_string(dir.join("program.lane")).unwrap();
+    let recipe =
+        std::fs::read_to_string(dir.join(crate::fuzz::oracle::RECIPE_FILE)).unwrap_or_default();
+    let recipes = crate::fuzz::oracle::recipes(&recipe);
+    crate::ranges::allow_constant_conditions_here(true);
+    let (program, diags) =
+        crate::front_end_formats(&src, &recipes, &crate::fuzz::oracle::formats());
+    crate::ranges::allow_constant_conditions_here(false);
+    let render = |d: &Diagnostic| crate::render(d, "program.lane", &src, &recipes);
+    for d in diags.iter().filter(|d| d.severity == Severity::Error) {
+        eprintln!("{}", render(d));
+    }
+    let files = vec![("program.lane".to_string(), src.clone())];
+    if let Ok(Ok(m)) = std::panic::catch_unwind(|| super::build(&program, "main", files.clone())) {
+        let _ = std::fs::write(dir.join("program.wasm"), m);
+    }
+    let c = case("one", program, diags, files, Vec::new(), "main", &render)
+        .expect("the program checks");
+    let mut tally = Tally::default();
+    compare(vec![c], &mut tally);
+    finish(tally, "wasm, one kept program");
+}
