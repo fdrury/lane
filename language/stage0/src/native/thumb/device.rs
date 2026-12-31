@@ -13,9 +13,11 @@
 //! loads), so it is refused (L1300, LN-2006), as is an address past
 //! 32 bits.
 //!
-//! No program reaches this yet: a device is a task step's parameter,
-//! and the Cortex-M target doesn't run tasks (LN-2005). The selection is
-//! tested on its bytes against Capstone, as the x86-64 one is.
+//! A device is a task step's parameter, so a program reaches this
+//! through Oven on SysTick (`gen/kernel.rs`, LN-2005): `read_device` and
+//! `write_device` in a job, and a test program's scenario writing as the
+//! device. The selection is tested on its bytes against Capstone, as the
+//! x86-64 one is, and in the emulator against the VM.
 
 use super::asm::*;
 

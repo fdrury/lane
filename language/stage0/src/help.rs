@@ -172,6 +172,12 @@ COMMANDS
                        it). Without one, the first target that gives
                        either, or the abstract core: its cost table, one
                        cycle per unit of the clock.
+                       A target block may also hold a function to a
+                       time on its chip, `budget_filtered__rpm_i:
+                       50__microseconds_i,` (LN-1315): its WCET over
+                       the budget is L1436, like L0874; a name no
+                       function has is L1437, with the nearest; a unit
+                       that doesn't convert to cycles is L1438.
 
   build <file.lane> [--main <procedure>] [--target <target>] [-o out] [--checks needed|all|none] [--debug-info[=embedded]]
   build --ir <file.ir> [--target <system>] [-o out] [--debug-info[=embedded]]

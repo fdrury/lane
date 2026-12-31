@@ -174,7 +174,83 @@ pub(crate) fn agree(l: &Loaded, entry: &str) -> String {
             }
         }
     }
+    // The Cortex-M4 kernel too (LN-2005), where the scenario's results
+    // don't depend on the target's clock: a step that reads
+    // `clock_time()` reads the cycles counted, which the VM can't know.
+    let reads_clock = l
+        .sources
+        .file_table()
+        .iter()
+        .any(|(_, src)| src.contains("clock_time("));
+    if !reads_clock {
+        // The M4 measures each job against its budget, which the VM, in
+        // logical time, never does: a step that takes longer than its
+        // budget at 168 MHz is stopped there (LN-2346). The run is then
+        // compared at a clock a hundred times faster, where only the
+        // kernel's logic, not the chip's speed, is checked.
+        let overruns = |out: &str| out.matches("overran its budget").count();
+        let mut m4 = on_cortex_m4(l, entry, None);
+        if let Some(r) = &m4 {
+            if overruns(&r.stdout) > overruns(&vm.stdout) {
+                eprintln!(
+                    "note: a job of `{entry}` takes longer than its budget on the cortex-m4 at {} MHz; compared at a hundred times that",
+                    crate::native::thumb::gen::kernel::DEFAULT_MHZ
+                );
+                m4 = on_cortex_m4(
+                    l,
+                    entry,
+                    Some(crate::native::thumb::gen::kernel::DEFAULT_MHZ * 100),
+                );
+            }
+        }
+        if let Some(m4) = m4 {
+            assert_eq!(
+                m4, vm,
+                "the Cortex-M4 kernel and the VM disagree on `{entry}`"
+            );
+        }
+    }
     vm.stdout
+}
+
+/// The scenario built for the Cortex-M4 with Oven on SysTick (LN-2005)
+/// and run in the emulator: `None` where the emulator isn't installed;
+/// a note and `None` for what the kernel doesn't run yet (L1430).
+pub(crate) fn on_cortex_m4(l: &Loaded, entry: &str, mhz: Option<u64>) -> Option<Ran> {
+    let system = l.system.as_ref().expect("a test program's system");
+    let built = crate::native::thumb::build_tasks(
+        &l.program,
+        system,
+        entry,
+        l.sources.file_table(),
+        &crate::native::thumb::Layout::default_map(),
+        mhz.unwrap_or_else(|| {
+            std::env::var("LANE_M4_MHZ")
+                .ok()
+                .and_then(|m| m.parse().ok())
+                .unwrap_or(crate::native::thumb::gen::kernel::DEFAULT_MHZ)
+        }),
+    );
+    let elf = match built {
+        Ok(o) => o.elf,
+        Err(d) if d.code == "L1430" || d.code == "L1300" || d.code == "L1304" => {
+            eprintln!(
+                "note: the cortex-m4 kernel doesn't run `{entry}` yet: {}",
+                d.message
+            );
+            return None;
+        }
+        Err(d) => panic!(
+            "the scenario `{entry}` must build for the cortex-m4:\n{}",
+            l.sources.render(&d)
+        ),
+    };
+    let r = crate::native::thumb::tests::run_elf(entry, &elf, &[])?;
+    Some(Ran {
+        stdout: r.stdout,
+        error: code_in(&r.stderr),
+        exit: r.exit,
+    })
 }
 
 /// A project's test program, loaded and checked.
@@ -561,11 +637,16 @@ fn build_real_time(l: &Loaded, entry: &str, target: Target) -> Result<Vec<u8>, D
 
 /// Real-time mode (LN-2248): each instant waits for its time on the
 /// host's clock, so a job never starts before its release, and the run
-/// takes at least as long as the scenario's time; a job that takes
-/// longer than its budget on the host is written as a fault, its results
-/// kept. Everything else is written as the VM writes it.
+/// takes at least as long as the scenario's time. A job that takes
+/// longer than its budget on the host is stopped at its end, exactly as
+/// the VM stops a job the scenario overruns (LN-508, LN-2352): its task
+/// keeps its old state, nothing it published is seen, its fault is
+/// reported at its release plus its budget, and the health step is told.
+/// So the real-time run of `scenario` writes what the VM writes for
+/// `stopped`, which overruns the same three jobs, but for how long each
+/// ran on the host.
 #[test]
-fn real_time_mode_paces_the_instants_and_measures_the_jobs() {
+fn real_time_mode_paces_the_instants_and_stops_a_job_past_its_budget() {
     let bakery = "program sys {
     clock: release_microseconds,
 }
@@ -591,11 +672,21 @@ task pacer {
 
 task worker {
     program: sys,
-    step: worked,
+    step: worked__count_i,
+    initial: 0,
     every: 40__milliseconds_i,
     offset: 10__milliseconds_i,
     deadline: 40__milliseconds_i,
     budget: 1__microseconds_i,
+}
+
+health monitor {
+    program: sys,
+    step: told,
+    capacity: 4,
+    separation: 5__milliseconds_i,
+    deadline: 5__milliseconds_i,
+    budget: 5__milliseconds_i,
 }
 ";
     let source = "constant MOST__COUNT_I := 1_000__count_i;
@@ -614,16 +705,25 @@ procedure paced__count_i(old__count_i range 0 .. 1_000__count_i,
     return minimum(old__count_i + 1__count_i, MOST__COUNT_I);
 } end paced__count_i;
 
-procedure worked(total__count_i_shared range 0 .. 1_000__count_i) {
+procedure worked__count_i(old__count_i range 0 .. 1_000__count_i,
+        total__count_i_shared range 0 .. 1_000__count_i) range 0 .. 1_000__count_i {
+    constant RELEASED__RELEASE_MICROSECONDS_I := release_time();
     variable sum__count_i range 0 .. 1_000__count_i := 0;
     start loop_sum if loop_sum.restarts() < ROUNDS__COUNT_I {
         constant K__COUNT_I := 1__count_i + loop_sum.restarts();
         sum__count_i := (sum__count_i + K__COUNT_I) mod 1_000__count_i;
         restart loop_sum;
     } end loop_sum;
+    write_output(\"{RELEASED__RELEASE_MICROSECONDS_I}: worker job {old__count_i}\\n\");
     publish(total__count_i_shared, sum__count_i);
+    return minimum(old__count_i + 1__count_i, MOST__COUNT_I);
+} end worked__count_i;
+
+procedure told(fault__task_fault) {
+    constant AT__RELEASE_MICROSECONDS_I := fault__task_fault.at__release_microseconds_i;
+    write_output(\"{AT__RELEASE_MICROSECONDS_I}: the health step is told\\n\");
     return;
-} end worked;
+} end told;
 ";
     let test = "constant END__RELEASE_MICROSECONDS_I := 100_000__release_microseconds_i;
 
@@ -632,11 +732,35 @@ procedure scenario(total__count_i_shared range 0 .. 1_000__count_i) {
     run_until(END__RELEASE_MICROSECONDS_I);
     return;
 } end scenario;
+
+procedure stopped(total__count_i_shared range 0 .. 1_000__count_i) {
+    watch(total__count_i_shared);
+    overrun(WORKER__TASK_PART);
+    overrun(WORKER__TASK_PART);
+    overrun(WORKER__TASK_PART);
+    run_until(END__RELEASE_MICROSECONDS_I);
+    return;
+} end stopped;
 ";
     let l = project("real-time", bakery, RECIPE, source, test);
     let vm = on_vm(&l, "scenario");
     assert!(vm.error.is_none(), "{:?}", vm.error);
     assert!(vm.stdout.contains("80000: job 4 sees "), "{}", vm.stdout);
+    assert!(vm.stdout.contains("90000: worker job 2"), "{}", vm.stdout);
+    let vm = on_vm(&l, "stopped");
+    assert!(vm.error.is_none(), "{:?}", vm.error);
+    assert!(vm.stdout.contains("90000: worker job 0"), "{}", vm.stdout);
+    assert!(
+        !vm.stdout.contains("total__count_i_shared := "),
+        "{}",
+        vm.stdout
+    );
+    assert_eq!(
+        vm.stdout.matches("the health step is told").count(),
+        3,
+        "{}",
+        vm.stdout
+    );
     for target in [Target::host(), Target::LinuxX64] {
         if target == Target::LinuxX64 && Target::host() == Target::LinuxX64 {
             continue;
@@ -652,26 +776,92 @@ procedure scenario(total__count_i_shared range 0 .. 1_000__count_i) {
             "{target:?}: {took:?}"
         );
         assert_eq!(native.error, None, "{target:?}: {}", native.stdout);
-        assert!(
-            !native.stdout.contains("before its release"),
-            "{}",
-            native.stdout
-        );
-        // The worker's every job is measured past its 1 microsecond.
+        // The worker's every job is measured past its 1 microsecond and
+        // stopped; written as the VM writes a stopped job, with its time.
         let measured = native
             .stdout
             .lines()
-            .filter(|l| l.contains("ns on the host, past its budget of 1 microseconds"))
+            .filter(|l| l.contains(" ns on the host against 1 microseconds"))
             .count();
         assert_eq!(measured, 3, "{target:?}: {}", native.stdout);
-        let others: Vec<&str> = native
+        let lines: Vec<String> = native
             .stdout
             .lines()
-            .filter(|l| !l.contains("on the host"))
+            .map(|l| match (l.find(", after "), l.find(" microseconds (")) {
+                (Some(a), Some(b)) if a < b => {
+                    format!("{}{}", &l[..a], &l[b + " microseconds".len()..])
+                }
+                _ => l.to_string(),
+            })
             .collect();
         let expected: Vec<&str> = vm.stdout.lines().collect();
-        assert_eq!(others, expected, "{target:?}");
+        assert_eq!(lines, expected, "{target:?}");
     }
+}
+
+/// The health step stopped at its budget (LN-2355): its own overrun is
+/// written, never told to it, so it runs once for the worker's fault and
+/// not again for its own; natively as on the VM.
+#[test]
+fn the_health_step_is_not_told_of_its_own_overrun() {
+    let bakery = "program sys {
+    clock: release_microseconds,
+}
+
+program test {
+    tests: sys,
+    main: scenario,
+}
+
+task worker {
+    program: sys,
+    step: worked,
+    every: 10__milliseconds_i,
+    deadline: 10__milliseconds_i,
+    budget: 1__milliseconds_i,
+}
+
+health monitor {
+    program: sys,
+    step: told,
+    capacity: 4,
+    separation: 1__milliseconds_i,
+    deadline: 1__milliseconds_i,
+    budget: 1__milliseconds_i,
+}
+";
+    let source = "procedure worked(void) {
+    constant RELEASED__RELEASE_MICROSECONDS_I := release_time();
+    write_output(\"{RELEASED__RELEASE_MICROSECONDS_I}: worker\\n\");
+    return;
+} end worked;
+
+procedure told(fault__task_fault) {
+    constant AT__RELEASE_MICROSECONDS_I := fault__task_fault.at__release_microseconds_i;
+    write_output(\"{AT__RELEASE_MICROSECONDS_I}: the health step is told\\n\");
+    return;
+} end told;
+";
+    let test = "constant END__RELEASE_MICROSECONDS_I := 30_000__release_microseconds_i;
+
+procedure scenario(void) {
+    overrun(WORKER__TASK_PART);
+    overrun(MONITOR__TASK_PART);
+    run_until(END__RELEASE_MICROSECONDS_I);
+    return;
+} end scenario;
+";
+    let l = project("health-overrun", bakery, RECIPE, source, test);
+    let out = agree(&l, "scenario");
+    assert_eq!(out.matches("the health step is told").count(), 1, "{out}");
+    assert!(
+        out.contains("fault: `monitor` overran its budget and was stopped"),
+        "{out}"
+    );
+    assert!(
+        out.contains("fault: `worker` overran its budget and was stopped"),
+        "{out}"
+    );
 }
 
 /// A time table of partitions (LN-505, LN-2249): `control` runs in the
@@ -777,6 +967,58 @@ procedure scenario(samples__count_i_channel range 0 .. 1_000__count_i) {
     return;
 } end scenario;
 ";
+
+/// `lane timing` checks each window of a time table against the budgets
+/// of the jobs it may hold (LN-2252 (b), L1432): in `logging_window`,
+/// four of the logger's jobs (those arriving in the 20 ms since the
+/// window last closed, fewer than its channel and the window's own
+/// arrivals hold) and the monitor's one.
+#[test]
+fn lane_timing_checks_each_window_against_its_jobs_budgets() {
+    let timing = |bakery: &str| {
+        let l = project(
+            "window-timing",
+            bakery,
+            RECIPE,
+            PARTITIONED_SOURCE,
+            PARTITIONED_TEST,
+        );
+        let model =
+            crate::timing::report::model(l.bakery.as_ref().map(|(b, _)| &**b), None).unwrap();
+        crate::timing::report::analyse(&l, &model, false)
+    };
+    let (out, diags) = timing(PARTITIONED);
+    assert!(
+        out.contains("windows of the time table `frame` (a 20000 microseconds frame)"),
+        "{out}"
+    );
+    let rows: Vec<&str> = out.lines().filter(|l| l.contains("_window ")).collect();
+    assert_eq!(rows.len(), 2, "{out}");
+    assert!(
+        rows[0].contains("control") && rows[0].contains("1000") && rows[0].contains("fits"),
+        "{out}"
+    );
+    assert!(
+        rows[1].contains("logging") && rows[1].contains("9000") && rows[1].contains("fits"),
+        "{out}"
+    );
+    assert!(!diags.iter().any(|d| d.code == "L1432"), "{diags:?}");
+    // A logger of 3 ms: 4 jobs of 3 and the monitor's 1 are 13 ms.
+    let heavy = PARTITIONED.replace(
+        "    budget: 2__milliseconds_i,\n    partition: logging,",
+        "    budget: 3__milliseconds_i,\n    partition: logging,",
+    );
+    assert_ne!(heavy, PARTITIONED);
+    let (out, diags) = timing(&heavy);
+    assert!(out.contains("MAY OVERRUN"), "{out}");
+    let d = diags.iter().find(|d| d.code == "L1432").expect("L1432");
+    assert_eq!(d.severity, crate::diag::Severity::Warning);
+    assert!(
+        d.message.contains("the window `logging_window` of `logging` is 10000 microseconds, and the jobs it may hold have budgets of 13000 microseconds"),
+        "{}",
+        d.message
+    );
+}
 
 #[test]
 fn a_time_table_runs_each_partition_in_its_windows() {
@@ -1071,4 +1313,124 @@ procedure scenario(frames__frame_channel, notes__note_channel) {
     );
     assert!(out.contains("f40__count_i := 1 }"), "{out}");
     assert!(out.contains("logger takes 1"), "{out}");
+}
+
+/// The Cortex-M4 kernel (LN-2005) runs the idle speed example in the
+/// emulator, SysTick and all, and writes what the VM writes: both
+/// scenarios, the second with jobs its `overrun` lines make the kernel's
+/// budget timer stop.
+#[test]
+fn the_cortex_m4_kernel_runs_the_idle_speed_example_as_the_vm_does() {
+    let l = load(&example("idle-speed/idle_speed_test.lane"));
+    for entry in ["idled", "faulted"] {
+        let system = l.system.as_ref().unwrap();
+        let built = crate::native::thumb::build_tasks(
+            &l.program,
+            system,
+            entry,
+            l.sources.file_table(),
+            &crate::native::thumb::Layout::default_map(),
+            crate::native::thumb::gen::kernel::DEFAULT_MHZ,
+        );
+        assert!(built.is_ok(), "{:?}", built.err().map(|d| d.message));
+        if let Some(m4) = on_cortex_m4(&l, entry, None) {
+            assert_eq!(m4, on_vm(&l, entry), "`{entry}` on the Cortex-M4");
+        }
+    }
+}
+
+/// A job that really runs past its budget on the Cortex-M4 is stopped by
+/// the kernel's SysTick budget timer (LN-508, LN-2342): its fault written
+/// at its release plus its budget, its publication never seen, its task
+/// keeping its old state; the VM, where a job takes no time, sees none.
+#[test]
+fn the_cortex_m4_kernel_stops_a_job_past_its_budget() {
+    let bakery = "program sys {
+    clock: release_microseconds,
+}
+
+program test {
+    tests: sys,
+    main: scenario,
+}
+
+shared level__count_i_shared {
+    program: sys,
+    initial: 0,
+}
+
+task spinner {
+    program: sys,
+    step: spun__count_i,
+    initial: 0,
+    every: 1__milliseconds_i,
+    deadline: 1__milliseconds_i,
+    budget: 5__microseconds_i,
+}
+
+task reader {
+    program: sys,
+    step: read,
+    every: 1__milliseconds_i,
+    offset: 500__microseconds_i,
+    deadline: 500__microseconds_i,
+    budget: 100__microseconds_i,
+}
+";
+    let source = "constant SPINS__COUNT_I := 5_000__count_i;
+constant MOST__COUNT_I := 1_000_000__count_i;
+
+procedure spun__count_i(old__count_i range 0 .. 1_000__count_i,
+        level__count_i_shared range 0 .. 1_000__count_i) range 0 .. 1_000__count_i {
+    variable sum__count_i range 0 .. 1_000_000__count_i := 0;
+    start loop_c {
+        sum__count_i := minimum(sum__count_i + 1__count_i, MOST__COUNT_I);
+        restart loop_c if loop_c.restarts() < SPINS__COUNT_I;
+        leave loop_c;
+    } end loop_c;
+    publish(level__count_i_shared, minimum(old__count_i + 1__count_i, 1_000__count_i));
+    return minimum(old__count_i + 1__count_i, 1_000__count_i);
+} end spun__count_i;
+
+procedure read(level__count_i_shared range 0 .. 1_000__count_i) {
+    constant LEVEL__COUNT_I := latest(level__count_i_shared);
+    constant NOW__RELEASE_MICROSECONDS_I := release_time();
+    write_output(\"{NOW__RELEASE_MICROSECONDS_I}: level {LEVEL__COUNT_I}\\n\");
+    return;
+} end read;
+";
+    let test = "constant END__RELEASE_MICROSECONDS_I := 3_000__release_microseconds_i;
+
+procedure scenario(level__count_i_shared range 0 .. 1_000__count_i) {
+    watch(level__count_i_shared);
+    run_until(END__RELEASE_MICROSECONDS_I);
+    return;
+} end scenario;
+";
+    let l = project("m4-budget", bakery, RECIPE, source, test);
+    let vm = on_vm(&l, "scenario");
+    assert!(vm.stdout.contains("500: level 0\n"), "{}", vm.stdout);
+    assert!(vm.stdout.contains("1500: level 1\n"), "{}", vm.stdout);
+    assert!(!vm.stdout.contains("fault"), "{}", vm.stdout);
+    let Some(m4) = on_cortex_m4(&l, "scenario", None) else {
+        return;
+    };
+    assert_eq!(m4.exit, 0, "{m4:?}");
+    assert!(
+        m4.stdout.contains(
+            "5 microseconds: fault: `spinner` overran its budget and was stopped (OVERRUN__TASK_FAULT_KIND, SPINNER__TASK_PART)\n"
+        ),
+        "{}",
+        m4.stdout
+    );
+    // Every job is stopped, so the reader sees the first value all along.
+    for line in ["1500: level 0\n", "2500: level 0\n"] {
+        assert!(m4.stdout.contains(line), "{}", m4.stdout);
+    }
+    assert!(!m4.stdout.contains("level 1"), "{}", m4.stdout);
+    assert!(
+        !m4.stdout.contains("level__count_i_shared := 1"),
+        "{}",
+        m4.stdout
+    );
 }

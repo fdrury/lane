@@ -448,6 +448,16 @@ impl Live {
         let (Some(h), Some(info)) = (self.health, self.fault_info.clone()) else {
             return;
         };
+        // The health step's own overrun is written, never told to it, or
+        // one that always overruns would tell itself forever (LN-2355).
+        let health_step = self
+            .system
+            .tasks
+            .iter()
+            .any(|t| t.part == source && t.on == Some(h));
+        if kind == Fault::Overrun && health_step {
+            return;
+        }
         let member = self.system.parts.get(source).cloned().unwrap_or_default();
         let fields = info
             .fields
