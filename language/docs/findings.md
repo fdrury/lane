@@ -91,11 +91,11 @@ sits in the section where it was registered, whatever its ID):
 | Thumb-2 target build | 2000-2009 | 5 | 5 | 0 | 0 | 0 | 0 | 0 | 10 |
 | WebAssembly target build | 2030-2042 | 3 | 8 | 0 | 2 | 0 | 0 | 0 | 13 |
 | Stage 1 parser build | 2090-2102 | 9 | 1 | 0 | 3 | 0 | 0 | 0 | 13 |
-| Prover phase 3, part 2 | 2270-2274 | 3 | 0 | 0 | 2 | 0 | 0 | 0 | 5 |
+| Prover phase 3, part 2 | 2270-2274 | 2 | 0 | 0 | 2 | 0 | 0 | 1 | 5 |
 | Native kernel build | 2240-2248 | 1 | 7 | 0 | 1 | 0 | 0 | 0 | 9 |
-| **Total** | | **387** | **162** | **107** | **565** | **9** | **1** | **6** | **1237** |
+| **Total** | | **386** | **162** | **107** | **565** | **9** | **1** | **7** | **1237** |
 
-Duplicates: LN-626 is a duplicate of LN-960, LN-1319 of LN-470, LN-1839 and LN-1888 of LN-1693, LN-1951 of LN-1944, and LN-2063 of LN-2171. The register's counts are
+Duplicates: LN-626 is a duplicate of LN-960, LN-1319 of LN-470, LN-1839 and LN-1888 of LN-1693, LN-1951 of LN-1944, LN-2063 of LN-2171, and LN-2274 of LN-1580. The register's counts are
 re-run whenever entries change status in bulk; if the table and the entries
 disagree, the entries are right.
 
@@ -17183,7 +17183,7 @@ owner's call. Recommended: (c) for the context as a whole, with (b) as
 well if programs need a per-arm fact.
 
 #### LN-2274: Fuzz seed 1793 isn't built natively (L0701, a view with steps as an argument)
-- Status: open; fails the same way on main (e625fe1), so it predates this branch
+- Status: duplicate of LN-1580 (the same seed and the same L0701; its fix, in `ir/analysis.rs`'s `strided_params`, is on the fuzz-hygiene branch, not yet merged)
 - Source: `LANE_FUZZ_SEEDS=2000 cargo test --release fuzz`, prover phase 3, part 2, 2026-12-30
 - Rules: related LN-980
 
