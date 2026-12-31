@@ -16,7 +16,8 @@
 //! **The kernel's state** is static memory: each connection's value, a
 //! channel's ring (oldest item first from `head`, `count` items, how many
 //! it dropped), each task's state, its next release, last release,
-//! whether it was raised, and when its stopped job's fault is due; the
+//! whether it was raised, and when its stopped job's fault is due (and,
+//! in real time, how long a job measured past its budget took); the
 //! publications waiting for their deadline, in the order they were made
 //! (LN-503); the overruns the scenario asked for; and three buffers of
 //! text written at each flush in the VM's order: what became visible, the
@@ -94,7 +95,11 @@ const TW_LATE: usize = 3;
 const TW_RAN: usize = 4;
 const TW_STOPPED: usize = 5;
 const TW_FIRST: usize = 6;
-const TW_COLS: usize = 7;
+/// Real-time mode's (LN-2248): the nanoseconds a job stopped because it
+/// was measured past its budget took, until its fault is reported; 0
+/// otherwise.
+const TW_MEASURED: usize = 7;
+const TW_COLS: usize = 8;
 
 /// Columns of the per-connection words (`Oven::cw`).
 const CW_HEAD: usize = 0;
@@ -1004,28 +1009,36 @@ impl<'p> Cg<'p> {
         self.k_health(kind, part)
     }
 
-    /// A fault for task `k`'s job, measured on the host past its budget
-    /// (real-time mode, LN-2248): its line, at its release plus its
-    /// budget, with what it took, and the health step told of an overrun.
-    fn k_measured(&mut self, k: usize) -> CR<()> {
+    /// The fault of task `k`'s job stopped because it was measured on the
+    /// host past its budget (real-time mode, LN-2248, LN-2352), at the
+    /// time at `at` (its release plus its budget): the VM's line with how
+    /// long it ran, and the health step told of an overrun, as for a job
+    /// the scenario stopped.
+    fn k_measured(&mut self, at: Mem, k: usize) -> CR<()> {
         let (g, faults) = (self.oven().g, self.oven().faults);
         let row = self.oven().tables.tasks[k].clone();
-        let budget = self.oven().col(k, kernel::COL_BUDGET);
-        self.a.load(W64, Rax, Mem::Symbol(g, T));
-        self.a.alu_rm(Alu::Add, W64, Rax, budget);
+        let measured = self.oven().tw(TW_MEASURED, k);
+        self.a.load(W64, Rax, at);
         self.a.store(W64, Mem::Symbol(g, S_AT), Rax);
         self.k_stamp(faults, Mem::Symbol(g, S_AT));
-        self.k_text(faults, &format!("fault: `{}` ran ", row.name));
-        self.k_number(faults, Mem::Symbol(g, RT_ELAPSED));
+        self.k_text(
+            faults,
+            &format!(
+                "fault: `{}` overran its budget and was stopped, after ",
+                row.name
+            ),
+        );
+        self.k_number(faults, measured);
         let t = &self.oven().tables;
         let text = format!(
-            " ns on the host, past its budget of {} {} ({}, {})\n",
+            " ns on the host against {} {} ({}, {})\n",
             row.budget,
             t.base,
             Fault::Overrun.member(),
             t.parts.get(row.part).map_or("", String::as_str)
         );
         self.k_text(faults, &text);
+        self.a.store_imm(W64, measured, 0);
         self.k_health(Fault::Overrun, row.part)
     }
 
@@ -2169,6 +2182,7 @@ impl<'p> Cg<'p> {
             o.tw(TW_FIRST, k),
             o.tw(TW_LATE, k),
         );
+        let measured = o.tw(TW_MEASURED, k);
         let (period, deadline, budget) = (
             o.col(k, kernel::COL_PERIOD),
             o.col(k, kernel::COL_DEADLINE),
@@ -2243,8 +2257,10 @@ impl<'p> Cg<'p> {
         self.a.call(thunk);
         self.a.store_imm(W64, Mem::Symbol(g, IN_JOB), 0);
         if let Some(c) = clock {
-            // Measured on the host (LN-2248): past its budget, a fault;
-            // its results are kept, as a monitor keeps them.
+            // Measured on the host (LN-2248): a job past its budget is
+            // stopped at its end, as the VM stops one the scenario
+            // overruns (LN-508, LN-2352): the latest a budget timer could
+            // stop it. Its time is kept for its fault's line.
             let fine = self.a.new_label();
             self.a.call(c.now);
             self.a.alu_rm(Alu::Sub, W64, Rax, Mem::Symbol(g, RT_BEFORE));
@@ -2252,7 +2268,8 @@ impl<'p> Cg<'p> {
             self.imm(Rcx, row.budget.saturating_mul(c.tick));
             self.a.cmp_rr(W64, Rax, Rcx);
             self.a.jcc(Cond::Le, fine);
-            self.k_measured(k)?;
+            self.a.store(W64, measured, Rax);
+            self.a.store_imm(W64, stopped, 1);
             self.a.bind(fine);
         }
         let (kept, done) = (self.a.new_label(), self.a.new_label());
@@ -2424,6 +2441,17 @@ impl<'p> Cg<'p> {
             self.imm(Rax, NONE);
             self.a.store(W64, at, Rax);
             let part = self.oven().tables.tasks[k].part;
+            if self.oven().clock.is_some() {
+                // In real time, a job measured past its budget writes
+                // how long it ran (LN-2352).
+                let (measured, scripted) = (self.oven().tw(TW_MEASURED, k), self.a.new_label());
+                self.a.load(W64, Rax, measured);
+                self.a.test_rr(W64, Rax, Rax);
+                self.a.jcc(Cond::E, scripted);
+                self.k_measured(t, k)?;
+                self.a.jmp(again);
+                self.a.bind(scripted);
+            }
             self.k_report(t, Fault::Overrun, part)?;
             self.a.jmp(again);
             self.a.bind(next);
