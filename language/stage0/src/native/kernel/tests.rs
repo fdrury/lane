@@ -328,6 +328,112 @@ choice gear {
 }
 ";
 
+/// Connections of characters, nullable values, and records holding an
+/// array and text, kept and watched on the Cortex-M4 as on the VM
+/// (LN-2343): a character shared value, a nullable one, and a channel of
+/// records.
+#[test]
+fn characters_nullables_arrays_and_text_on_connections_agree() {
+    let recipe = format!(
+        "{RECIPE}\nrecord plot {{\n    cells__count_i[3__count_i] range 0 .. 9__count_i;\n    label__text[4__count_i];\n}}\n"
+    );
+    let bakery = "program sys {
+    clock: release_microseconds,
+}
+
+program test {
+    tests: sys,
+    main: scenario,
+}
+
+shared letter__character_shared {
+    program: sys,
+    initial: START__CHARACTER,
+}
+
+shared level__count_i_n_shared {
+    program: sys,
+    initial: 0,
+}
+
+channel plots__plot_channel {
+    program: sys,
+    capacity: 2,
+}
+
+task writer {
+    program: sys,
+    step: written__count_i,
+    initial: 0,
+    every: 1__milliseconds_i,
+    offset: 1__milliseconds_i,
+    deadline: 1__milliseconds_i,
+    budget: 100__microseconds_i,
+    above: reader,
+}
+
+task reader {
+    program: sys,
+    step: read,
+    on: plots__plot_channel,
+    separation: 1__milliseconds_i,
+    deadline: 1__milliseconds_i,
+    budget: 100__microseconds_i,
+}
+";
+    let source = "constant START__CHARACTER := \"a\";
+constant MOST__COUNT_I := 9__count_i;
+
+procedure written__count_i(old__count_i range 0 .. 9__count_i,
+        letter__character_shared,
+        level__count_i_n_shared range 0 .. 9__count_i,
+        plots__plot_channel) range 0 .. 9__count_i {
+    publish(letter__character_shared, \"z\");
+    publish(level__count_i_n_shared, old__count_i);
+    send(plots__plot_channel, plot {
+        cells__count_i := { all := old__count_i },
+        label__text := \"ab\",
+    });
+    return minimum(old__count_i + 1__count_i, MOST__COUNT_I);
+} end written__count_i;
+
+procedure read(plot__plot, plots__plot_channel, letter__character_shared,
+        level__count_i_n_shared range 0 .. 9__count_i) {
+    constant NOW__RELEASE_MICROSECONDS_I := release_time();
+    constant LETTER__CHARACTER := latest(letter__character_shared);
+    constant LEVEL__COUNT_I_N := latest(level__count_i_n_shared);
+    write_output(\"{NOW__RELEASE_MICROSECONDS_I}: {plot__plot.label__text} {plot__plot.cells__count_i[first]} {LETTER__CHARACTER} {LEVEL__COUNT_I_N}\\n\");
+    return;
+} end read;
+";
+    let test = "constant END__RELEASE_MICROSECONDS_I := 3_500__release_microseconds_i;
+
+procedure scenario(letter__character_shared,
+        level__count_i_n_shared range 0 .. 9__count_i,
+        plots__plot_channel) {
+    watch(letter__character_shared);
+    watch(level__count_i_n_shared);
+    watch(plots__plot_channel);
+    run_until(END__RELEASE_MICROSECONDS_I);
+    return;
+} end scenario;
+";
+    let l = project("m4-values", bakery, &recipe, source, test);
+    let out = agree(&l, "scenario");
+    assert!(out.contains("2000: ab 1 z 0\n"), "{out}");
+    assert!(out.contains("letter__character_shared := z"), "{out}");
+    assert!(out.contains("level__count_i_n_shared := 0"), "{out}");
+    assert!(
+        out.contains(
+            "plots__plot_channel <- plot { cells__count_i := {1, 1, 1}, label__text := ab }"
+        ),
+        "{out}"
+    );
+    if crate::native::thumb::tests::unicorn().is_some() {
+        assert!(on_cortex_m4(&l, "scenario", None).is_some());
+    }
+}
+
 /// Every kind of value Oven keeps and writes: a choice and a flag
 /// watched as they become visible, whole numbers sent on a watched
 /// channel and taken with `received` (null when it is empty), a whole
@@ -1003,6 +1109,14 @@ fn lane_timing_checks_each_window_against_its_jobs_budgets() {
         "{out}"
     );
     assert!(!diags.iter().any(|d| d.code == "L1432"), "{diags:?}");
+    // An item the logger may take arrives just after 18 ms, too late for a
+    // 2 ms job in `logging_window` (10 to 20 ms): it waits 12 ms for the
+    // next one, then the job answers in 2 (LN-2253).
+    let logger = out
+        .lines()
+        .find(|l| l.trim_start().starts_with("logger "))
+        .unwrap_or_else(|| panic!("{out}"));
+    assert!(logger.contains("14000 (12000 for a window)"), "{out}");
     // A logger of 3 ms: 4 jobs of 3 and the monitor's 1 are 13 ms.
     let heavy = PARTITIONED.replace(
         "    budget: 2__milliseconds_i,\n    partition: logging,",

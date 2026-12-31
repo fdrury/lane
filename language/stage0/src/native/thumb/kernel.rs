@@ -252,11 +252,17 @@ impl<'a> Gen<'a> {
                     .unwrap_or(Type::Whole)
             };
             let lay = self.lay_of(&item, span)?;
-            if !plain(&lay) {
+            if c.kind == ConnKind::Channel && matches!(lay, Lay::Null(_)) {
+                return Err(refuse(
+                    span,
+                    format!("`{}`, a channel of nullable items", c.name),
+                ));
+            }
+            if shown_parts(&lay) > SHOWN_MOST {
                 return Err(refuse(
                     span,
                     format!(
-                        "`{}`, which carries an array, text, character or nullable value",
+                        "`{}`, whose value has more than {SHOWN_MOST} elements to write when watched",
                         c.name
                     ),
                 ));
@@ -694,8 +700,62 @@ impl<'a> Gen<'a> {
                 }
                 self.k_text(" }");
             }
-            _ => {}
+            Lay::Sc(Sc::Char) => {
+                self.k_addr(R0, R4, off);
+                self.a.movw(R1, 1);
+                self.a.bl(self.rt.out_bytes);
+            }
+            // Text shows its characters in use (LN-195).
+            Lay::Text(_) => {
+                self.k_addr(R0, R4, off + 8);
+                self.a.ldr(R1, R4, off);
+                self.a.bl(self.rt.out_bytes);
+            }
+            Lay::Arr(elem, dims) => self.k_show_array(elem, dims, off, choice),
+            Lay::Null(inner) => {
+                let (null, done) = (self.a.new_label(), self.a.new_label());
+                self.a
+                    .mem(true, Size::B, R0, R4, off + presence_at(inner) as i64);
+                self.a.cmp_imm(R0, 0);
+                self.a.bcond(Cond::Eq, null);
+                self.k_show_at(inner, off, choice);
+                self.a.b(done);
+                self.a.bind(null);
+                self.k_text("null");
+                self.a.bind(done);
+            }
         }
+    }
+
+    /// `rd` = `base` + `off`.
+    fn k_addr(&mut self, rd: Reg, base: Reg, off: i64) {
+        self.a.mov32(rd, off as u32);
+        self.a.alu(Alu::Add, false, rd, base, rd);
+    }
+
+    /// An array as the VM shows it: `{1, 2, 3}`, each row of more
+    /// dimensions in braces of its own, and a non-empty row of characters
+    /// as its characters, all of them (LN-195).
+    fn k_show_array(&mut self, elem: &Lay, dims: &[u64], off: i64, choice: Option<&str>) {
+        let Some((&n, rest)) = dims.split_first() else {
+            self.k_show_at(elem, off, choice);
+            return;
+        };
+        if rest.is_empty() && n > 0 && matches!(elem, Lay::Sc(Sc::Char)) {
+            self.k_addr(R0, R4, off);
+            self.a.mov32(R1, n as u32);
+            self.a.bl(self.rt.out_bytes);
+            return;
+        }
+        let stride = rest.iter().product::<u64>() * elem.size();
+        self.k_text("{");
+        for k in 0..n {
+            if k > 0 {
+                self.k_text(", ");
+            }
+            self.k_show_array(elem, rest, off + (k * stride) as i64, choice);
+        }
+        self.k_text("}");
     }
 
     /// The choice connection `i`'s value belongs to, if it is a member.
@@ -2165,12 +2225,13 @@ impl<'a> Gen<'a> {
                     Some(gi) => {
                         let loc = self.slot_loc(Slot::Global(gi as u32), span)?;
                         match (loc, lay) {
-                            (SlotLoc::Sc(p, sc), Lay::Sc(_)) => {
+                            (SlotLoc::Sc(p, sc), Lay::Sc(_) | Lay::Null(_)) => {
                                 self.addr(R12, p, 0);
                                 self.a.ldr(R0, R12, 0);
                                 self.a.ldr(R1, R12, 4);
                                 self.a.data_address(R12, sym, off as i64);
                                 self.store_elem(sc, R0, R1, R12, 0);
+                                self.k_present(lay, sym, off);
                             }
                             (SlotLoc::Agg(p, l), _) if &l == lay => {
                                 self.a.data_address(R0, sym, off as i64);
@@ -2190,17 +2251,35 @@ impl<'a> Gen<'a> {
             }
         };
         if let Some(v) = word {
-            let Lay::Sc(sc) = lay else {
-                return Err(refuse(
-                    span,
-                    "a record's starting value that is no constant",
-                ));
+            let sc = match lay {
+                Lay::Sc(sc) => *sc,
+                Lay::Null(inner) if matches!(**inner, Lay::Sc(_)) => match **inner {
+                    Lay::Sc(sc) => sc,
+                    _ => Sc::I64,
+                },
+                _ => {
+                    return Err(refuse(
+                        span,
+                        "a record's starting value that is no constant",
+                    ))
+                }
             };
             self.k_imm64(R0, R1, v);
             self.a.data_address(R12, sym, off as i64);
-            self.store_elem(*sc, R0, R1, R12, 0);
+            self.store_elem(sc, R0, R1, R12, 0);
+            self.k_present(lay, sym, off);
         }
         Ok(())
+    }
+
+    /// A nullable value's presence byte set, after its value is stored.
+    fn k_present(&mut self, lay: &Lay, sym: u32, off: u32) {
+        if let Lay::Null(inner) = lay {
+            self.a
+                .data_address(R12, sym, (off as u64 + presence_at(inner)) as i64);
+            self.a.movw(R0, 1);
+            self.a.mem(false, Size::B, R0, R12, 0);
+        }
     }
 }
 
@@ -2214,14 +2293,19 @@ enum KWord {
 
 /// A value the kernel keeps, copies and writes: a scalar (not a
 /// character), or a record of such values.
-fn plain(lay: &Lay) -> bool {
+/// The elements `watch` writes one by one for a value of `lay`: what an
+/// array, record or nullable value unrolls to in the kernel's code.
+fn shown_parts(lay: &Lay) -> u64 {
     match lay {
-        Lay::Sc(Sc::Char) => false,
-        Lay::Sc(_) => true,
-        Lay::Rec(r) => r.fields.iter().all(|(_, _, l)| plain(l)),
-        _ => false,
+        Lay::Sc(_) | Lay::Text(_) => 1,
+        Lay::Arr(e, dims) => dims.iter().product::<u64>().saturating_mul(shown_parts(e)),
+        Lay::Rec(r) => r.fields.iter().map(|(_, _, l)| shown_parts(l)).sum(),
+        Lay::Null(b) => shown_parts(b),
     }
 }
+
+/// Elements a watched connection's value may unroll to.
+const SHOWN_MOST: u64 = 1024;
 
 fn gen_unsupported(span: Span, what: String) -> Diagnostic {
     unsupported(span, what)

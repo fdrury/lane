@@ -3302,6 +3302,43 @@ task consumer {",
     }
 }
 
+/// A time table of partitions (LN-2253): the circuit has no windows, so
+/// the program is refused rather than built as if it had none.
+#[test]
+fn a_time_table_is_refused_l1209() {
+    let bakery = format!(
+        "schedule frame {{
+    program: sys,
+    major_frame: 20__microseconds_i,
+}}
+
+window control_window {{
+    program: sys,
+    partition: control,
+    offset: 0__microseconds_i,
+    duration: 20__microseconds_i,
+}}
+
+{}",
+        CHANNEL_BAKERY.replace(
+            "    budget: 5__microseconds_i,\n",
+            "    budget: 5__microseconds_i,\n    partition: control,\n",
+        )
+    );
+    let dir = task_project("time-table", &bakery, CHANNEL, CHANNEL_SCENARIO);
+    match system_design(&dir) {
+        Err(r) => {
+            assert_eq!(r.code, "L1209", "{}", r.message);
+            assert!(
+                r.message.contains("the time table `frame`"),
+                "{}",
+                r.message
+            );
+        }
+        Ok(_) => panic!("a time table was built as a circuit"),
+    }
+}
+
 const HEALTH_BAKERY: &str = "channel items__count_i_channel {
     program: sys,
     capacity: 1,

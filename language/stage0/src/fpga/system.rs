@@ -191,6 +191,18 @@ pub fn synthesize_system(
     file: &str,
     options: &Options,
 ) -> Result<SystemDesign, Refusal> {
+    // A time table of partitions (LN-505, LN-2249) gates releases by
+    // windows, which the circuit doesn't have: refused rather than built
+    // as if every task ran by its priority alone (LN-2253).
+    if let Some(table) = &system.schedule {
+        return Err(refuse(
+            Span::default(),
+            format!(
+                "`{}` runs its tasks by the time table `{}`, which the FPGA target doesn't build yet: its circuit would run them by their priorities alone",
+                system.program, table.name
+            ),
+        ));
+    }
     // Each connection's interval: its declared range, or its type as the
     // first step that names it gives it.
     let mut kinds: Vec<Option<Kind>> = system
