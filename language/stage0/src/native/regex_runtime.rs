@@ -180,7 +180,8 @@ impl RegexRuntime {
     /// The Pike machine, as `regex::run::search_with`. r12 = the first
     /// instruction, r13 = the text, r14 = its length, r15 = the position,
     /// rbx = the list of threads at it; `vars` holds the other list (0),
-    /// whether a match was found (8), and the thread being run (16).
+    /// whether a match was found (8), the thread being run (16), whether
+    /// groups are wanted (24), and where `$` matches (32).
     #[allow(clippy::too_many_arguments)]
     fn emit_pike(
         &self,
@@ -474,7 +475,8 @@ impl RegexRuntime {
     /// rdi = the position. A stack entry is (kind << 32 | operand, value):
     /// kind 0 tries the operand's instruction at the value's position, 1
     /// restores a capture slot, 2 a loop register. `vars` holds whether a
-    /// match was found from this start (0).
+    /// match was found from this start (0), whether a back-reference
+    /// ignores case (8), and where `$` matches (16).
     #[allow(clippy::too_many_arguments)]
     fn emit_backtrack(
         &self,
