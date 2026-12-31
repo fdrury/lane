@@ -5104,8 +5104,8 @@ tasks, highest priority first
   ...
 
 function budgets (target ecu, LN-1315)
-  function                  WCET cycles  budget           budget cycles  verdict
-  filtered__speed_filter    193          50 microseconds  5000           covered
+  function  WCET cycles  budget           budget cycles  verdict
+  written   42           20 microseconds  2000           covered
 ```
 
 Not built: the WCET of the proven build's code (LN-1313), the stack depth, the kernel's own
