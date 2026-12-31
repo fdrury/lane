@@ -17556,7 +17556,7 @@ the second at 10 ms. Built: (a), which needs no response-time analysis;
 (L1432, LN-2348), while the kernel and the checker run (a).
 
 #### LN-2253: `lane timing` and `lane fpga` don't know the time table
-- Status: fixed (242f27e, KR3B): `lane timing` checks each window against the budgets of the jobs it may hold (L1432, LN-2348), and shows each event task's response from the arrival of what released it, with the longest wait for its window (LN-2349); `lane fpga` refuses a program with a time table (L1209) rather than build a circuit that ignores it
+- Status: fixed (242f27e, f2fcfc4): `lane timing` checks each window against the budgets of the jobs it may hold (L1432, LN-2348), and shows each event task's response from the arrival of what released it, with the longest wait for its window (LN-2349); `lane fpga` refuses a program with a time table (L1209) rather than build a circuit that ignores it
 - Source: native kernel build, 2026-12-30
 - Rules: LN-505, LN-2249, LN-2252
 
@@ -17796,7 +17796,7 @@ either, which a target with a free-running cycle counter (DWT) would
 fix. (c) comes with LN-2340 (b).
 
 #### LN-2343: What the Cortex-M4 kernel doesn't run yet
-- Status: fixed in part (KR3B): connections of characters, nullable values, and records holding arrays and text are kept and watched (`characters_nullables_arrays_and_text_on_connections_agree`); still to build: links, channels of nullable items
+- Status: fixed in part (f2fcfc4): connections of characters, nullable values, and records holding arrays and text are kept and watched (`characters_nullables_arrays_and_text_on_connections_agree`); still to build: links, channels of nullable items
 - Source: kernel round 3 build, 2026-12-31
 - Rules: LN-511, LN-2243
 
