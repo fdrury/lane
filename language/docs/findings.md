@@ -12055,7 +12055,7 @@ so a test can try both ends, as a bus's jitter needs. A real bus is
 never instant. Recommended: (a), with (c) later.
 
 #### LN-2171: A regex test's 60-second bound fails on a loaded machine
-- Status: fixed (6672f2a), as recommended (a): the matcher counts its steps on each thread when testing (`regex::run::steps`), and this test, `tests_patterns`'s twin and `regex::tests::a_pathological_pattern_runs_in_linear_time` (which compared two times, and failed on main under load) bound the count by `2 * k * (n + 1)` for a program of `k` instructions on `n` characters, and the last checks that ten times the text takes at most ten times the steps; no test of the patterns reads a clock (LN-2301; other waits, LN-2303 and LN-2304)
+- Status: fixed (6672f2a), as recommended (a): the matcher counts its steps on each thread when testing (`regex::run::steps`), and this test, `tests_patterns`'s twin and `regex::tests::a_pathological_pattern_runs_in_linear_time` (which compared two times, and failed on main under load) bound the count by `2 * k * (n + 1)` for a program of `k` instructions on `n` characters, and the last checks that ten times the text takes at most ten times the steps; no test of the patterns reads a clock (LN-2301; other waits, LN-2303 and LN-2304); `native::lldb_tests::lldb_runs_the_debugger_checks`, which LN-2063 adds, runs a session the backstop stops again, up to three times (LN-2307, COMMIT2)
 - Source: links build, 2026-12-30 (the full suite, with several builds running at once)
 - Rules: LN-1837
 
@@ -16459,8 +16459,9 @@ tests wait 60 seconds for a message from the server
 (`native/lldb_tests.rs`), and the random programs 30 seconds for a
 native program (`fuzz/oracle.rs`). Each can pass on a loaded machine
 (LN-2171's test ran past 60 seconds that way), failing a test that
-would have passed. Fixed: 600, 600 and 300 seconds, still finite so a
-real hang fails.
+would have passed. Fixed: 600 seconds for the debugger, 300 for a
+native program, and 300 for an LLDB session, tried up to three times
+(LN-2307, COMMIT2), still finite so a real hang fails.
 
 #### LN-2304: The reducer's test gives the reduction 15 seconds
 - Status: fixed (6672f2a)
@@ -16517,7 +16518,7 @@ for the ranges and the prover, which another build is changing; the
 random programs meet it once in 5,000 seeds (6633).
 
 #### LN-2307: An LLDB session can stop at `run` in a loaded full test run
-- Status: open
+- Status: fixed in part (COMMIT2): a session the backstop stops, now after 300 seconds, is run again, up to three times, so a session that hangs once no longer fails the test (LN-2063 records the same failure); why LLDB stops answering is still unknown
 - Source: test and fuzz hygiene build, 2026-12-30 (the full suite after merging e625fe1, with a 2,000-seed fuzz run and the coreutils comparison running at once)
 - Rules: LN-2303
 
