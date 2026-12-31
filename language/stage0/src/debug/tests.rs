@@ -2122,6 +2122,8 @@ fn tasks_folder(name: &str) -> Folder {
 fn lane_run(path: &str, entry: &str) -> String {
     let source = std::fs::read_to_string(path).unwrap();
     let l = crate::project::load(std::path::Path::new(path), &source).unwrap();
+    // LN-511: Oven, the native kernel, writes what the VM does.
+    crate::native::kernel::tests::agree(&l, entry);
     let mut out = Vec::new();
     let process = crate::process::Process::new(
         Vec::new(),

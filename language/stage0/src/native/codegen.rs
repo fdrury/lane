@@ -47,6 +47,7 @@ mod coll;
 mod floats;
 mod holes;
 mod io;
+mod oven;
 mod patterns;
 mod views;
 mod wide;
@@ -800,6 +801,9 @@ struct Cg<'p> {
     /// The main procedure, by its index in the IR's functions, once known:
     /// its locals are static memory (LN-1125).
     entry: Option<usize>,
+    /// Oven, the kernel, when the program is a test program's scenario
+    /// driving a program with tasks (LN-511, `oven.rs`).
+    kernel: Option<oven::Oven>,
     /// Each cycle's state in static memory, once a routine of it enters
     /// (`RecursionEnter`): calls running, then the innermost measure.
     cycle_state: HashMap<u32, Symbol>,
@@ -1015,8 +1019,70 @@ pub fn build_ir_debug(
     target: Target,
     debug: Option<&DebugOptions>,
 ) -> Result<Output, Diagnostic> {
-    // LN-511: a job's built-ins need the kernel, which isn't built.
+    build_ir_with(ir, start, entry, files, target, debug, None)
+}
+
+/// Compile a test program whose scenario `entry` drives `system`, a
+/// program with tasks (LN-1265), with Oven, Lane's kernel, in logical
+/// time (LN-511, `native/kernel`): the executable writes what `lane run`
+/// does.
+pub fn build_tasks(
+    program: &Program,
+    system: &crate::tasks::System,
+    entry: &str,
+    files: Vec<(String, String)>,
+    target: Target,
+    debug: Option<&DebugOptions>,
+) -> Result<Output, Diagnostic> {
+    build_tasks_with(program, system, entry, files, target, debug, false)
+}
+
+/// `build_tasks`, in real time when `real_time` (LN-2248): the host's
+/// clock paces the instants and measures each job against its budget.
+pub fn build_tasks_with(
+    program: &Program,
+    system: &crate::tasks::System,
+    entry: &str,
+    files: Vec<(String, String)>,
+    target: Target,
+    debug: Option<&DebugOptions>,
+    real_time: bool,
+) -> Result<Output, Diagnostic> {
+    let lowered = ir::lower(program);
+    let (f, _) = crate::tasks::run::scenario(program, system, entry)?;
+    let codes = if f.result.is_some() {
+        crate::start::exit_codes(program, f)
+    } else {
+        None
+    };
+    let start = Ok((f.name.norm.clone(), codes));
+    build_ir_with(
+        &lowered,
+        start,
+        entry,
+        files,
+        target,
+        debug,
+        Some((system, real_time)),
+    )
+}
+
+/// `build_ir_debug`, with Oven for `system` when one is given.
+fn build_ir_with<'p>(
+    ir: &'p Ir,
+    start: Result<(String, Option<Vec<u8>>), Diagnostic>,
+    entry: &str,
+    files: Vec<(String, String)>,
+    target: Target,
+    debug: Option<&DebugOptions>,
+    system: Option<(&'p crate::tasks::System, bool)>,
+) -> Result<Output, Diagnostic> {
+    // LN-511: a job's built-ins need the kernel, which only a test
+    // program's build has (`build_tasks`).
     for (at, op) in ir.code.iter().enumerate() {
+        if system.is_some() {
+            break;
+        }
         let task = match op {
             Op::CallBuiltin(ir::Builtin::Task(k), _) => {
                 Some(crate::builtins::TASK_BUILTINS[*k as usize])
@@ -1029,9 +1095,9 @@ pub fn build_ir_debug(
             return Err(Diagnostic::error(
                 "L0701",
                 ir.spans[at],
-                format!("native code doesn't run `{name}`: it belongs to a job of a program with tasks, and Lane's kernel isn't built yet (LN-511)"),
+                format!("native code doesn't run `{name}` here: it belongs to a job of a program with tasks, which Oven, Lane's kernel, runs only from a test program that drives it (LN-511)"),
             )
-            .with_help("run the program on the VM in logical time, driven by a test program (`program x_test { tests: x, main: ..., }` in the bakery, LN-1265)"));
+            .with_help("build the test program instead (`program x_test { tests: x, main: ..., }` in the bakery, LN-1265): its executable runs the tasks in the scenario's logical time"));
         }
     }
     let mut a = Asm::new();
@@ -1052,6 +1118,7 @@ pub fn build_ir_debug(
     let listed_files = files.clone();
     let mut cg = Cg {
         entry: None,
+        kernel: None,
         cycle_state: HashMap::new(),
         widths: ir.widths.clone(),
         a,
@@ -1095,6 +1162,10 @@ pub fn build_ir_debug(
     for (k, s) in ir.sites.iter().enumerate() {
         cg.sites.entry(s.at).or_insert(k);
     }
+    let unwrap_setup = |r: CR<()>| match r {
+        Ok(()) => Ok(()),
+        Err(CErr::Compile(d)) | Err(CErr::Trap(d)) => Err(d),
+    };
     for r in &ir.record_types {
         cg.record_decls.insert(r.name.norm.clone(), r);
     }
@@ -1156,6 +1227,9 @@ pub fn build_ir_debug(
         ));
     }
     cg.entry = Some(entry_index);
+    if let Some((system, real_time)) = system {
+        unwrap_setup(cg.oven_setup(system, real_time))?;
+    }
     let init = cg.a.new_label();
     unwrap(cg.compile_init(init))?;
     let init_stack = cg.f.callee_stack;
@@ -1172,7 +1246,20 @@ pub fn build_ir_debug(
         unwrap(cg.ensure_fn(entry_index))?;
         cg.funcs[entry_index].label
     };
-    let entry_stack = cg.funcs[entry_index].stack;
+    let mut entry_stack = cg.funcs[entry_index].stack;
+    // Oven (LN-511): the kernel starts the system, runs the scenario,
+    // and the steps run inside its `run_until`.
+    let entry_label = match (system, cg.init_traps) {
+        (Some((system, _)), false) => {
+            let (main, extra) = match cg.oven_emit(entry_label, system) {
+                Ok(m) => m,
+                Err(CErr::Compile(d)) | Err(CErr::Trap(d)) => return Err(d),
+            };
+            entry_stack += extra;
+            main
+        }
+        _ => entry_label,
+    };
     cg.section = cg
         .tracer
         .section("generated routines (sets and maps)".into());
@@ -1239,7 +1326,8 @@ pub fn build_ir_debug(
         },
         "a routine's code is in the middle of another's"
     );
-    let functions = cg.funcs.iter().filter(|f| f.status == Status::Done).count();
+    let functions = cg.funcs.iter().filter(|f| f.status == Status::Done).count()
+        + cg.kernel.as_ref().map_or(0, |k| k.partner_functions());
     let code = std::mem::take(&mut cg.a).finish().map_err(|e| {
         Diagnostic::error(
             "L0701",
@@ -2749,6 +2837,9 @@ impl<'p> Cg<'p> {
             Op::Holes(_) => Shape::Array,
             Op::CallBuiltin(b, _) => {
                 let name = ir::builtin_name(b);
+                if let Some(s) = self.oven_shape(&name, e)? {
+                    return Ok(s);
+                }
                 match name.as_str() {
                     "read_file" | "argument" => Shape::Array,
                     n => match crate::builtins::typed_result(n) {
@@ -2916,6 +3007,12 @@ impl<'p> Cg<'p> {
             Op::CallBuiltin(b, _) if ir::builtin_name(b) == "argument" => {
                 Ok(Ty::A(Sc::Bits(8), vec![Dim::Dynamic]))
             }
+            Op::CallBuiltin(b, _) if ir::builtin_name(b) == "read_device" => {
+                match self.oven_read_ty(e)? {
+                    Some(t) => Ok(t),
+                    None => Err(not()),
+                }
+            }
             Op::CallBuiltin(..) => Err(unsupported(
                 self.sp(e),
                 "`read_file` can only be assigned to a character array natively",
@@ -3010,6 +3107,12 @@ impl<'p> Cg<'p> {
             Op::CallBuiltin(b, _) if ir::builtin_name(b) == "argument" => {
                 let args = self.argv(e);
                 self.io_argument(&args, e)
+            }
+            Op::CallBuiltin(b, _) if ir::builtin_name(b) == "read_device" => {
+                match self.oven_read_device(e)? {
+                    Some(r) => Ok(r),
+                    None => Err(unsupported(span, "not an array")),
+                }
             }
             Op::CallBuiltin(..) => Err(unsupported(
                 span,
@@ -4099,6 +4202,9 @@ impl<'p> Cg<'p> {
             Op::Call(f, ..) => self.call_user(f as usize, &args, span, dest),
             Op::CallBuiltin(b, _) => {
                 let name = ir::builtin_name(b);
+                if let Some(c) = self.oven_obj(&name, e, dest)? {
+                    return Ok(Some(c));
+                }
                 if crate::builtins::typed_result(&name).is_some() {
                     return self.io_obj_call(&name, &args, span, dest).map(Some);
                 }
@@ -5228,6 +5334,9 @@ impl<'p> Cg<'p> {
     /// A built-in's value.
     fn call_expr(&mut self, name: &str, args: &[X], x: X) -> CR<Val> {
         let span = self.sp(x);
+        if let Some(v) = self.oven_expr(name, x)? {
+            return Ok(v);
+        }
         if name == "file_length" {
             let (p, n) = self.text_arg(args[0])?;
             self.a.load(W64, Rcx, p.mem(0));

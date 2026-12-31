@@ -22,6 +22,7 @@ mod dwarf_tests;
 pub mod elf;
 pub mod format_runtime;
 pub mod io_runtime;
+pub mod kernel;
 pub mod linux;
 pub mod listing;
 #[cfg(test)]
@@ -256,7 +257,7 @@ pub fn proven_program(program: &crate::ast::Program) -> crate::ast::Program {
 pub fn build_command(args: &[String]) -> ExitCode {
     let usage = || {
         eprintln!(
-            "usage: lane build <file.lane> [--main <procedure>] [--target <target>] [-o out] [--listing <file> [--listing-format text|json]] [--checks needed|all|none] [--debug-info[=embedded]] [--format human|json]\n       lane build --ir <file.ir> [--target <system>] [-o out] [--debug-info[=embedded]]"
+            "usage: lane build <file.lane> [--main <procedure>] [--target <target>] [-o out] [--listing <file> [--listing-format text|json]] [--checks needed|all|none] [--debug-info[=embedded]] [--real-time] [--format human|json]\n       lane build --ir <file.ir> [--target <system>] [-o out] [--debug-info[=embedded]]"
         );
         ExitCode::from(crate::diag::exit::USAGE)
     };
@@ -285,6 +286,7 @@ pub fn build_command(args: &[String]) -> ExitCode {
     let mut proven = false;
     let mut json = false;
     let mut debug_info: Option<bool> = None;
+    let mut real_time = false;
     let mut k = 1;
     while k < args.len() {
         // `--checks needed|all|none` (LN-1334): `none` is a proven build
@@ -301,6 +303,13 @@ pub fn build_command(args: &[String]) -> ExitCode {
                 return ExitCode::from(crate::diag::exit::USAGE);
             }
             None => {}
+        }
+        if args[k] == "--real-time" {
+            // A test program's tasks paced by the host's clock, each job
+            // measured against its budget (LN-2248).
+            real_time = true;
+            k += 1;
+            continue;
         }
         if let Some(place) = debug_flag(&args[k]) {
             // Debug information in a file of its own, or DWARF in the
@@ -357,10 +366,12 @@ pub fn build_command(args: &[String]) -> ExitCode {
         }
     };
     let target = loaded.target.system;
-    // LN-511: there is no kernel to run tasks on yet. A proven build
-    // refuses a deadline not shown met, a step over its budget, and a step
-    // with no WCET bound (L0873 to L0875, LN-1310), so those come first.
-    if loaded.has_tasks && entry.is_none() {
+    // LN-511: Oven, Lane's kernel, runs tasks only from a test program
+    // that drives them (`build_tasks`), in logical time; a program with
+    // tasks alone has no main to build. A proven build refuses a deadline
+    // not shown met, a step over its budget, and a step with no WCET bound
+    // (L0873 to L0875, LN-1310), so those come first.
+    if loaded.has_tasks && entry.is_none() && loaded.tests.is_none() {
         report(&loaded.sources, &loaded.diags, json);
         if let (true, Some(_)) = (proven, loaded.system.as_ref()) {
             let bakery = loaded.bakery.as_ref().map(|(b, _)| &**b);
@@ -372,8 +383,8 @@ pub fn build_command(args: &[String]) -> ExitCode {
                 Err(e) => eprintln!("lane build: {e}"),
             }
         }
-        eprintln!("error[L0701]: `lane build` doesn't build a program with tasks yet: Lane's own kernel, which runs them on a target, isn't built (LN-511)
-  = help: run it on the VM in logical time, driven by a test program whose bakery block names it in `tests` (LN-1265)");
+        eprintln!("error[L0701]: `lane build` builds a program with tasks through a test program that drives it: Oven, Lane's own kernel, runs its tasks in the scenario's logical time (LN-511); a target's real-time kernel isn't built yet (LN-2242)
+  = help: build the test program whose bakery block names this one in `tests` (LN-1265), `lane build idle_speed_test.lane`");
         return ExitCode::from(crate::diag::exit::COMPILE);
     }
     // R45: the main procedure is the bakery's for this program, unless
@@ -415,13 +426,33 @@ pub fn build_command(args: &[String]) -> ExitCode {
         comp_dir: build_folder(),
         place: debug_place(embedded, &output, target),
     });
-    let built = match codegen::build_files_debug(
-        program,
-        &entry,
-        loaded.sources.file_table(),
-        target,
-        debug.as_ref(),
-    ) {
+    if real_time && (loaded.tests.is_none() || loaded.system.is_none()) {
+        eprintln!("error[L1402]: `--real-time` builds a test program, whose scenario drives a program with tasks in time (LN-2248), and `{file}` is none
+  = help: build without `--real-time`, or build the test program whose bakery block names a program with tasks in `tests` (LN-1265)");
+        return ExitCode::from(crate::diag::exit::USAGE);
+    }
+    // A test program (LN-1265): its scenario drives the program with
+    // tasks it tests, under Oven, Lane's kernel, in logical time (LN-511),
+    // or with `--real-time` paced by the host's clock (LN-2248).
+    let built = match (&loaded.tests, &loaded.system) {
+        (Some(_), Some(system)) => codegen::build_tasks_with(
+            program,
+            system,
+            &entry,
+            loaded.sources.file_table(),
+            target,
+            debug.as_ref(),
+            real_time,
+        ),
+        _ => codegen::build_files_debug(
+            program,
+            &entry,
+            loaded.sources.file_table(),
+            target,
+            debug.as_ref(),
+        ),
+    };
+    let built = match built {
         Ok(b) => b,
         Err(d) => {
             report(&loaded.sources, &[d], json && proven);

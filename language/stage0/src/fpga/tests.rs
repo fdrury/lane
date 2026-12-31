@@ -2299,6 +2299,8 @@ fn loaded_ok(path: &std::path::Path) -> crate::project::Loaded {
 fn scenario_on_vm(dir: &Dir) -> String {
     let l = loaded_ok(&dir.0.join("test.lane"));
     let system = l.system.as_ref().unwrap();
+    // LN-511: Oven, the native kernel, writes what the VM does.
+    crate::native::kernel::tests::agree(&l, "scenario");
     let mut out = Vec::new();
     let process = crate::process::Process::new(
         Vec::new(),

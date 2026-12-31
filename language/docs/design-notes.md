@@ -4424,9 +4424,72 @@ listed at the end.
   step's against its budget, and each task's response time against its
   deadline, with the connections between tasks and the steps that read
   the clock (the coupling report, section 5.3 of the proposal, LN-1311).
-- **Native code** refuses a program with tasks (L0701): Lane's own kernel
-  comes first, with AUTOSAR Classic as a later target (LN-511), and the
-  kernel is not built.
+- **Natively, under Oven** (LN-511, built in part): Lane's own kernel
+  comes first, AUTOSAR Classic later. `lane build idle_speed_test.lane`
+  compiles a test program's scenario and the program with tasks it
+  drives into one x86-64 executable (PE or ELF), and Oven, the kernel
+  inside it, runs the tasks in the scenario's logical time exactly as
+  the VM does: the executable writes what `lane run` writes, byte for
+  byte, and the tests check that for every scenario they run on the VM
+  (`native/kernel/tests.rs`), on Windows and through WSL. A program with
+  tasks alone has no main, so it is built only through a test program
+  (L0701). A test program with `with:` builds both programs into the
+  one executable, each with its own Oven, and one `run_until` drives
+  every program's instants in the VM's order, the values links carry
+  passed on between them after each half of an instant (LN-2247): the
+  brake-by-wire example prints the same natively. Device registers are
+  simulated as on the VM: a word starting at its reset value, read and
+  written whole. What Oven doesn't run yet is refused with L1400
+  (LN-2243): watching a record, a float, a decimal or a bit pattern, and
+  a connection that carries an array or text.
+  - **Tables from the bakery, as data** (`native/kernel`): the task
+    table (kind, period, offset, deadline, budget, separation, the
+    channel that releases it, its member of `task_part`), the priority
+    order, the connection table (kind, capacity, starting value), and
+    the fault texts. They are the same for every target.
+  - **The loop, as generated native code** (`native/codegen/oven.rs`,
+    LN-2240): Lane has no module-level state, no value of any
+    connection's type, and no call of a step chosen while running, so
+    the kernel is generated per program from the tables: one routine
+    per task that calls its step, one per connection to publish, send
+    and take, and the instant. An instant is what the VM's is: the
+    publications whose deadline has come become visible, in the order
+    they were made; the faults of jobs stopped at their budget are
+    reported; then every job released now runs to its end, highest
+    priority first. Then the kernel goes to the next time anything
+    happens (a release, a deadline, a fault, a waiting interrupt or
+    event once its separation passes): no tick, no table (LN-2244).
+  - **The clock is logical** (LN-2241): time moves only at the
+    scenario's `run_until`, so nothing depends on the host. The kernel's
+    core calls nothing of the host but the program's own output
+    routine, so a target's back end can generate the same routines and
+    drive them from a hardware timer (SysTick on a Cortex-M). Its queues
+    are fixed static memory (LN-2245): running out stops the program
+    (L1080 to L1083).
+  - **Real time on a host** (LN-2242, LN-2248): `lane build test.lane
+    --real-time` paces the same instants by the host's clock: each
+    waits until its time comes (no tick: one wait to the next instant),
+    each job is measured, and one past its budget is written as a fault
+    with the time it took, its results kept, since a host can't stop a
+    job as a target's timer can; `clock_time()` reads the host's clock.
+    The clock counts seconds, milliseconds, microseconds or
+    nanoseconds, known by name (L1401). The host calls are a clock
+    layer of three routines (start, now, wait until), which a target
+    gives from its timer.
+  - **How others do it.** OSEK and AUTOSAR OS generate a configuration
+    (tasks, priorities, alarms, counters) that a kernel written in C
+    reads; Oven's tables are that configuration, and a later AUTOSAR
+    target would generate it instead. ARINC 653 fixes a major frame of
+    partition windows when integrating; Oven's next-event dispatch
+    needs no hyperperiod and handles interrupts and event tasks a table
+    can't foresee, and a table of partitions is LN-505's second policy.
+    Ada's Ravenscar runtimes are written in Ada and wake on one timer
+    set to the next release, as Oven does, but run tasks as threads
+    with their own stacks; a Lane job runs to its end on one stack, so
+    a preemption is a nested call (proposal 7.1). A cyclic executive (or
+    a time-triggered architecture's table) is the simplest to certify
+    but hard-codes every release; Oven keeps its release times as data
+    and computes the order at each instant.
 - **On an FPGA** (13.12), `lane fpga` with no `--top` builds a
   program's periodic and event tasks, interrupts and health step as one
   module:
@@ -4436,8 +4499,9 @@ listed at the end.
   that stop an overrunning job; its tests match the VM's runs.
 
 Not built yet: budgets enforced on a target, by the kernel's budget
-timer (LN-508); Taster's coverage of the coupling (5.3); the kernel
-itself (7.1); a time table of partitions (LN-505); and multicore (3.9),
+timer (LN-508); Taster's coverage of the coupling (5.3); Oven on a
+target; a time table of
+partitions (LN-505); and multicore (3.9),
 with data placed per core, cross-core communication only through
 deterministic channels, and interference analysis inputs for AMC 20-193
 / AC 20-193.
@@ -5798,7 +5862,7 @@ use local flight::control::pid { update };
 | Name renderer (idea) | Icing |
 | Linter (idea) | Sifter |
 | Test / MC/DC tool (coverage built: `lane taste`) | Taster |
-| Kernel (idea) | Oven |
+| Kernel (built in part: native builds of test programs, LN-511) | Oven |
 | Package manager (idea) | Pantry |
 
 Core libraries have plain names: `numerics` (linear algebra, filters,

@@ -81,6 +81,8 @@ fn run_entry(l: &Loaded, entry: &str) -> Result<String, String> {
         .system
         .as_ref()
         .unwrap_or_else(|| panic!("{:#?}", l.diags));
+    // LN-511: Oven, the native kernel, writes what the VM does.
+    crate::native::kernel::tests::agree(l, entry);
     let mut out = Vec::new();
     let process = crate::process::Process::new(
         Vec::new(),
@@ -751,6 +753,8 @@ procedure scenario__check_status(raw__rpm_i_shared range 0 .. 9_000__rpm_i,
     let t = crate::project::load(&dir.join("test.lane"), checked).unwrap();
     assert!(errors(&t).is_empty(), "{:#?}", t.diags);
     let system = t.system.as_ref().unwrap();
+    // LN-511: Oven gives the same status natively.
+    crate::native::kernel::tests::agree(&t, "scenario__check_status");
     let status = crate::tasks::run::run_scenario(
         &t.program,
         system,
