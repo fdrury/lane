@@ -603,3 +603,242 @@ fn native_taste_counts_every_aoc_example_as_the_vm() {
     let failures = failures.into_inner().unwrap();
     assert!(failures.is_empty(), "{}", failures.join("\n\n"));
 }
+
+/// The units and choices of the coupling test's system.
+const COUPLING_RECIPE: &str = "unit microseconds;
+unit milliseconds equals 1_000 * microseconds;
+unit release_microseconds is reading of microseconds;
+unit rpm;
+
+choice gear {
+    LOW__GEAR,
+    HIGH__GEAR,
+}
+";
+
+/// A test program's coupling between tasks (LN-2380): `lane taste` on a
+/// scenario runs it as `lane run` does, and counts that each connection
+/// was written and then read by each reader, each task released, each
+/// channel sent with room and when full, and `received` giving `null`; a
+/// zero is a gap, marked as an MC/DC gap is, and the counts merge through
+/// `.taste` files.
+#[test]
+fn taste_counts_a_test_programs_coupling() {
+    let bakery = "program sys {
+    clock: release_microseconds,
+}
+
+program test {
+    tests: sys,
+    main: scenario__check_status,
+}
+
+shared speed__rpm_i_shared {
+    program: sys,
+    initial: 0,
+    outside: true,
+}
+
+shared gear__gear_shared {
+    program: sys,
+    initial: START__GEAR,
+}
+
+shared fast__flag_shared {
+    program: sys,
+    initial: false,
+}
+
+channel ticks__count_i_channel {
+    program: sys,
+    capacity: 3,
+}
+
+channel events__count_i_channel {
+    program: sys,
+    capacity: 2,
+}
+
+task shifter {
+    program: sys,
+    step: shifted__count_i,
+    initial: 0,
+    every: 2__milliseconds_i,
+    deadline: 2__milliseconds_i,
+    budget: 10__microseconds_i,
+}
+
+task counter {
+    program: sys,
+    step: counted,
+    every: 3__milliseconds_i,
+    offset: 1__milliseconds_i,
+    deadline: 3__milliseconds_i,
+    budget: 10__microseconds_i,
+}
+
+task listener {
+    program: sys,
+    step: heard__count_i,
+    initial: 0,
+    on: events__count_i_channel,
+    separation: 1__milliseconds_i,
+    deadline: 1__milliseconds_i,
+    budget: 10__microseconds_i,
+}
+";
+    let source = "constant LIMIT__RPM_I := 3_000__rpm_i;
+constant START__GEAR := LOW__GEAR;
+constant MOST__COUNT_I := 1_000__count_i;
+
+procedure shifted__count_i(old__count_i range 0 .. 1_000__count_i,
+        speed__rpm_i_shared range 0 .. 9_000__rpm_i,
+        gear__gear_shared,
+        fast__flag_shared,
+        ticks__count_i_channel range 0 .. 1_000__count_i) range 0 .. 1_000__count_i {
+    constant SPEED__RPM_I := latest(speed__rpm_i_shared);
+    start context_gear if SPEED__RPM_I > LIMIT__RPM_I {
+        publish(gear__gear_shared, HIGH__GEAR);
+        publish(fast__flag_shared, true);
+        leave context_gear;
+    } else {
+        publish(gear__gear_shared, LOW__GEAR);
+        publish(fast__flag_shared, false);
+        leave context_gear;
+    } end context_gear;
+    send(ticks__count_i_channel, old__count_i);
+    return minimum(old__count_i + 1__count_i, MOST__COUNT_I);
+} end shifted__count_i;
+
+procedure counted(ticks__count_i_channel range 0 .. 1_000__count_i,
+        events__count_i_channel range 0 .. 1_000__count_i, gear__gear_shared) {
+    constant NOW__GEAR := latest(gear__gear_shared);
+    constant FIRST__COUNT_I_N := received(ticks__count_i_channel);
+    constant SECOND__COUNT_I_N := received(ticks__count_i_channel);
+    constant NOW__RELEASE_MICROSECONDS_I := release_time();
+    start context_first if FIRST__COUNT_I_N is not null {
+        write_output(\"{NOW__RELEASE_MICROSECONDS_I}: took {FIRST__COUNT_I_N}\\n\");
+        send(events__count_i_channel, FIRST__COUNT_I_N);
+        leave context_first;
+    } end context_first;
+    start context_high if NOW__GEAR == HIGH__GEAR {
+        write_output(\"{NOW__RELEASE_MICROSECONDS_I}: high\\n\");
+        leave context_high;
+    } end context_high;
+    start context_second if SECOND__COUNT_I_N is null {
+        write_output(\"{NOW__RELEASE_MICROSECONDS_I}: nothing more\\n\");
+        leave context_second;
+    } end context_second;
+    return;
+} end counted;
+
+procedure heard__count_i(old__count_i range 0 .. 1_000__count_i,
+        tick__count_i range 0 .. 1_000__count_i,
+        events__count_i_channel range 0 .. 1_000__count_i,
+        fast__flag_shared) range 0 .. 1_000__count_i {
+    constant FAST__FLAG := latest(fast__flag_shared);
+    constant LOST__COUNT_I := events__count_i_channel.dropped();
+    constant NOW__RELEASE_MICROSECONDS_I := release_time();
+    write_output(\"{NOW__RELEASE_MICROSECONDS_I}: heard {tick__count_i}, {LOST__COUNT_I} lost, {old__count_i} before\\n\");
+    start context_fast if FAST__FLAG {
+        write_output(\"fast\\n\");
+        leave context_fast;
+    } end context_fast;
+    return minimum(old__count_i + 1__count_i, MOST__COUNT_I);
+} end heard__count_i;
+";
+    let test = "constant FAST__RPM_I := 4_000__rpm_i;
+constant SLOW__RPM_I := 1_000__rpm_i;
+constant SHIFT__RELEASE_MICROSECONDS_I := 5_000__release_microseconds_i;
+constant BACK__RELEASE_MICROSECONDS_I := 9_000__release_microseconds_i;
+constant END__RELEASE_MICROSECONDS_I := 14_000__release_microseconds_i;
+
+procedure scenario__check_status(speed__rpm_i_shared range 0 .. 9_000__rpm_i,
+        gear__gear_shared, fast__flag_shared,
+        ticks__count_i_channel range 0 .. 1_000__count_i) {
+    variable status__check_status := FAILED__CHECK_STATUS;
+    watch(gear__gear_shared);
+    watch(fast__flag_shared);
+    watch(ticks__count_i_channel);
+    run_until(SHIFT__RELEASE_MICROSECONDS_I);
+    publish(speed__rpm_i_shared, FAST__RPM_I);
+    run_until(BACK__RELEASE_MICROSECONDS_I);
+    publish(speed__rpm_i_shared, SLOW__RPM_I);
+    run_until(END__RELEASE_MICROSECONDS_I);
+    start context_seen if latest(gear__gear_shared) == HIGH__GEAR {
+        status__check_status := PASSED__CHECK_STATUS;
+        leave context_seen;
+    } end context_seen;
+    return status__check_status;
+} end scenario__check_status;
+";
+    let recipe = format!(
+        "{COUPLING_RECIPE}\nchoice check_status {{\n    PASSED__CHECK_STATUS,\n    FAILED__CHECK_STATUS,\n}}\n\nencoding check_status exit_code {{\n    PASSED__CHECK_STATUS := 0,\n    FAILED__CHECK_STATUS := 3,\n}}\n"
+    );
+    let dir = Folder::new("coupling");
+    std::fs::write(dir.0.join("lane.bakery"), bakery).unwrap();
+    std::fs::write(dir.0.join("sys.recipe"), recipe).unwrap();
+    std::fs::write(dir.0.join("sys.lane"), source).unwrap();
+    std::fs::write(dir.0.join("test.lane"), test).unwrap();
+    let run = lane(&dir.0, &["run", "test.lane"]);
+    let (out, err, code) = lane(
+        &dir.0,
+        &[
+            "taste",
+            "test.lane",
+            "--main",
+            "scenario__check_status",
+            "--save",
+            "one.taste",
+        ],
+    );
+    // As `lane run`: the same output and exit status.
+    assert_eq!((out.as_str(), code), (run.0.as_str(), run.2), "{err}");
+    assert!(err.contains("Coupling between tasks"), "{err}");
+    if std::env::var_os("LANE_SHOW_COUPLING").is_some() {
+        eprintln!("{err}");
+    }
+    for seen in [
+        "`shifter` released (every 2000)",
+        "`listener` released (on events__count_i_channel)",
+        "`gear__gear_shared` read by `counter` after a write",
+        "`ticks__count_i_channel` `received` by `counter` gave `null`",
+        "`events__count_i_channel` item received by `listener`",
+        "`ticks__count_i_channel` sent with room",
+    ] {
+        let line = err
+            .lines()
+            .find(|l| l.contains(seen))
+            .unwrap_or_else(|| panic!("{seen}: {err}"));
+        assert!(line.starts_with("   "), "{line}");
+    }
+    // The scenario writes the speed from outside, so it is seen; no
+    // channel ever fills.
+    let gap = err
+        .lines()
+        .find(|l| l.contains("`events__count_i_channel` sent when full"))
+        .unwrap_or_else(|| panic!("{err}"));
+    assert!(gap.starts_with("!!") && gap.ends_with("NOT SEEN"), "{gap}");
+    assert!(err.contains("  coupling: "), "{err}");
+    let saved = std::fs::read_to_string(dir.0.join("one.taste")).unwrap();
+    assert!(saved.contains("coupling 0 released shifter 7\n"), "{saved}");
+    // Two runs, merged: every count doubles.
+    let (_, err2, _) = lane(
+        &dir.0,
+        &[
+            "taste",
+            "test.lane",
+            "--load",
+            "one.taste",
+            "--load",
+            "one.taste",
+            "--save",
+            "two.taste",
+            "--report",
+            "json",
+        ],
+    );
+    assert!(err2.contains("\"coupling\":{\"covered\":"), "{err2}");
+    let two = std::fs::read_to_string(dir.0.join("two.taste")).unwrap();
+    assert!(two.contains("coupling 0 released shifter 14\n"), "{two}");
+}

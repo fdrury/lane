@@ -532,8 +532,30 @@ fn coupling(
         let n: Vec<&str> = v.iter().map(|&k| s.tasks[k].name.as_str()).collect();
         n.join(", ")
     };
+    // A task's rate: its period, or the shortest time between releases.
+    let rates = |v: &[usize]| -> String {
+        let r: Vec<String> = v
+            .iter()
+            .map(|&k| {
+                let t = &s.tasks[k];
+                match t.every {
+                    Some((p, _)) => format!("{p}"),
+                    None => format!(">={}", t.separation),
+                }
+            })
+            .collect();
+        r.join(", ")
+    };
     let _ = writeln!(out, "\nconnections (data coupling)");
-    let mut t = Table::new(&["connection", "kind", "written by", "read by", "seen"]);
+    let mut t = Table::new(&[
+        "connection",
+        "kind",
+        "carries",
+        "written by",
+        "read by",
+        "seen",
+        "rates (written / read)",
+    ]);
     for (c, conn) in s.conns.iter().enumerate() {
         let health = Some(c) == s.health;
         let name = if health {
@@ -541,12 +563,35 @@ fn coupling(
         } else {
             conn.name.clone()
         };
-        let writers = if health {
+        let mut writers = if health {
             "the runtime".to_string()
         } else if conn.outside {
             "outside the program".to_string()
         } else {
             names(&s.writers[c])
+        };
+        // A link's ends (LN-1360): the link writes or reads it.
+        if let Some((link, from)) = &conn.link_in {
+            writers = format!("link {link} from {from}");
+        }
+        let mut readers = names(&s.readers[c]);
+        if let Some(link) = &conn.link_out {
+            let to = format!("link {link}");
+            readers = if readers.is_empty() {
+                to
+            } else {
+                format!("{readers}, {to}")
+            };
+        }
+        let carries = if health {
+            "task_fault".to_string()
+        } else {
+            crate::names::connection_of(&conn.name)
+                .map_or(String::new(), |(_, item)| item.to_string())
+        };
+        let carries = match conn.range {
+            Some((lo, hi)) => format!("{carries} {lo} .. {hi}"),
+            None => carries,
         };
         let (kind, seen) = match conn.kind {
             crate::names::ConnKind::Shared => ("shared", "at the writer's deadline".to_string()),
@@ -558,12 +603,44 @@ fn coupling(
         t.row(vec![
             name,
             kind.to_string(),
+            carries,
             writers,
-            names(&s.readers[c]),
+            readers,
             seen,
+            format!("{} / {}", rates(&s.writers[c]), rates(&s.readers[c])),
         ]);
     }
     t.write(out);
+    // Control coupling: what releases each task, and who may preempt whom.
+    let _ = writeln!(
+        out,
+        "\nreleases (control coupling), highest priority first: a job may preempt any job below it"
+    );
+    let mut r = Table::new(&["task", "released by", "above"]);
+    let order = s.by_priority();
+    for (rank, &k) in order.iter().enumerate() {
+        let task = &s.tasks[k];
+        let block = &b.tasks[task.block];
+        let by = match &block.release {
+            Release::Every { .. } => {
+                let (p, off) = task.every.unwrap_or((0, 0));
+                format!("the clock, every {p} from {off}")
+            }
+            Release::On { channel, .. } => format!("an item on {}", channel.value),
+            Release::Vector { vector, .. } => format!("interrupt {}", vector.value),
+            Release::Faults { .. } => "a fault (the runtime)".to_string(),
+        };
+        let below: Vec<&str> = order[rank + 1..]
+            .iter()
+            .map(|&j| s.tasks[j].name.as_str())
+            .collect();
+        let above = match &block.above {
+            Some(a) => format!("{} (`above: {}`)", below.join(", "), a.value),
+            None => below.join(", "),
+        };
+        r.row(vec![task.name.clone(), by, above]);
+    }
+    r.write(out);
     // The steps, and the procedures they call, that read the clock.
     let mut readers: Vec<String> = Vec::new();
     for task in &s.tasks {

@@ -94,6 +94,7 @@ sits in the section where it was registered, whatever its ID):
 | Prover phase 3, part 2 | 2270-2274 | 2 | 0 | 0 | 2 | 0 | 0 | 1 | 5 |
 | Native kernel build | 2240-2253 | 1 | 11 | 0 | 2 | 0 | 0 | 0 | 14 |
 | Test and fuzz hygiene build, 2026-12-30 | 2300-2308 | 1 | 0 | 0 | 7 | 1 | 0 | 0 | 9 |
+| Taster round 2 build, 2026-12-31 | 2380-2394 | 4 | 3 | 0 | 5 | 0 | 0 | 0 | 12 |
 | **Total** | | **383** | **166** | **107** | **576** | **10** | **1** | **8** | **1251** |
 
 Duplicates: LN-626 is a duplicate of LN-960, LN-1319 of LN-470, LN-1581, LN-1839 and LN-1888 of LN-1693, LN-1951 of LN-1944, LN-2063 of LN-2171, and LN-2274 of LN-1580. The register's counts are
@@ -17677,3 +17678,185 @@ folder first and `disassemble` removes it after, so when the two ran
 at once one failed writing its code ("The system cannot find the path
 specified"). Both passed alone. Fixed: each call of `scratch` gets a
 folder of its own.
+
+## Taster round 2 build, 2026-12-31
+
+#### LN-2380: Taster counts the coupling between a test program's tasks
+- Status: fixed (built on this branch; certification.md 7.8)
+- Source: Taster round 2 build, 2026-12-31 (concurrency proposal 5.3, certification.md F13)
+- Rules: LN-500 to LN-512, LN-1265, LN-1311
+
+Section 5.3 of the concurrency proposal asked Taster to count, over the
+integration tests, that each connection was written and then read, each
+release happened, and each full channel and `null` ran; `lane taste`
+could not even run a test program's scenario (its main takes
+connections, so `run_entry` refused it). Built: `lane taste
+brake_test.lane --main scenario` runs the scenario as `lane run` does,
+with the probes counting in every step, and counts the system's
+coupling items (`taster/coupling.rs`), named from the bakery's wiring:
+each shared value written, and read by each reader after a write; each
+channel sent, sent with room, sent when full, its item received, and
+`received` giving `null`; each task released. A zero is a gap:
+
+```
+   `gear__gear_shared` read by `counter` after a write                      4
+   `ticks__count_i_channel` `received` by `counter` gave `null`             3
+!! `events__count_i_channel` sent when full (2 items), dropping its oldest  NOT SEEN
+  coupling: 16/18 88.9%
+```
+
+The counts go in `.taste` files as `coupling` lines, named rather than
+placed, so runs merge and a changed wiring is refused. LN-504 made
+`send` give no outcome, so "each send result" is counted on the
+channel: with room, or full.
+
+#### LN-2381: Where the coupling report is printed
+- Status: decision needed (built as (a))
+- Source: Taster round 2 build, 2026-12-31
+- Rules: LN-1311, F13
+
+The coupling report (F13) is a qualified tool's output on its own row
+of certification.md section 5, but it is printed inside `lane timing`,
+which also needs a timing model. Options:
+- (a) keep it in `lane timing`, after the response times (built): one
+  command gives the whole system; the connections table now gives each
+  connection's item type and range, its writers and readers (a link's
+  ends named `link demand from ecus::brake`), when it is seen, and the
+  writers' and readers' rates (`1000 / 2000`), and a second table gives
+  what releases each task and every task it may preempt, with the
+  bakery's `above:` shown;
+- (b) a separate `lane coupling sys.lane` that prints only those two
+  tables and the clock readers, so the coupling report can be qualified
+  and reviewed apart from WCET;
+- (c) both: (b), and `lane timing` keeps printing it.
+
+#### LN-2382: Which write a read of coupling coverage pairs with
+- Status: decision needed (built as (a))
+- Source: Taster round 2 build, 2026-12-31
+- Rules: LN-2380
+
+A read counts as "read after a write" when the value read was written
+since the start (not the bakery's `initial`). Options:
+- (a) per reader: any write before the read (built). A shared value has
+  one writer, so this is the writer-reader pair; a channel with two
+  senders counts "received by `logger`" without saying whose item it
+  was;
+- (b) per sender and receiver: each item remembers its sender, and the
+  report asks for `sensor -> logger` and `control -> logger` apart. More
+  items, closer to Rapita's write-read pairs.
+
+#### LN-2383: The Taster report says "(VM)" for native runs
+- Status: open
+- Source: Taster round 2 build, 2026-12-31 (native coverage, LN-2390)
+- Rules: LN-2390
+
+The text report's first line, `Taster: structural coverage at source
+level (VM)`, and the JSON's `"engine":"vm"` stay the same for a
+`--native` run and for a `.taste` file that merges VM and native runs.
+Options: drop the engine from the header; name the current run's
+engine (wrong for merged files); or record each run's engine in the
+`.taste` file (a format change).
+
+#### LN-2384: `.taste` files stay `lane-taste 1` with a new line kind
+- Status: open
+- Source: Taster round 2 build, 2026-12-31
+- Rules: LN-2380
+
+The `coupling` line is new; a file without one loads as before, but a
+`lane` from before this build refuses a file that has one ("unknown
+line") rather than saying the format is newer. A version number in the
+magic line that only a format change raises would say why.
+
+#### LN-2385: Programs with tasks have no native coverage
+- Status: open
+- Source: Taster round 2 build, 2026-12-31
+- Rules: LN-2390, LN-511
+
+`lane taste --native` refuses a program with tasks (L0701, as `lane
+build` does for the plain path); a test program builds natively only
+with Oven (`native/kernel`), whose scenario and steps have no counters
+yet. So a system's coverage, its coupling included, is the VM's. Oven
+would need the probes' counters and the coupling counts kept beside its
+connections, written at the run's end.
+
+#### LN-2386: A value crossing a link is not a coupling item
+- Status: open
+- Source: Taster round 2 build, 2026-12-31
+- Rules: LN-1360, LN-2164, LN-2380
+
+A test program run `with:` another program counts the arrival of a
+linked value as a write of the connection at the far end, but has no
+item "crossed link `demand`", and the partner program's own coupling is
+not reported.
+
+#### LN-2390: `lane taste --native` measures coverage on the native executable
+- Status: fixed (beb7adb, a357a2f, b435d71, ceaf0eb; certification.md 7.9)
+- Source: Taster round 2 build, 2026-12-31 (design notes 12.2 "native coverage comes later")
+- Rules: LN-159, LN-322
+
+Built: the x86-64 code generator compiles each probe into counting
+code; the executable writes its counts at every way it ends (its end,
+an exit status, a failed check, a failed write) to a file whose path is
+built in, and lane reads them back as one run. The `.taste` format is
+unchanged, and the counts equal the VM's on every Advent of Code
+example (42 example runs, 46 real-input runs) and in 11 targeted
+tests, on Windows and on Linux. A plain `lane build` is byte-identical.
+Limits: a decision of more than 10 conditions is refused (L1455); a run
+stopped from outside (Ctrl+C, a debugger, SIGPIPE) writes no counts
+(L1456); a probe the build could not place refuses the run (L1457,
+LN-2393). Under `lane taste` (VM) a failed write exits 70, where `lane
+run` and native exit 1; that difference predates this build.
+
+Decisions within it, built as the first option: a decision over 10
+conditions is (a) refused, or (b) counted by outcome only with a
+warning, or (c) recorded in a hash table at run time (no cap, probes of
+varying cost); the counts go (a) to a path built into the executable,
+or (b) to a path an environment variable gives (the executable then
+depends on its environment).
+
+#### LN-2391: A check compiled inside its parent's code is counted with it
+- Status: fixed (40a64c7, 112b108, 98ed2bc)
+- Source: Taster round 2 build, 2026-12-31
+- Rules: LN-2390
+
+Some checks are compiled in their parent instruction's code (a chain of
+`+`, a list's items), so their probes ran at the parent's end, and a
+run stopped partway counted none of those that had passed. Fixed: the
+failure path, and a call into another routine, count the ones already
+passed first, which assumes operands are checked in instruction order
+(both engines must stop at the same check, so they are).
+
+#### LN-2392: `--object` measures the counting build, not the plain one
+- Status: decision needed (built as (a))
+- Source: Taster round 2 build, 2026-12-31
+- Rules: LN-2390
+
+`lane taste --native --object` counts both ways of each conditional
+jump in the executable and traces it through the listing's tags to a
+source decision, an inserted check, or a runtime routine; jumps no
+source decision accounts for are reported apart. The counting build
+differs from `lane build`'s: compares are not fused, flags are stored
+as values, and the probes add code. Options:
+- (a) measure the counting build, in the same run (built);
+- (b) a second run of a plain build with only jump counters: exactly
+  what ships, but each test runs twice;
+- (c) probes that keep the plain code's shape: the most faithful, and
+  much more work.
+The section is text only: not in the JSON report, not in `.taste`.
+
+#### LN-2393: A native run with a probe the build could not place is refused
+- Status: fixed (11891b6)
+- Source: Taster round 2 build, 2026-12-31
+- Rules: LN-2390
+
+Rather than reporting a gap the run did not leave, `lane taste
+--native` refuses the run (L1457). No known program triggers it.
+
+#### LN-2394: The counts file's path must be in the system code page
+- Status: fixed (6c28ade)
+- Source: Taster round 2 build, 2026-12-31
+- Rules: LN-2390
+
+The executable opens its counts file with `CreateFileA`, which reads
+the path in the system code page; when the temporary folder's path is
+not plain ASCII, the counts file now goes beside the executable.

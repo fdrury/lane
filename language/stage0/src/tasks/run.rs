@@ -156,6 +156,8 @@ pub struct Live {
     /// What left this program over a link since it was last passed on:
     /// when, the connection, and the value.
     outbox: Vec<(i64, usize, Value)>,
+    /// What the run did of its coupling, for Taster (LN-2380).
+    coupling: crate::taster::coupling::Counter,
 }
 
 /// A program run alongside the tested one (LN-2164): its code, and its run
@@ -230,6 +232,8 @@ struct ConnState {
     /// width in bytes (LN-561); 0 bytes for any other connection.
     word: u64,
     bytes: u32,
+    /// A write has become visible since the start (LN-2380).
+    fresh: bool,
 }
 
 /// The word a register write stores: `bytes` bytes, least significant
@@ -320,11 +324,21 @@ impl Live {
             "release_time" | "clock_time" => Ok(Some(Value::Int(self.now))),
             "latest" => {
                 let i = self.index(&first(), span)?;
+                if let (true, Some(k)) = (self.conns[i].fresh, self.job) {
+                    self.coupling.read(i, k);
+                }
                 Ok(Some(self.conns[i].value.clone()))
             }
             "received" => {
                 let i = self.index(&first(), span)?;
-                Ok(Some(self.conns[i].queue.pop_front().unwrap_or(Value::Null)))
+                let item = self.conns[i].queue.pop_front();
+                if let Some(k) = self.job {
+                    match item {
+                        Some(_) => self.coupling.read(i, k),
+                        None => self.coupling.null(i),
+                    }
+                }
+                Ok(Some(item.unwrap_or(Value::Null)))
             }
             "publish" => {
                 let i = self.index(&first(), span)?;
@@ -345,6 +359,8 @@ impl Live {
                         ));
                     }
                     self.conns[i].value = v;
+                    self.conns[i].fresh = true;
+                    self.coupling.written(i);
                 }
                 Ok(None)
             }
@@ -425,12 +441,16 @@ impl Live {
         }
         // An item a link carries to another program (LN-1360).
         if self.routed.get(i).copied().unwrap_or(false) {
+            self.coupling.written(i);
             self.outbox.push((self.now, i, v));
             return;
         }
         let c = &mut self.conns[i];
         c.queue.push_back(v);
-        if c.queue.len() > c.capacity {
+        let full = c.queue.len() > c.capacity;
+        self.coupling.sent(i, full);
+        let c = &mut self.conns[i];
+        if full {
             c.queue.pop_front();
             c.dropped += 1;
             if c.dropped == 1 && Some(i) != self.health {
@@ -520,6 +540,12 @@ impl Live {
     /// the same job, or between the same two jobs in the scenario.
     pub fn stretch(&self) -> u64 {
         self.stretch
+    }
+
+    /// What the run did of its coupling, counted per item of
+    /// `taster::coupling::Index` (LN-2380).
+    pub fn coupling_counts(&self) -> &[u64] {
+        &self.coupling.counts
     }
 
     /// The task whose job is running, if one is.
@@ -745,6 +771,7 @@ pub fn start(vm: &mut Vm, system: &System) -> R<()> {
             part: c.part,
             word: c.device.as_ref().map_or(0, |d| d.reset),
             bytes: c.device.as_ref().map_or(0, |d| d.bytes),
+            fresh: false,
         })
         .collect();
     let states: Vec<Option<Value>> = system
@@ -794,6 +821,9 @@ pub fn start(vm: &mut Vm, system: &System) -> R<()> {
         partners,
         routed: routed(0, system.conns.len()),
         outbox: Vec::new(),
+        coupling: crate::taster::coupling::Counter::new(crate::taster::coupling::Index::new(
+            system, None,
+        )),
     }));
     Ok(())
 }
@@ -897,6 +927,8 @@ fn due(vm: &mut Vm, t: i64) -> R<()> {
                 l.outbox.push((t, i, v.clone()));
             }
             l.conns[i].value = v;
+            l.conns[i].fresh = true;
+            l.coupling.written(i);
         }
         // Jobs stopped at their budget, reported now (LN-508).
         l.late.sort_by_key(|(at, k)| (*at, *k));
@@ -964,8 +996,13 @@ fn release(vm: &mut Vm, t: i64) -> R<()> {
             }
             l.now = t;
             l.deadline = task.deadline;
+            l.coupling.released(k);
             if let Some(c) = task.on {
-                args.push(l.conns[c].queue.pop_front().unwrap_or(Value::Null));
+                let item = l.conns[c].queue.pop_front();
+                if item.is_some() {
+                    l.coupling.read(c, k);
+                }
+                args.push(item.unwrap_or(Value::Null));
             }
             args.extend(task.args.iter().map(|&i| Value::Int(i as i64)));
             l.in_job = true;

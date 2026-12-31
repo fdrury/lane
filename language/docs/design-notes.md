@@ -4925,8 +4925,17 @@ source (LN-510); they are in the bakery, in the same units.
   (`lane taste`, certification.md section 7): the definitions of
   certification.md section 1, masking MC/DC with early stopping, the
   vectors that would close each gap, coverage combined across runs in
-  `.taste` files, and the inserted checks reported apart. Native and
-  object-code coverage come later.
+  `.taste` files, and the inserted checks reported apart. `lane taste
+  --native` measures the same on the x86-64 executable: the code
+  generator compiles each probe into counters, the executable writes
+  them out however it ends, and they merge into the same `.taste` file,
+  equal count for count to the VM's (LN-2390). `--object` adds
+  object-code branch coverage: each conditional jump of the executable,
+  traced through the listing to the source decision, inserted check or
+  runtime routine it belongs to, with the jumps no source decision
+  accounts for reported apart (LN-2392). A test program's scenario runs
+  under Taster too, which then counts the coupling between its tasks
+  (LN-2380, certification.md 7.8).
 - Generated input vectors (from declared ranges, using the solver) serve
   gap analysis and robustness testing. Expected results come from the
   requirements, entered without seeing the code's output.

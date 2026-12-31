@@ -23,6 +23,7 @@
 //! - `cli.rs`: the `lane taste` command.
 
 mod cli;
+pub mod coupling;
 pub mod mcdc;
 mod native;
 pub mod report;
@@ -272,6 +273,9 @@ pub struct Model {
     /// every decision's conditions.
     pub cond_base: Vec<u32>,
     pub cond_total: u32,
+    /// A test program's coupling between tasks (LN-2380), from its
+    /// system, not its code: empty for a program without tasks.
+    pub coupling: Vec<coupling::Item>,
 }
 
 impl Model {
@@ -323,6 +327,8 @@ pub struct Hits {
     pub outcomes: Vec<Vec<u64>>,
     /// Per inserted check: [executed, failed].
     pub checks: Vec<[u64; 2]>,
+    /// Per coupling item (LN-2380).
+    pub coupling: Vec<u64>,
     /// Per decision: (first condition in `values`, number of conditions).
     layout: Vec<(u32, u32)>,
     on_probes: Vec<(u32, u32)>,
@@ -347,6 +353,7 @@ impl Hits {
                 .map(|b| vec![0; b.outcomes.len()])
                 .collect(),
             checks: vec![[0, 0]; model.checks.len()],
+            coupling: vec![0; model.coupling.len()],
             layout: model
                 .decisions
                 .iter()
@@ -432,6 +439,7 @@ impl Hits {
             mine[0] += theirs[0];
             mine[1] += theirs[1];
         }
+        add_all(&mut self.coupling, &other.coupling);
     }
 }
 

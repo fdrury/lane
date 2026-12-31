@@ -16,7 +16,14 @@
 //! vector <decision n> <values, one of T F - per condition> <T|F outcome> <count>
 //! branch <n> <file>:<line>:<column> <outcome number> <count>
 //! check <n> <file>:<line>:<column> <kind> <executed> <failed>
+//! coupling <n> <what> <its connection or task> [<its reader>] <count>
 //! ```
+//!
+//! A `coupling` line (LN-2380) is an item of a test program's coupling
+//! between tasks (`coupling.rs`): `written x_shared`, `read x_shared
+//! task`, `sent c_channel`, `room c_channel`, `full c_channel`,
+//! `received c_channel task`, `null c_channel task`, `released task`. It
+//! is named, not placed, since it comes from the bakery's wiring.
 //!
 //! Items are numbered as the compiler numbers them for the program's
 //! sources; a file is only read back against the same sources (every
@@ -79,6 +86,9 @@ pub fn save(model: &Model, hits: &Hits, files: &[Source], program: &str, at: &st
             c[0],
             c[1]
         ));
+    }
+    for (k, (item, c)) in model.coupling.iter().zip(&hits.coupling).enumerate() {
+        out.push_str(&format!("coupling {k} {} {c}\n", item.key));
     }
     out
 }
@@ -211,6 +221,19 @@ pub fn load(text: &str, model: &Model, files: &[Source]) -> Result<Hits, String>
                 }
                 hits.checks[k][0] += num(4)?;
                 hits.checks[k][1] += num(5)?;
+            }
+            "coupling" => {
+                let k = num(1)? as usize;
+                let Some(item) = model.coupling.get(k) else {
+                    return Err(bad("no such coupling item in this program's system"));
+                };
+                let key = fields[2..fields.len() - 1].join(" ");
+                if key != item.key {
+                    return Err(bad(
+                        "the system's coupling is another (has the bakery changed?)",
+                    ));
+                }
+                hits.coupling[k] += num(fields.len() - 1)?;
             }
             _ => return Err(bad("unknown line")),
         }

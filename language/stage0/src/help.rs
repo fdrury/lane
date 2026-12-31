@@ -158,8 +158,10 @@ COMMANDS
       loop at the bound its source gives, each call at the callee's WCET.
       For a program with tasks it also writes each step's WCET against
       its task's budget, each task's priority and worst-case response
-      time against its deadline, the connections between tasks (who
-      writes and reads each), and the steps that read the clock. A step
+      time against its deadline, the connections between tasks (what
+      each carries, who writes and reads it, a link's ends, when a
+      reader sees it, and the rates), what releases each task and whom
+      it may preempt, and the steps that read the clock. A step
       with no bound (L0875), a WCET over its budget (L0874), or a
       deadline not shown met (L0873) is a warning, and an error with
       `--checks none`. `lane check` reports a step with no bound too, which
@@ -545,7 +547,12 @@ COMMANDS
       jump in that executable (object-code branch coverage) and lists,
       by source line, each one never taken, or never fallen through,
       with the check or probe it belongs to; it covers the counting
-      build, whose code differs from a plain `lane build`'s. The rules
+      build, whose code differs from a plain `lane build`'s.
+      On a test program, `--main <scenario>` runs the scenario as `lane
+      run` does and also counts the coupling between its tasks: each
+      connection written and then read by each reader, each task
+      released, each channel sent with room and when full, and each
+      `received` giving `null`; a zero is marked !! as a gap. The rules
       it measures are in language/docs/certification.md (sections 1
       and 7).
 

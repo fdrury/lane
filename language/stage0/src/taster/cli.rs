@@ -198,7 +198,16 @@ pub fn command(args: &[String]) -> ExitCode {
             text: f.source.clone(),
         })
         .collect();
-    let (ir, model) = crate::ir::lower_covered(&loaded.program);
+    let (ir, mut model) = crate::ir::lower_covered(&loaded.program);
+    // A test program's coupling between tasks (LN-2380).
+    let scenario_system = match (&loaded.tests, &loaded.system) {
+        (Some(_), Some(s)) => Some(s.clone()),
+        _ => None,
+    };
+    if let Some(s) = &scenario_system {
+        model.coupling =
+            super::coupling::Index::new(s, loaded.bakery.as_ref().map(|b| &*b.0)).items;
+    }
     // The probes are all Taster adds to the IR every engine shares.
     debug_assert_eq!(
         ir.without_probes(),
@@ -234,6 +243,64 @@ pub fn command(args: &[String]) -> ExitCode {
                 }
             }
             Err(code) => return code,
+        }
+    } else if let (Some(entry), Some(system)) = (&entry, &scenario_system) {
+        // A test program's scenario drives its system in logical time, as
+        // `lane run` runs it (`tasks::run::run_scenario`), with the probes
+        // and the coupling counting (LN-2380).
+        let base = std::path::Path::new(&program)
+            .parent()
+            .map(|p| p.to_path_buf())
+            .unwrap_or_default();
+        let stdout = std::io::stdout();
+        let mut out = std::io::BufWriter::new(stdout.lock());
+        let mut machine = crate::vm::Vm::new(&ir, base, &mut out);
+        machine.set_coverage(Hits::new(&model));
+        let result =
+            crate::tasks::run::scenario(&loaded.program, system, entry).and_then(|(f, args)| {
+                if f.result.is_some() {
+                    machine.process.exit_codes =
+                        crate::start::exit_codes(&loaded.program, f).unwrap_or_default();
+                }
+                let index = ir.func_index[&f.name.norm];
+                crate::tasks::run::start(&mut machine, system)
+                    .and_then(|()| crate::tasks::run::drive(&mut machine, index, &args))
+            });
+        let counts: Vec<u64> = machine
+            .process
+            .tasks
+            .as_ref()
+            .map(|l| l.coupling_counts().to_vec())
+            .unwrap_or_default();
+        let mut run = machine.take_coverage().expect("coverage");
+        drop(machine);
+        let _ = std::io::Write::flush(&mut out);
+        drop(out);
+        run.runs += 1;
+        if counts.len() == run.coupling.len() {
+            run.coupling = counts;
+        }
+        if let Err(e) = &result {
+            run.stopped(e.code);
+        }
+        hits.merge(&run);
+        let diags = match result {
+            Ok(status) => {
+                code = ExitCode::from(status);
+                loaded.diags.clone()
+            }
+            Err(e) => {
+                code = ExitCode::from(crate::diag::exit::CHECK_FAILED);
+                let e = if e.code == "L0623" || e.code == "L0865" {
+                    e
+                } else {
+                    e.at_run_time()
+                };
+                vec![e]
+            }
+        };
+        for d in &diags {
+            eprint!("{}", loaded.sources.render(d));
         }
     } else if let Some(entry) = &entry {
         // Exactly as `lane run` runs it (main.rs), with the probes counting.
