@@ -67,6 +67,10 @@ frame and static-memory layout, and the encoding.
 | `certify.rs` | `--checks none` (R115): the checks the listing keeps, as errors with their kind and why (L0853) |
 | `pe.rs` | The PE32+ executable writer (kernel32 and shell32 imports only) |
 | `elf.rs` | The ELF64 executable writer (static, no interpreter; section headers only with `--debug-info`), and the `.debug` file |
+| `object.rs` | Relocatable objects for a library C calls (R54): ELF64 `.o` and COFF `.obj`, the code's RIP-relative references as PC-relative relocations |
+| `library.rs` | `lane build <package.lane> --library` and `lane header`: the package's `.liner` routines, built as a library |
+| `codegen/export.rs` | The library's C entry points (the boundary's checks, Lane's own stack, the stop that returns to C) and its header |
+| `library_tests.rs` | The objects read back, and a C program compiled with gcc (WSL) and the Microsoft C compiler and run against them |
 | `differential.rs` | VM-versus-native tests (on Windows; Linux through WSL) |
 | `agree.rs` | The tests' second engine: each program the tests run on the VM, built and run natively too |
 | `listing_tests.rs` | The listing against the executable, and scans for code that can never run |
@@ -96,6 +100,25 @@ load the executable anywhere.
 
 The Linux `write` keeps rsi and rdi, as kernel32's `WriteFile` does:
 `out` keeps its source pointer in rsi across a flush.
+
+## Libraries C calls (R54, LN-023)
+
+`lane build pkg.lane --library [--target linux-x86-64|windows-x86-64]`
+builds a package's body, with its `.liner`, into a relocatable object
+(`pkg.o` or `pkg.obj`) and a C header (`pkg.h`); design notes 13.4 says
+what crosses and how. The code generator, the templates and the runtime
+are a program's (`new_cg_with`, `Runtime::emit_with`): what differs is
+the glue in `codegen/export.rs`. The runtime's every exit (a failure
+record written, or a failed write to standard output) jumps to the
+library's stop instead of ending the process, and `fail` keeps its
+record's address, whose code (`error[L1001]`) the stop reads. The stop
+puts back the entry point's stack pointer and frame pointer, saved
+before it moved to Lane's stack, marks the library halted, and returns
+through the entry point's epilogue. Each entry point saves the C
+convention's callee-saved registers (Lane's code may change any but rsp
+and rbp), stores its register arguments, and reads every argument from
+there or from the caller's stack, so the two conventions differ only in
+where each argument is (`c_places`).
 
 ## The Cortex-M4 target (`thumb/`, LN-1879)
 
