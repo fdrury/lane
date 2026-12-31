@@ -16109,15 +16109,20 @@ starts the format; (c) as (a), with an error of its own that says to
 write the name alone. Example: `write_output("{parsing::DIGIT_LIMIT__COUNT_I}\n");`.
 Recommended: (c) now, (b) if programs want it.
 
-#### LN-2208: Stage 1 doesn't read `::` as one symbol or a qualified name
-- Status: open
+#### LN-2208: Stage 1 reads `::` as one symbol, and names qualified by their module
+- Status: fixed (a055465)
 - Source: building LN-006, 2026-12-30
 - Rules: R26; LN-006
 
-Stage 0's lexer now reads `::` written with no space as one symbol, and
-the grammar says so (`ModulePath`, `BakeryName`, `QualifiedName`).
-Stage 1's lexer still reads two colons, and its parser has no qualified
-name. Left for the stage 1 work, which is being built at the same time.
+Stage 0's lexer reads `::` written with no space as one symbol, and the
+grammar says so (`ModulePath`, `BakeryName`, `QualifiedName`). Stage 1
+now does the same: its lexer gives one `::` token, `use local
+common::bytes { ... };` takes it (`: :`, with a space, is L0300 as in
+stage 0), and `parsing::f(x)` is read as stage 0 reads it, keeping the
+item's name, with a call or an element placed where the path starts.
+16 tests (`tests/syntax/qualified_*.lane`, `use_path_*.lane`) list the
+same tree or first error in both. No file in the repository writes a
+qualified name in an expression yet; `use` lines with `::` are in most.
 
 #### LN-2209: Messages about a file that renames a type name the type by its own name
 - Status: decision needed (built as (a), 65e7cec)
@@ -16338,7 +16343,7 @@ keep the rule.
 - Source: building the stage 1 parser, 2026-12-30
 - Rules: LN-1120; L0120, L0121
 
-On 334 small files, most with one error each
+On 350 small files, most with one error each
 (`language/stage1/tests/syntax/`), and every file in the repository,
 stage 1 lists the same first error as stage 0, code, line, and column,
 misspelt jumps (`restrat loop_x;`, LN-1645), statements that only call
@@ -16385,3 +16390,20 @@ Rust compilers take well under a second for a function of that size.
 Proposed: time each pass on `syntax.lane` (a `--timings` switch, as
 rustc's `-Z time-passes`), and fix the slow one; until then, test the
 parser natively.
+
+#### LN-2102: Stage 0's token lister for the lexer test stopped building when the lexer gained a warning
+- Status: fixed (a055465)
+- Source: building the stage 1 parser, 2026-12-30
+- Rules: LN-1120; LN-2205
+
+`language/stage1/stage0-tokens` prints stage 0's tokens for the lexer's
+differential test (`difftest.sh`). It compiles stage 0's `lexer.rs` on
+its own, with a small stand-in for `diag.rs` that had only
+`Diagnostic::error`. When the lexer began to warn of a keyword's case
+(L1380), it called `Diagnostic::warning`, so the lister no longer
+built and the test stopped at its first step, on `main` too. Nothing
+in stage 0's own tests builds the lister, so nothing failed there.
+Fixed: the stand-in gained `warning`, and the lister prints `::` as one
+symbol. Until `lane tokens` replaces the lister (LN-1120), a change to
+what `lexer.rs` calls in `diag.rs` needs the same in the stand-in;
+recommended: build the lister in stage 0's tests.
