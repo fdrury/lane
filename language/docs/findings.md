@@ -85,13 +85,13 @@ sits in the section where it was registered, whatever its ID):
 | Wrapping ranges and bounded fractions build | 1890-1970 | 3 | 9 | 0 | 0 | 0 | 0 | 0 | 12 |
 | Coreutils command migration | 2120-2127 | 1 | 5 | 0 | 2 | 0 | 0 | 0 | 8 |
 | Run-time patterns build | 2070-2082 | 4 | 9 | 0 | 0 | 0 | 0 | 0 | 13 |
-| FPGA phase 2 build | 2050-2063 | 3 | 9 | 0 | 2 | 0 | 0 | 0 | 14 |
+| FPGA phase 2 build | 2050-2063 | 2 | 9 | 0 | 2 | 0 | 0 | 1 | 14 |
 | Declared commands, part 2 | 2140-2159 | 6 | 8 | 0 | 6 | 0 | 0 | 0 | 20 |
 | Decided features build, 2026-12-30 | 2200-2211 | 3 | 9 | 0 | 0 | 0 | 0 | 0 | 12 |
 | Thumb-2 target build | 2000-2008 | 4 | 5 | 0 | 0 | 0 | 0 | 0 | 9 |
-| **Total** | | **374** | **142** | **107** | **550** | **9** | **1** | **5** | **1188** |
+| **Total** | | **373** | **142** | **107** | **550** | **9** | **1** | **6** | **1188** |
 
-Duplicates: LN-626 is a duplicate of LN-960, LN-1319 of LN-470, LN-1839 and LN-1888 of LN-1693, and LN-1951 of LN-1944. The register's counts are
+Duplicates: LN-626 is a duplicate of LN-960, LN-1319 of LN-470, LN-1839 and LN-1888 of LN-1693, LN-1951 of LN-1944, and LN-2063 of LN-2171. The register's counts are
 re-run whenever entries change status in bulk; if the table and the entries
 disagree, the entries are right.
 
@@ -15641,7 +15641,7 @@ through GHDL and Yosys for an iCE40, the sensor and controller take
 consumer 293, 76 and 112, against 283, 73 and 112. L1210 is retired.
 
 #### LN-2063: The regex linear-time test fails when the machine is busy
-- Status: open
+- Status: duplicate of LN-2171 (the same wall-time bounds failing under load; this entry adds the compiled pattern's test and `native::lldb_tests::lldb_runs_the_debugger_checks`, which the fix for LN-2171 covers too)
 - Source: building LN-2061, 2026-12-30
 - Rules: none
 
