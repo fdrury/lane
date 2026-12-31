@@ -89,7 +89,8 @@ sits in the section where it was registered, whatever its ID):
 | Declared commands, part 2 | 2140-2159 | 6 | 8 | 0 | 6 | 0 | 0 | 0 | 20 |
 | Decided features build, 2026-12-30 | 2200-2211 | 3 | 9 | 0 | 0 | 0 | 0 | 0 | 12 |
 | Thumb-2 target build | 2000-2008 | 4 | 5 | 0 | 0 | 0 | 0 | 0 | 9 |
-| **Total** | | **370** | **142** | **107** | **559** | **10** | **1** | **7** | **1196** |
+| Test and fuzz hygiene build, 2026-12-30 | 2300-2308 | 2 | 0 | 0 | 6 | 1 | 0 | 0 | 9 |
+| **Total** | | **370** | **142** | **107** | **560** | **10** | **1** | **7** | **1197** |
 
 Duplicates: LN-626 is a duplicate of LN-960, LN-1319 of LN-470, LN-1581, LN-1839 and LN-1888 of LN-1693, LN-1951 of LN-1944, and LN-2063 of LN-2171. The register's counts are
 re-run whenever entries change status in bulk; if the table and the entries
@@ -16530,3 +16531,16 @@ before the merge passed too. Either LLDB hangs now and then when
 running a program that stops at a failed check, or its sessions run
 far slower under load than any bound would allow. Unknown which: to
 find out, keep the session's output on a timeout and rerun under load.
+
+#### LN-2308: Two Cortex-M4 tests share one scratch folder and remove each other's files
+- Status: fixed (COMMIT3)
+- Source: test and fuzz hygiene build, 2026-12-30 (the full suite after merging 859cda5)
+- Rules: LN-1879
+
+`native::thumb::tests::the_encoder_agrees_with_capstone` and
+`branches_reach_their_labels` each disassemble with Capstone in
+`scratch("capstone")`, one folder per process; `scratch` empties the
+folder first and `disassemble` removes it after, so when the two ran
+at once one failed writing its code ("The system cannot find the path
+specified"). Both passed alone. Fixed: each call of `scratch` gets a
+folder of its own.
