@@ -507,6 +507,23 @@ fn the_generator_writes_128_bit_numbers() {
 /// Some programs name a view with a constant (LN-1103), some of them
 /// views the block writes to later, which are copied, and some it
 /// doesn't, which are read in place.
+/// LN-2600: named indices are written in any order, and a dimension a
+/// view keeps whole is left out wherever it stands.
+#[test]
+fn the_generator_writes_named_indices_in_any_order() {
+    let (mut turned, mut column) = (0, 0);
+    for seed in 0..400 {
+        let text = Gen::program(seed).render();
+        turned += text.matches("][row: ").count();
+        column += text
+            .match_indices("[col: ")
+            .filter(|(at, _)| !text[..*at].ends_with(']'))
+            .count();
+    }
+    assert!(turned > 0, "no index names `col` before `row`");
+    assert!(column > 0, "no index leaves `row` out before `col`");
+}
+
 #[test]
 fn the_generator_writes_held_views() {
     // The conditions are random, as in `oracle::evaluate` (L0728).

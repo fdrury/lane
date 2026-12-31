@@ -360,16 +360,14 @@ impl E {
                         }
                     })
                     .collect();
-                // One bracket per dimension (LN-1656); a whole
-                // dimension at the end is left out (R84).
-                let whole = |s: &String| s.ends_with(": all");
-                let mut keep = inner.len();
-                if !inner.iter().all(whole) {
-                    while keep > 1 && whole(&inner[keep - 1]) {
-                        keep -= 1;
-                    }
-                }
-                let brackets: String = inner[..keep].iter().map(|s| format!("[{s}]")).collect();
+                // One bracket per dimension (LN-1656), in the parts'
+                // order, which may be any (LN-2600); a whole dimension is
+                // left out wherever it stands (R84).
+                let brackets: String = inner
+                    .iter()
+                    .filter(|s| !s.ends_with(": all"))
+                    .map(|s| format!("[{s}]"))
+                    .collect();
                 format!("{}{brackets}", x.primary())
             }
             E::IsNull(x, not) => {
@@ -785,6 +783,9 @@ const BUDGET: u64 = 4_000;
 
 pub struct Gen {
     rng: Rng,
+    /// The order a named index writes its dimensions in (LN-2600): a
+    /// stream of its own, so a seed's program is otherwise the same.
+    order_rng: Rng,
     next_name: u32,
     next_id: u32,
     consts: Vec<(String, i128, String)>,
@@ -961,6 +962,7 @@ impl Gen {
     pub fn new(seed: u64) -> Gen {
         Gen {
             rng: Rng::new(seed),
+            order_rng: Rng::new(seed ^ 0x0D1E_0D1E_0D1E_0D1E),
             next_name: 1,
             next_id: 1,
             consts: Vec::new(),
@@ -1482,6 +1484,7 @@ impl Gen {
                 },
             ]
         };
+        let parts = self.any_order(parts);
         Some((E::Index(Box::new(base), parts), r))
     }
 
@@ -1679,6 +1682,7 @@ impl Gen {
             ];
             parts[fixed].pos = self.position(d[fixed], &base, Some(names[fixed]), 0);
             let _ = free;
+            let parts = self.any_order(parts);
             E::Index(Box::new(base), parts)
         })
     }
@@ -1765,6 +1769,7 @@ impl Gen {
         if parts.iter().all(|p| p.pos == Pos::All) {
             return base.clone();
         }
+        let parts = self.any_order(parts);
         E::Index(Box::new(base.clone()), parts)
     }
 
@@ -2542,7 +2547,22 @@ impl Gen {
                 },
             ]
         };
+        let parts = self.any_order(parts);
         (E::Index(Box::new(base), parts), ())
+    }
+
+    /// Named parts in a random order (LN-2600): an index names the
+    /// dimensions it fixes or narrows in any order. One part, or parts
+    /// without names, keep theirs.
+    fn any_order(&mut self, mut parts: Vec<Ix>) -> Vec<Ix> {
+        if parts.len() < 2 || parts.iter().any(|p| p.dim.is_none()) {
+            return parts;
+        }
+        for k in (1..parts.len()).rev() {
+            let j = self.order_rng.below(k as u64 + 1) as usize;
+            parts.swap(k, j);
+        }
+        parts
     }
 
     fn record_value(&mut self, ri: usize) -> Option<Init> {

@@ -2175,16 +2175,14 @@ fn block_views_match_the_vm() {
     // A fill value stored into a view meets the array's range (L1020).
     ok(
         "block_view_fill",
-        &v::view_store(
-            "    grid__count_i[x: all][y: first + 1__count_i] := { all := n__count_i };\n",
-        ),
+        &v::view_store("    grid__count_i[y: first + 1__count_i] := { all := n__count_i };\n"),
         "main",
         &[],
         "{{1, 7, 1}, {1, 7, 1}}\n",
     );
     fails(
         "block_view_fill_range",
-        &v::view_store("    n__count_i := HUGE__COUNT_I;\n    grid__count_i[x: all][y: first + 1__count_i] := { all := n__count_i };\n"),
+        &v::view_store("    n__count_i := HUGE__COUNT_I;\n    grid__count_i[y: first + 1__count_i] := { all := n__count_i };\n"),
         &[],
         "L1020",
         9,
@@ -5305,7 +5303,7 @@ function ends__count_i(xs__count_i[] range 0 .. 99__count_i) range 0 .. 9_999__c
 
 function corners__count_i(g__count_i[row:][col:] range 0 .. 99__count_i) range 0 .. 9_999_999__count_i {
     constant H__COUNT_I := g__count_i[row: first + 1__count_i .. last][col: first + 1__count_i .. last];
-    return (ends__count_i(H__COUNT_I[row: first]) * TEN__COUNT_I * TEN__COUNT_I) + ends__count_i(H__COUNT_I[row: all][col: last]);
+    return (ends__count_i(H__COUNT_I[row: first]) * TEN__COUNT_I * TEN__COUNT_I) + ends__count_i(H__COUNT_I[col: last]);
 } end corners__count_i;
 
 procedure main(void) {

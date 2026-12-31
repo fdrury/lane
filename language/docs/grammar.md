@@ -874,21 +874,23 @@ Suffix = Bracket | "." Member .
    (L0926). *)
 Member = ( name | "first" | "last" ) [ Arguments ] .
 
-(* `[all]`, an index `[first + i]`, a view `[first + 6 .. first + 12]`
-   (R84, LN-010), from its first position to its last, both included,
-   or one named dimension of an array whose dimensions are named, one
-   bracket each, `[x: first + 3][y: first]` (R56, LN-1656): its
-   position, range or `all`, its mapping to a parameter's name,
+(* An index `[first + i]`, a view `[first + 6 .. first + 12]` (R84,
+   LN-010), from its first position to its last, both included, or one
+   named dimension of an array whose dimensions are named, one bracket
+   for each dimension the index fixes or narrows, in any order,
+   `[x: first + 3][y: first]` (R56, LN-1656, LN-2600): its position or
+   range, its mapping to a parameter's name,
    `[x is row][y is column]` (LN-475), or its new name in a view that
    keeps it whole, `[row is x][col is y]` or `[row: first][col is y]`
    (LN-596). A dimension's name, and a mapping (whose `is` and name
    `NullTest` reads), are read as an expression (LN-392). Checked: an
    index or view start is anchored (R99, L0827, L0826); the dimension
-   names are the array's, in order, with only whole dimensions left
-   out at the end (L0633-L0637), and a whole one at the end is not
-   written (L0823); commas between named dimensions, the form before
-   LN-1656, are L0221; a choice
-   index is a choice value (R102); a mapping in any other order (a
+   names are the array's, each once, and a dimension not named is
+   whole (L0633-L0635, L0637); `all`, read here so its error can say
+   so, is not written in an index, nor is `first .. last`: a whole
+   dimension is left out (L0823); commas between named dimensions, the
+   form before LN-1656, are L0221; a choice
+   index is a choice value (R102); a mapping that turns the array (a
    transpose) stands only as a call's argument with every dimension
    mapped (L0639); a view's end is anchored too (L0827, L0826), and not
    before one before its start (L0232); `for` and a length, the form
@@ -897,8 +899,9 @@ Bracket = "[" ( "all"
               | Expression [ ":" DimensionPart | ".." ViewEnd ] )
           "]" .
 
-(* One named dimension's position, range, or `all`. Checked: `first ..
-   last` is written `all` (L0823). *)
+(* One named dimension's position or range. Checked: neither `all` nor
+   `first .. last` is written, since a dimension not named is whole
+   (L0823). *)
 DimensionPart = "all" | Expression [ ".." ViewEnd ] .
 
 (* A view's end: its last position, included, from an anchor (R99):

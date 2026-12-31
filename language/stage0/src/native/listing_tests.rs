@@ -468,7 +468,7 @@ procedure main(void) {
         write_output(\"\\n\");
         restart loop_rows;
     } end loop_rows;
-    write_output(\"{lit_on__count_i(grid__flag[x: all][y: first + COLUMN__COUNT_I])}\");
+    write_output(\"{lit_on__count_i(grid__flag[y: first + COLUMN__COUNT_I])}\");
     write_output(\"{corner__count_i(grid__flag)}\");
     write_output(\"\\n\");
     return;

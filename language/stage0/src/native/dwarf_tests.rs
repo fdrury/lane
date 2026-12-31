@@ -136,7 +136,7 @@ procedure main(void) {
         restart loop_y;
     } end loop_y;
     block_sum__count_i := total__count_i(grid__count_i[x: first + 1__count_i .. first + 2__count_i][y: first + 2__count_i .. first + 4__count_i]);
-    column_sum__count_i := line_total__count_i(grid__count_i[x: all][y: first + 2__count_i]);
+    column_sum__count_i := line_total__count_i(grid__count_i[y: first + 2__count_i]);
     write_output(\"{block_sum__count_i} {column_sum__count_i} {line_total__count_i(grid__count_i[x: first + 1__count_i])}\\n\");
     return;
 } end main;

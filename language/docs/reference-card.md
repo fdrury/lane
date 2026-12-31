@@ -399,7 +399,7 @@ procedure arrays(void) {
     variable nines__count_i range ?;
     grid__count_i := grid__count_i + 1__count_i;
     grid__count_i[x: first + 1__count_i][y: last] := NINE__COUNT_I;
-    capped__count_i := grid__count_i[x: all][y: last];
+    capped__count_i := grid__count_i[y: last];
     nines__count_i := grid__count_i.count_of(NINE__COUNT_I);
     write_output("{nines__count_i} nines in {COLUMNS__COUNT_I} columns\n");
     write_output("{capped__count_i[first + 1__count_i .. last].sum()}\n");
@@ -411,12 +411,13 @@ procedure arrays(void) {
   position held in an `index` value, `x[at__index_i]`, `x[at__index_i + 1__count_i]`, `x[at__index_i .. last]`;
   `x[i]`, `x[0]`, `x[x.capacity() - 1]` are errors (L0827). A term with its own operator takes
   parentheses: `x[first + (i * WIDTH__COUNT_I)]`. An index out of range stops the program.
-- Every index of two or more dimensions names them in order, one bracket each: `grid[x: first][y: last]`;
-  whole dimensions at the end are left out, so `grid[x: first]` is a row (LN-1656).
+- An index of two or more dimensions names the ones it fixes or narrows, one bracket each, in any order:
+  `grid[x: first][y: last]` is `grid[y: last][x: first]`; a dimension not named is whole, so `grid[x: first]`
+  is a row and `grid[y: last]` a column, and `all` is never written in an index (L0823; LN-1656, LN-2600).
   `grid.x.capacity()` is one dimension's length. A view is a window, read and written in place,
   from its first position to its last, both included (LN-010):
   `t[first + i .. first + i + LENGTH__COUNT_I - 1__count_i]`, `t[first + i .. last]` (to the end), or
-  a row, `grid[x: all][y: first + i]`. An empty view ends one before it starts (L0232). It passes to a `name[]` parameter (a whole-number one
+  a column, `grid[y: first + i]`. An empty view ends one before it starts (L0232). It passes to a `name[]` parameter (a whole-number one
   declares a range: `row__count_i[] range 0 .. 9__count_i`; never `frame__byte[8__count_i]`, L0413).
   A constant in a block may hold one: `constant LINE__TEXT := t[first + i .. last];`, the view
   as it was when declared, copied only if the block writes `t` later (LN-1103).

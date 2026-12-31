@@ -447,7 +447,7 @@ fn own_programs() -> Vec<Prog> {
     variable k__count_i range 0 .. 9__count_i := 1__count_i;
     start loop_k if loop_k.restarts() < 5__count_i {
         write_output("{cube__count_i[layer: first + 1__count_i][row: first + k__count_i .. last][col: first + 1__count_i .. last].sum()}\n");
-        write_output("{cube__count_i[layer: first + (k__count_i - 2__count_i)][row: all][col: first + 1__count_i .. last].sum()}\n");
+        write_output("{cube__count_i[layer: first + (k__count_i - 2__count_i)][col: first + 1__count_i .. last].sum()}\n");
         k__count_i := k__count_i + 1__count_i;
         restart loop_k;
     } end loop_k;
