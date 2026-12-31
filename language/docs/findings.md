@@ -17874,9 +17874,18 @@ text and an array whose `return`s differ in length (LN-452), of its
 capacity (`P_LABEL__TEXT_RESULT_CAPACITY`) and a place for the length.
 A routine which takes or gives a collection, a 128-bit number, an array
 of records or texts, or a named text type is refused (L1421). An array
-of records needs a copy on Lane's stack whose size is known only when
-running (the records' padding must be zero for Lane's comparisons); a
-named text type would cross as the text struct records already use.
+of records can't be read in place as an array of scalars is: C's padding
+is unspecified, and Lane compares records by their bytes, so each record
+must be copied over zeroes and checked there, which needs room whose
+size is known only when running. Ways to give it room: (a) one static
+copy area per library (say 64 KiB, shared by a call's arrays of
+records), a longer array refused with BAD_ARGUMENT and the header
+stating the most each routine takes; (b) a largest length declared in
+the `.liner` (`readings__room_state[] capacity 100`), the copy on Lane's
+stack sized from it; (c) the copy on Lane's stack, its size checked
+against the room the stack has left. (b) fits Lane's rule that sizes are
+known when compiling. A named text type would cross as the text struct
+records already use.
 
 #### LN-2329: The library runs on its own stack; a stop's return conflicts with hardware shadow stacks
 - Status: open
