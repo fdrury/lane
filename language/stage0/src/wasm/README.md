@@ -12,7 +12,9 @@ wasmtime hello.wasm
 ```
 
 or in a browser, with a small WASI shim (`../../../tools/playground/`
-has one, if it is there). The target's name says the system first, then
+has one, if it is there). `lane run hello.lane --main main --target
+wasi-wasm32` builds the module and runs it under a WASI engine found on
+the machine (see "Targets" below). The target's name says the system first, then
 the machine, as `windows-x86-64` and `linux-x86-64` do.
 
 The goal is the one native code has: a module behaves exactly as
@@ -40,7 +42,14 @@ be valid WebAssembly. The corpus:
 - a slice of the random-program generator's seeds
   (`LANE_WASM_FUZZ_SEEDS`, 300 by default, from `LANE_WASM_FUZZ_START`);
 - with `LANE_WASM_DIFF=1`, every program the native differential tests
-  run (`same_with` in `../native/differential.rs`).
+  run (`same_with` in `../native/differential.rs`);
+- the fuzz oracle (`../fuzz/oracle.rs`): every random program the fuzz
+  tests run on the VM is also built and run as WebAssembly, in batches
+  of 400 modules a wasmtime process, and must agree exactly
+  (`LANE_FUZZ_WASM=0` leaves it out); a refusal is counted by reason in
+  the summary. `LANE_WASM_FUZZ_KEEP=<folder>` keeps each seed's program
+  in `fuzz_seeds_agree_with_the_vm`, and `LANE_WASM_ONE=<folder>` runs
+  one kept program (`one_kept_program_agrees_with_the_vm`).
 
 Each test prints how many programs were built and agreed, and how many
 were refused, by reason. Without wasmtime (or Python) the modules are
@@ -70,6 +79,8 @@ second lowering, with its own chance of disagreeing.
 | `text.rs` | The text methods (`find`, `parse_integer`, ...), and fitting text to a named text type |
 | `files.rs` | `read_file` and `file_length` under WASI |
 | `colls.rs` | Queues, sets and maps (R92): their layout, methods, look-ups and loops |
+| `stack.rs` | The bound of the engine's call stack the module can use (LN-2034) |
+| `run.rs` | `lane run --target wasi-wasm32`: build, then run under a WASI engine |
 | `runtime.rs` | The routines every module carries: buffered output, numbers, stops |
 | `tests.rs` | The differential tests |
 
@@ -90,7 +101,8 @@ relooper fallback of a dispatch variable.
 
 A value the IR leaves on the stack across a jump (the left side of
 `and`/`or`, a value under a branch) is kept in a local for its depth and
-type, and put back where the next block starts.
+type, and put back where the next block starts; a nullable scalar, two
+values, is kept in two (LN-2310).
 
 ### Values
 
@@ -264,6 +276,41 @@ into a text object of the instruction's own, sized by the text's
 longest form: while it is made, the runtime's `out` and `out_byte`
 append to that object instead of the output buffer (`Rt::sink`).
 
+### Targets and the call stack
+
+`--target wasi-wasm32` builds for wasmtime's defaults; a bakery block
+with `system: "wasi-wasm32",` names a target of its own (LN-2031):
+
+```text
+target web {
+    system: "wasi-wasm32",
+    stack__kibibytes: 256,
+    memory__mebibytes: 16,
+}
+```
+
+The program is checked as for the machine running the compiler.
+`memory__mebibytes` bounds the module's memory (L1461). The call stack
+is the engine's: the module can't reserve it, so the compiler bounds
+the deepest stack the module can use (`stack.rs`): along the deepest
+chain of calls from the main procedure and the module-level values'
+code, each routine's frame by a stated model (64 bytes, and 16 for each
+parameter and local and for 16 operands in flight), a recursion cycle
+at its stated depth plus one times its largest frame, then 8 KiB for
+the runtime and a WASI call. The bound goes into the module as a custom
+section, `lane.stack` ("deepest call stack: 9312 bytes, 1 calls ..."),
+and a module whose bound passes the target's `stack__kibibytes`
+(512 KiB, wasmtime's default, when not written) is refused (L1460).
+`lane build` prints the bound.
+
+`lane run --target web` builds the module and runs it with the
+program's folder as its own and the target's stack: under
+`LANE_WASM_RUNNER` (a command; the module and its arguments follow) if
+set, else the `wasmtime` command (`-W max-wasm-stack=...`), else
+Python's wasmtime bindings with `tools/wasm/run_wasi.py`, which `lane`
+carries in itself (`--stack`). With none of them it says what to
+install and exits with status 69.
+
 ### Output
 
 Standard output is buffered in memory and written with `fd_write` when
@@ -319,6 +366,19 @@ Each is refused with L1320:
   process built-ins), and the outcome built-ins (`read_chunk`, ...);
 - module-level nullable records, text and arrays, and arrays of
   nullable values;
-- tasks and connections;
-- a proven build (`--checks none`), refused with exit status 64:
-  `--checks needed` (the default) and `--checks all` build.
+- `{ all := ... }` stored in an array whose size is known only when
+  running, for-each over some arrays (of nullable values, of rows of
+  a view), `==` of some records;
+- tasks and connections.
+
+A proven build, `--checks none`, lists each run-time check left in the
+module (L0853), every one x86-64 lists and some fit checks
+x86-64 leaves out (LN-2404), and writes the module only
+when none is left (LN-2403).
+
+Of 2,000 random programs, 1,882 build and agree with the VM, and 42
+are refused (the other 76 never reach the VM: the checker refuses them
+as generated): 17 for `{ all :=
+... }` in an array of unknown size, 6 for arrays of nullable values, 6
+for for-each over such arrays, 7 for arrays and views of unknown size,
+3 for `==` of records, 1 for a view in a routine that recurses.

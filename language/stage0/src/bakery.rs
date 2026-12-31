@@ -393,6 +393,12 @@ pub struct TargetBlock {
     /// The chip's target file, from the project root (LN-560): where its
     /// registers are (`devices/target.rs`).
     pub chip: Option<Written<String>>,
+    /// `system: "wasi-wasm32"`: a WebAssembly module for WASI (LN-2031).
+    /// `system` is then `None`, since the program is checked as for the
+    /// machine running the compiler; `stack_kibibytes` is the engine's
+    /// call stack the module may use (wasmtime's default when not
+    /// written, LN-2034), and `memory_mebibytes` bounds its memory.
+    pub wasm: bool,
 }
 
 /// `program tools::compare_routes { main: compare__compare_status, }`:
@@ -1961,24 +1967,33 @@ impl Checker {
                     );
                     return;
                 }
-                let system = v.text("system").and_then(|s| {
+                let wasm = v
+                    .text("system")
+                    .is_some_and(|s| s.value == crate::wasm::TARGET);
+                let system = v.text("system").filter(|_| !wasm).and_then(|s| {
                     let found = Target::parse(&s.value);
                     if found.is_none() {
                         let names: Vec<String> = crate::native::target::ALL
                             .iter()
                             .map(|t| format!("`{}`", t.name()))
+                            .chain(std::iter::once(format!("`{}`", crate::wasm::TARGET)))
                             .collect();
                         self.value(
                             s.span,
                             format!("`{}` is not a system Lane builds for", s.value),
-                            format!("the systems are {}", names.join(" and ")),
+                            format!("the systems are {}", names.join(", ")),
                         );
                     }
                     found
                 });
-                if system.is_none() && v.get("system").is_some() {
+                if system.is_none() && v.get("system").is_some() && !wasm {
                     return;
                 }
+                let stack_default = if wasm {
+                    crate::wasm::DEFAULT_STACK_KIBIBYTES
+                } else {
+                    limits::DEFAULT_STACK_KIBIBYTES
+                };
                 self.bakery.targets.push(TargetBlock {
                     name: name.expect("named"),
                     system,
@@ -1988,10 +2003,9 @@ impl Checker {
                     memory_mebibytes: v
                         .number("memory__mebibytes")
                         .unwrap_or(limits::DEFAULT_MEMORY_MEBIBYTES),
-                    stack_kibibytes: v
-                        .number("stack__kibibytes")
-                        .unwrap_or(limits::DEFAULT_STACK_KIBIBYTES),
+                    stack_kibibytes: v.number("stack__kibibytes").unwrap_or(stack_default),
                     chip: v.text("chip"),
+                    wasm,
                 });
             }
             "program" => {

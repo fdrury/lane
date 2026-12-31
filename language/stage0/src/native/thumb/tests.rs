@@ -320,6 +320,86 @@ fn stage0_programs() -> Vec<Prog> {
     out
 }
 
+/// `find`, `find_last`, `starts_with` and `parse_integer` (LN-2000): on
+/// text, literals, parameters, views and a character, found and not.
+const TEXT_METHODS: &str = r#"procedure show_count(n__count_i_n range -9_223_372_036_854_775_808__count_i .. 9_223_372_036_854_775_807__count_i, if_null__count_i range -1_000__count_i .. 1_000__count_i) {
+    start context_show on n__count_i_n {
+        null {
+            write_output("null {if_null__count_i}\n");
+            leave context_show;
+        }
+        not null {
+            write_output("{n__count_i_n}\n");
+            leave context_show;
+        }
+    } end context_show;
+    return;
+} end show_count;
+
+procedure show_index(n__index_i_n range 0 .. 1_000_000_000__index_i, if_null__count_i range -1_000__count_i .. 1_000__count_i) {
+    start context_show on n__index_i_n {
+        null {
+            write_output("none {if_null__count_i}\n");
+            leave context_show;
+        }
+        not null {
+            constant N__COUNT_I := n__index_i_n - first;
+            write_output("at {N__COUNT_I}\n");
+            leave context_show;
+        }
+    } end context_show;
+    return;
+} end show_index;
+
+procedure search(line__text[], word__text[]) {
+    show_index(line__text.find(word__text), 1__count_i);
+    show_index(line__text.find_last(word__text), 2__count_i);
+    start context_starts if line__text.starts_with(word__text) {
+        write_output("starts\n");
+        leave context_starts;
+    } end context_starts;
+    show_count(word__text.parse_integer(), 3__count_i);
+    return;
+} end search;
+
+procedure main(void) {
+    variable line__text[24__count_i] := "ab ab abcy 12 -7";
+    constant LETTERS__CHARACTER[4__count_i] := {
+        "x",
+        "y",
+        "x",
+        "y",
+    };
+    constant V__COUNT_I_N := line__text[first + 14__count_i .. last].parse_integer();
+    show_index(line__text.find("ab"), 0);
+    show_index(line__text.find_last("ab"), 0);
+    show_index(line__text.find("abcd"), 0);
+    show_index(line__text.find(""), 0);
+    show_index(line__text.find_last(""), 0);
+    show_index(line__text.find(LETTERS__CHARACTER[first + 1__count_i]), 0);
+    show_index(line__text.find_last(LETTERS__CHARACTER[first + 1__count_i]), 0);
+    search(line__text, "ab");
+    search("12", "12");
+    search("x", "-9223372036854775808");
+    search("x", "9223372036854775807");
+    search("x", "9223372036854775808");
+    search("x", "-9223372036854775809");
+    search("x", "+42z");
+    search("x", "-");
+    search("x", "");
+    search("x", "0007");
+    search("", "x");
+    show_count("  5".parse_integer(), 4__count_i);
+    show_count(line__text[first + 11__count_i .. last].parse_integer(), 5__count_i);
+    start context_present if V__COUNT_I_N is not null {
+        constant W__COUNT_I := V__COUNT_I_N * 2__count_i;
+        write_output("{W__COUNT_I}\n");
+        leave context_present;
+    } end context_present;
+    return;
+} end main;
+"#;
+
 /// The recipe of the programs written for this target.
 fn own_recipe() -> Vec<crate::Recipe> {
     recipe(
@@ -359,6 +439,139 @@ unit minutes equals 60 * seconds;
 /// run-time checks it keeps.
 fn own_programs() -> Vec<Prog> {
     let list: Vec<(&str, &str, Vec<crate::Recipe>, &str)> = vec![
+        ("text_methods", TEXT_METHODS, Vec::new(), "main"),
+        (
+            "path_view_index",
+            r#"procedure main(void) {
+    variable cube__count_i[layer: 2__count_i][row: 3__count_i][col: 4__count_i] range 0 .. 99__count_i := { all := 2__count_i };
+    variable k__count_i range 0 .. 9__count_i := 1__count_i;
+    start loop_k if loop_k.restarts() < 5__count_i {
+        write_output("{cube__count_i[layer: first + 1__count_i][row: first + k__count_i .. last][col: first + 1__count_i .. last].sum()}\n");
+        write_output("{cube__count_i[layer: first + (k__count_i - 2__count_i)][row: all][col: first + 1__count_i .. last].sum()}\n");
+        k__count_i := k__count_i + 1__count_i;
+        restart loop_k;
+    } end loop_k;
+    return;
+} end main;
+"#,
+            Vec::new(),
+            "main",
+        ),
+        (
+            "path_view_start",
+            r#"procedure main(void) {
+    variable cube__count_i[layer: 2__count_i][row: 3__count_i][col: 4__count_i] range 0 .. 99__count_i := { all := 2__count_i };
+    variable k__count_i range 0 .. 9__count_i := 1__count_i;
+    start loop_k if loop_k.restarts() < 5__count_i {
+        write_output("{cube__count_i[layer: first + 1__count_i][row: first + k__count_i .. last][col: first + 1__count_i .. last].sum()}\n");
+        k__count_i := k__count_i + 1__count_i;
+        restart loop_k;
+    } end loop_k;
+    return;
+} end main;
+"#,
+            Vec::new(),
+            "main",
+        ),
+        (
+            "gapped_views",
+            r#"function total__count_i(xs__count_i[row:][col:] range 0 .. 99__count_i) range 0 .. 100_000__count_i {
+    return xs__count_i.sum();
+} end total__count_i;
+
+procedure show(xs__count_i[row:][col:] range 0 .. 99__count_i) {
+    write_output("{xs__count_i.sum()} {xs__count_i[row: first][col: first]} {xs__count_i[row: first][col: last]} {xs__count_i[row: last][col: first]} {xs__count_i[row: last][col: last]}\n");
+    return;
+} end show;
+
+procedure rows_of(xs__count_i[row:][col:] range 0 .. 99__count_i, k__count_i range 0 .. 9__count_i) {
+    show(xs__count_i[row: first + k__count_i .. last]);
+    return;
+} end rows_of;
+
+procedure main(void) {
+    variable grid__count_i[row: 4__count_i][col: 5__count_i] range 0 .. 99__count_i := { all := 1__count_i };
+    variable cube__count_i[layer: 2__count_i][row: 3__count_i][col: 4__count_i] range 0 .. 99__count_i := { all := 2__count_i };
+    variable k__count_i range 0 .. 9__count_i := 1__count_i;
+    variable n__count_i range 0 .. 9__count_i := 2__count_i;
+    grid__count_i[row: first + 1__count_i][col: first + 2__count_i] := 7__count_i;
+    grid__count_i[row: first + 2__count_i][col: first + 3__count_i] := 9__count_i;
+    cube__count_i[layer: first + 1__count_i][row: first + 2__count_i][col: first + 3__count_i] := 5__count_i;
+    show(grid__count_i[row: first + k__count_i .. first + k__count_i + (n__count_i - 1__count_i)][col: first + 1__count_i .. first + 3__count_i]);
+    write_output("{total__count_i(grid__count_i[row: first + k__count_i .. last][col: first + 2__count_i .. last])}\n");
+    show(cube__count_i[layer: first + 1__count_i][row: first + k__count_i .. last][col: first + n__count_i .. last]);
+    write_output("{total__count_i(grid__count_i[row: first + k__count_i .. first + (k__count_i - 1__count_i)][col: first + 1__count_i .. last])}\n");
+    show(grid__count_i[row: first + 1__count_i .. last][col: first + k__count_i .. first + (k__count_i + n__count_i + 1__count_i)]);
+    rows_of(grid__count_i, 1__count_i);
+    rows_of(cube__count_i[layer: first + 1__count_i], 2__count_i);
+    rows_of(grid__count_i, 4__count_i);
+    show(grid__count_i[row: first + 1__count_i .. last][col: first + n__count_i .. first + (k__count_i + 4__count_i)]);
+    return;
+} end main;
+"#,
+            Vec::new(),
+            "main",
+        ),
+        (
+            "text_view_long",
+            r#"procedure show(line__text[], n__count_i range 0 .. 9__count_i) {
+    write_output("{line__text[first + 2__count_i .. first + (n__count_i + 2__count_i)].used()}\n");
+    return;
+} end show;
+
+procedure main(void) {
+    variable line__text[12__count_i] := "hello";
+    variable none__text[4__count_i] := "";
+    show(line__text, 1__count_i);
+    show(line__text, 5__count_i);
+    show(none__text, 0);
+    show(none__text, 1__count_i);
+    return;
+} end main;
+"#,
+            Vec::new(),
+            "main",
+        ),
+        (
+            "text_view_past",
+            r#"procedure show(line__text[], n__count_i range 0 .. 9__count_i) {
+    write_output("{line__text[first + (n__count_i + 7__count_i) .. last].used()}\n");
+    return;
+} end show;
+
+procedure main(void) {
+    variable line__text[12__count_i] := "hello";
+    variable none__text[4__count_i] := "";
+    show(line__text, 1__count_i);
+    show(line__text, 5__count_i);
+    show(none__text, 0);
+    show(none__text, 1__count_i);
+    return;
+} end main;
+"#,
+            Vec::new(),
+            "main",
+        ),
+        (
+            "text_view_empty",
+            r#"procedure show(line__text[], n__count_i range 0 .. 9__count_i) {
+    write_output("{line__text[first + n__count_i .. last].used()}\n");
+    return;
+} end show;
+
+procedure main(void) {
+    variable line__text[12__count_i] := "hello";
+    variable none__text[4__count_i] := "";
+    show(line__text, 1__count_i);
+    show(line__text, 5__count_i);
+    show(none__text, 0);
+    show(none__text, 1__count_i);
+    return;
+} end main;
+"#,
+            Vec::new(),
+            "main",
+        ),
         (
             "arithmetic",
             r#"procedure main(void) {
@@ -1133,4 +1346,147 @@ fn fuzz_seeds_match_the_vm_on_the_cortex_m4() {
         unsupported.join("\n  ")
     );
     assert!(differs.is_empty(), "{}", differs.join("\n"));
+}
+
+/// The unproven checks of a build, as `--checks none` lists them: each
+/// one's code, position and whether it is a stop.
+fn unproven_of(trace: &crate::native::listing::Trace) -> Vec<(&'static str, u32, u32, bool)> {
+    let (list, _) = crate::native::certify::unproven(trace, &[]);
+    let mut out: Vec<_> = list
+        .iter()
+        .map(|u| (u.code, u.span.line, u.span.col, u.stop))
+        .collect();
+    out.sort();
+    out.dedup();
+    out
+}
+
+/// LN-2009: a proven build of the Cortex-M4 lists the checks x86-64's
+/// lists, for every test program both build: the same codes at the same
+/// positions, since both compile the IR's kept checks (R100).
+#[test]
+fn a_proven_build_lists_the_checks_x86_64_lists() {
+    let mut programs = stage0_programs();
+    programs.extend(own_programs());
+    crate::ranges::allow_unshown_here(true);
+    let (mut compared, mut differ) = (0, Vec::new());
+    for p in &programs {
+        let (program, diags) = front(&p.src, &p.recipes);
+        if diags
+            .iter()
+            .any(|d| d.severity == crate::diag::Severity::Error)
+        {
+            continue;
+        }
+        let files = vec![(FILE.to_string(), p.src.to_string())];
+        let Ok(m4) =
+            super::build_program(&program, &p.entry, files.clone(), &Layout::default_map())
+        else {
+            continue;
+        };
+        let Ok(x86) = crate::native::codegen::build_files_for(
+            &program,
+            &p.entry,
+            files,
+            crate::native::target::Target::WindowsX64,
+        ) else {
+            continue;
+        };
+        compared += 1;
+        let (a, b) = (unproven_of(&m4.trace), unproven_of(&x86.listing.trace));
+        let key = |v: &[(&'static str, u32, u32, bool)]| -> std::collections::BTreeSet<(&'static str, u32, u32)> {
+            v.iter().map(|&(c, l, k, _)| (c, l, k)).collect()
+        };
+        if key(&a) != key(&b) {
+            let only_m4: Vec<_> = key(&a).difference(&key(&b)).copied().collect();
+            let only_x86: Vec<_> = key(&b).difference(&key(&a)).copied().collect();
+            differ.push(format!(
+                "{}: only on the Cortex-M4 {only_m4:?}; only on x86-64 {only_x86:?}\n  Cortex-M4: {a:?}\n  x86-64: {b:?}",
+                p.name
+            ));
+        }
+    }
+    eprintln!("cortex-m4: {compared} programs' unproven checks compared with x86-64's");
+    assert!(compared >= 20, "{compared}");
+    assert!(differ.is_empty(), "{}", differ.join("\n"));
+}
+
+/// LN-2009: `lane build --target cortex-m4 --checks none` writes the
+/// image only when no run-time check is left in its code, and otherwise
+/// lists each one (L0853) and writes nothing.
+#[test]
+fn a_proven_build_is_written_only_when_no_check_is_left() {
+    let dir = scratch("proven");
+    let _ = std::fs::create_dir_all(&dir);
+    let run = |name: &str, src: &str| -> (bool, bool) {
+        let file = dir.join(format!("{name}.lane"));
+        let out = dir.join(format!("{name}.elf"));
+        let _ = std::fs::remove_file(&out);
+        std::fs::write(&file, src).unwrap();
+        let args: Vec<String> = [
+            file.display().to_string(),
+            "--target".into(),
+            "cortex-m4".into(),
+            "--main".into(),
+            "main".into(),
+            "--checks".into(),
+            "none".into(),
+            "-o".into(),
+            out.display().to_string(),
+        ]
+        .into();
+        let code = super::build_command(&args);
+        let ok = format!("{code:?}") == format!("{:?}", std::process::ExitCode::SUCCESS);
+        (ok, out.exists())
+    };
+    let clean = "procedure main(void) {
+    variable total__count_i range 0 .. 100__count_i := 0;
+    start loop_sum if loop_sum.restarts() < 10__count_i {
+        total__count_i := total__count_i + 1__count_i;
+        restart loop_sum;
+    } end loop_sum;
+    write_output(\"{total__count_i}\\n\");
+    return;
+} end main;
+";
+    assert_eq!(run("clean", clean), (true, true));
+    // `n * n` of up to a billion overflows no 64 bits, but the range of
+    // the result isn't shown to fit 0 to 100.
+    let unproven = "function square__count_i(n__count_i range 0 .. 1_000_000_000__count_i) range 0 .. 100__count_i {
+    return n__count_i * n__count_i;
+} end square__count_i;
+procedure main(void) {
+    write_output(\"{square__count_i(3__count_i)}\\n\");
+    return;
+} end main;
+";
+    assert_eq!(run("unproven", unproven), (false, false));
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// Programs of the subset grown in round 2 (LN-2000) are built, not
+/// refused, and match the VM.
+#[test]
+fn round_two_programs_are_built_and_match_the_vm() {
+    if unicorn().is_none() {
+        return;
+    }
+    let wanted = [
+        "text_methods",
+        "text_view_long",
+        "text_view_past",
+        "text_view_empty",
+        "gapped_views",
+        "path_view_index",
+        "path_view_start",
+    ];
+    let programs: Vec<Prog> = own_programs()
+        .into_iter()
+        .filter(|p| wanted.contains(&p.name.as_str()))
+        .collect();
+    assert_eq!(programs.len(), wanted.len());
+    let (same, unsupported, differs) = compare_all(programs);
+    assert!(differs.is_empty(), "{}", differs.join("\n"));
+    assert!(unsupported.is_empty(), "{}", unsupported.join("\n"));
+    assert_eq!(same, wanted.len());
 }

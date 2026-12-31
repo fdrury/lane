@@ -5259,7 +5259,8 @@ loop bounds to such tools instead).
 
   WebAssembly is a target too, `wasi-wasm32` in stage 0: `lane build
   --target wasi-wasm32` writes a module for WASI preview 1 that runs
-  under wasmtime and in a browser (13.13). FPGA logic is a target by
+  under wasmtime and in a browser, `lane run --target wasi-wasm32` runs
+  it, and a bakery `target` block can name it (13.13). FPGA logic is a target by
   direct synthesis: `lane fpga` writes Verilog for a pure function,
   straight from the IR (13.12, LN-890).
 - Self-hosting: Stage 1 is written in Lane and compiled by stage 0.
@@ -5528,6 +5529,14 @@ for the owner (LN-833).
   a recursive cycle counted at its stated depth (6.1b). The main
   procedure's locals are not on the stack: nothing calls it (L0640), so
   they are static memory (LN-1125, 7.5).
+  A WebAssembly target names `system: "wasi-wasm32",` (LN-2031): the
+  program is checked as for the machine running the compiler,
+  `memory__mebibytes` bounds the module's memory (L1461), and
+  `stack__kibibytes` is the call stack the engine gives the module
+  (512 by default, wasmtime's own), which the compiler's bound of the
+  module's deepest stack must fit (L1460, LN-2034). `lane build --target
+  web` and `lane run --target web` build the module for such a block,
+  and `lane run` runs it under a WASI engine with that stack (13.13).
   A target for a chip names its target file instead, `chip:
   "chips/demo_mcu.target",` (a path from the root), and needs no
   `system`; a program names the target it runs on, `target: brake_ecu,`
@@ -6396,7 +6405,9 @@ Zephyr-in-VS-Code configuration. Proposed principles:
 - **The bakery records the target with an explanatory comment**, written
   by `lane new`'s guided setup, so a project is self-describing. Stage 0
   reads `target` blocks (13.2): `--target server` picks one by name, and
-  `--target linux-x86-64` a system with its defaults.
+  `--target linux-x86-64` a system with its defaults; a block with
+  `system: "wasi-wasm32",` is "a web browser or a WASI host", and
+  `lane run --target` runs its module under an installed engine (13.13).
 - **Build, Run, Upload** are single commands (and buttons in the VS Code
   extension, with a status-bar target picker). Upload flashes boards
   directly over common debug probes later.
@@ -7433,7 +7444,9 @@ hello.wasm` runs it, and so does a browser with a small WASI shim.
   yet is refused whole (L1320), never compiled wrong. The tests run each
   program on the VM and under wasmtime, and compare: their own
   programs, the shared stage 0 programs, bounded recursion, the
-  showcases, and 300 seeds of the random-program generator.
+  showcases, and 300 seeds of the random-program generator; and the
+  fuzz oracle (`src/fuzz/oracle.rs`) runs every random program under
+  wasmtime beside the VM and the native targets (LN-2400).
 - **From the IR**, as native code: the same instructions, the same
   checks kept or left out (R100). WebAssembly has no jumps, so the IR's
   jumps become nested `block`s and `loop`s by Ramsey's method ("Beyond
@@ -7463,8 +7476,32 @@ hello.wasm` runs it, and so does a browser with a small WASI shim.
   collector; Zig's `wasm32-wasi` uses an allocator the program passes.
 - **Recursion** (R5) uses WebAssembly's own call stack for scalars, and
   checks each cycle's depth and measures as the VM does. A routine that
-  recurses can't yet hold an object of its own (LN-2033), and the
-  engine's stack isn't sized from the program (LN-2034).
+  recurses can't yet hold an object of its own (LN-2033).
+- **The call stack** is the engine's, so a module can't reserve it. The
+  compiler bounds the deepest stack the module can use, from every
+  routine's values, every call, and each cycle's stated depth, by a
+  stated frame model (`src/wasm/stack.rs`: 64 bytes a frame and 16 a
+  value, with room for 16 operands, plus 8 KiB for the runtime and a
+  WASI call), writes the bound into the module (a `lane.stack` custom
+  section), and refuses a module whose bound passes the stack the
+  target gives (L1460): `stack__kibibytes` of its bakery block, or
+  wasmtime's default 512 KiB (LN-2034, LN-2401). `lane run --target`
+  gives the engine that stack. Compared: Clang, Rust and Emscripten
+  size only their shadow stacks in linear memory (`-z stack-size`,
+  `STACK_SIZE`) and leave the engine's stack to the engine, where deep
+  recursion traps; Lane's recursion is bounded (R5), so its bound can be
+  checked before the module runs.
+- **Targets** (LN-2031): `--target wasi-wasm32`, or a bakery `target`
+  block with `system: "wasi-wasm32",` (13.2), which gives the engine's
+  stack and the memory (L1461). `lane run --target wasi-wasm32` builds
+  the module and runs it under a WASI engine with the program's folder
+  as its own: `LANE_WASM_RUNNER` if set, else the `wasmtime` command,
+  else Python's wasmtime bindings running the runner `lane` carries
+  (`tools/wasm/run_wasi.py`). Lane carries no engine: the compiler has
+  no dependencies (R52), and wasmtime is what the module is built for
+  (LN-2402). Compared: `cargo run --target wasm32-wasip1` runs a module
+  through a runner named in `.cargo/config.toml`; Zig's `zig build run`
+  uses wasmtime when `-fwasmtime` says so.
 - **Waiting on the owner**, built as the first option meanwhile: the
   target's name (LN-2030), nullable scalars as two values (LN-2032),
   objects in routines that recurse (LN-2033), 128-bit numbers in memory
@@ -7507,8 +7544,11 @@ hello.wasm` runs it, and so does a browser with a small WASI shim.
   header.
 - **Not built yet** (LN-2035): fractions, conversions of 128-bit
   numbers, module-level nullable objects, some formats, sets with an
-  order of their own, arrays of text, arguments and standard input, and a bakery `target`
-  block for the target (LN-2031).
+  order of their own, arrays of text, arguments and standard input,
+  `{ all := ... }` and views of arrays whose size is known only when
+  running, and arrays of nullable values. A proven build (`--checks
+  none`) lists each check left in the module, as natively, and writes
+  it only when none is left (LN-2403).
 
 ---
 

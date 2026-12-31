@@ -1,11 +1,13 @@
 """Run a WebAssembly module that `lane build --target wasi-wasm32` wrote,
 under wasmtime's WASI preview 1, as a native executable runs.
 
-    py -3 tools/wasm/run_wasi.py program.wasm [arguments...]
+    py -3 tools/wasm/run_wasi.py [--dir <folder>] [--stack <bytes>] program.wasm [arguments...]
 
-The module's folder is the current folder (preopened as `.`), standard
-input, output and error are the process's own, and the exit status is the
-program's. wasmtime validates the whole module when it compiles it, so a
+The module's folder (or `--dir`'s) is the current folder (preopened as
+`.`), standard input, output and error are the process's own, and the
+exit status is the program's. `--stack` is the most call stack the
+module may use (wasmtime's `max_wasm_stack`; `lane run --target` passes
+the target's, LN-2034). wasmtime validates the whole module when it compiles it, so a
 module that isn't valid WebAssembly fails here (exit status 125, with
 wasmtime's reason), never runs wrongly.
 
@@ -27,7 +29,7 @@ import os
 import sys
 
 
-def run(wasmtime, engine, linker, path, args, files=None, timeout=None):
+def run(wasmtime, engine, linker, path, args, files=None, timeout=None, folder=None):
     """Run one module; its exit status."""
 
     def log(text):
@@ -59,7 +61,8 @@ def run(wasmtime, engine, linker, path, args, files=None, timeout=None):
     else:
         wasi.stdout_file = files[0]
         wasi.stderr_file = files[1]
-    folder = os.path.dirname(os.path.abspath(path))
+    if folder is None:
+        folder = os.path.dirname(os.path.abspath(path))
     wasi.preopen_dir(folder, ".")
     store.set_wasi(wasi)
     instance = linker.instantiate(store, module)
@@ -93,8 +96,22 @@ def main(argv):
         )
         return 127
     batch = argv[1] == "--batch"
+    folder = None
+    stack = None
+    rest = argv[1:]
+    while not batch and len(rest) >= 2 and rest[0] in ("--dir", "--stack"):
+        if rest[0] == "--dir":
+            folder = rest[1]
+        else:
+            stack = int(rest[1])
+        rest = rest[2:]
+    if not batch and not rest:
+        print("usage: run_wasi.py [--dir <folder>] [--stack <bytes>] <module.wasm> [arguments...]", file=sys.stderr)
+        return 64
     config = wasmtime.Config()
     config.epoch_interruption = batch
+    if stack is not None:
+        config.max_wasm_stack = stack
     engine = wasmtime.Engine(config)
     linker = wasmtime.Linker(engine)
     linker.define_wasi()
@@ -118,7 +135,7 @@ def main(argv):
                 with open(path + ".status", "w", encoding="utf-8") as f:
                     f.write(str(status))
         return 0
-    return run(wasmtime, engine, linker, argv[1], argv[2:])
+    return run(wasmtime, engine, linker, rest[0], rest[1:], folder=folder)
 
 
 if __name__ == "__main__":

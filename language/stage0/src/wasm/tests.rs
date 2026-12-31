@@ -1418,3 +1418,239 @@ fn one_kept_program_agrees_with_the_vm() {
     compare(vec![c], &mut tally);
     finish(tally, "wasm, one kept program");
 }
+
+/// A folder holding `program.lane` and a bakery with `bakery`'s blocks.
+fn project(name: &str, program: &str, bakery: &str) -> Dir {
+    let dir = Dir::new(name);
+    std::fs::write(dir.0.join("program.lane"), program).unwrap();
+    std::fs::write(dir.0.join(crate::project::BAKERY), bakery).unwrap();
+    dir
+}
+
+fn status(code: std::process::ExitCode) -> String {
+    format!("{code:?}")
+}
+
+/// LN-2031: a bakery `target` block whose `system` is `wasi-wasm32` is
+/// the WebAssembly target: `lane build --target web` writes a module, with
+/// its stack bound in a `lane.stack` section (LN-2034), and `lane run
+/// --target web` runs it.
+#[test]
+fn a_bakery_target_block_builds_and_runs_webassembly() {
+    let dir = project(
+        "target-block",
+        &crate::tests_recursion::factorial("30", 5),
+        "target web {\n    system: \"wasi-wasm32\",\n    stack__kibibytes: 256,\n}\n",
+    );
+    let file = dir.0.join("program.lane").display().to_string();
+    let out = dir.0.join("web.wasm");
+    assert!(super::is_target(&file, "web"));
+    assert!(super::is_target(&file, "wasi-wasm32"));
+    assert!(!super::is_target(&file, "pc"));
+    let args: Vec<String> = [
+        file.as_str(),
+        "--main",
+        "main",
+        "--target",
+        "web",
+        "-o",
+        &out.display().to_string(),
+    ]
+    .iter()
+    .map(|s| s.to_string())
+    .collect();
+    assert!(super::wanted(&args));
+    assert_eq!(
+        status(super::build_command(&args)),
+        status(std::process::ExitCode::SUCCESS)
+    );
+    let module = std::fs::read(&out).unwrap();
+    let text = String::from_utf8_lossy(&module);
+    assert!(text.contains("lane.stack"), "no stack section");
+    assert!(text.contains("deepest call stack: "), "no stack bound");
+    // The block's stack and memory are the target's.
+    let source = std::fs::read_to_string(&file).unwrap();
+    let options = crate::project::Options {
+        target: Some("web".into()),
+        proven: false,
+    };
+    let loaded = crate::project::load_with(Path::new(&file), &source, &options).unwrap();
+    assert!(loaded.target.wasm);
+    assert_eq!(loaded.target.stack_kibibytes, 256);
+    if python().is_some() {
+        // The engine (here Python's wasmtime, through the runner `lane`
+        // carries) runs it with the program's folder as its own.
+        let code = super::run::run_command(&file, Some("main"), "web", &[]);
+        assert_eq!(status(code), status(std::process::ExitCode::SUCCESS));
+    }
+}
+
+/// LN-2034: a recursion whose stated depth needs more call stack than the
+/// target gives is refused (L1460), and builds for a target giving
+/// enough.
+#[test]
+fn a_call_stack_larger_than_the_target_gives_is_refused() {
+    let program = crate::tests_recursion::factorial("100_000", 5);
+    let (checked, diags) = crate::front_end_formats(&program, &[], &[]);
+    assert!(!diags.iter().any(|d| d.severity == Severity::Error));
+    let built = super::build_full(&checked, "main", Vec::new()).unwrap();
+    assert!(built.stack.calls > 100_000, "{:?}", built.stack);
+    assert!(built.stack.bytes > 100_000 * super::stack::frame(1));
+    let small = crate::project::Selected {
+        name: "wasi-wasm32".into(),
+        system: crate::native::target::Target::host(),
+        memory_mebibytes: 1024,
+        stack_kibibytes: super::DEFAULT_STACK_KIBIBYTES,
+        at: None,
+        wasm: true,
+    };
+    let d = super::fits(&built, &small).unwrap_err();
+    assert_eq!(d.code, "L1460");
+    assert!(d.message.contains("512 KiB"), "{}", d.message);
+    let big = crate::project::Selected {
+        stack_kibibytes: 1024 * 1024,
+        ..small.clone()
+    };
+    assert!(super::fits(&built, &big).is_ok());
+    let tight = crate::project::Selected {
+        memory_mebibytes: 1,
+        stack_kibibytes: 1024 * 1024,
+        ..small
+    };
+    // The module's memory: the scratch words, the 64 KiB output buffer,
+    // the data: more than nothing, less than 1 MiB here.
+    assert!(super::fits(&built, &tight).is_ok());
+    // Through the command, with no block: wasmtime's default stack.
+    let dir = project("deep", &program, "");
+    let file = dir.0.join("program.lane").display().to_string();
+    let args: Vec<String> = [&file, "--main", "main", "--target", "wasi-wasm32"]
+        .iter()
+        .map(|s| s.to_string())
+        .collect();
+    assert_eq!(
+        status(super::build_command(&args)),
+        status(std::process::ExitCode::from(crate::diag::exit::COMPILE))
+    );
+}
+
+/// The unproven checks of a trace, as `--checks none` lists them: each
+/// one's code and position.
+fn unproven_of(
+    trace: &crate::native::listing::Trace,
+) -> std::collections::BTreeSet<(&'static str, u32, u32)> {
+    let (list, _) = crate::native::certify::unproven(trace, &[]);
+    list.iter()
+        .map(|u| (u.code, u.span.line, u.span.col))
+        .collect()
+}
+
+/// LN-2403: a proven build of a module lists every check x86-64's lists,
+/// for every program both build, at the same positions, since both
+/// compile the IR's kept checks (R100): it never claims fewer. It may
+/// list more: a store of text or an array whose lengths are known when
+/// compiling keeps its fit check (L1011) in WebAssembly, where x86-64
+/// leaves it out (LN-2404); those are counted, and must be L1011.
+#[test]
+fn a_proven_build_lists_the_checks_x86_64_lists() {
+    use crate::tests as t;
+    let mut programs: Vec<(&str, &str)> = OWN.to_vec();
+    programs.extend([
+        ("contexts_guards_and_calls", t::CONTEXTS_GUARDS_AND_CALLS),
+        ("check_bounds", t::CHECK_BOUNDS),
+        ("check_divide", t::CHECK_DIVIDE),
+        ("check_zero", t::CHECK_ZERO),
+        ("check_ordered", t::CHECK_ORDERED),
+        ("if_and_while", t::IF_AND_WHILE),
+        ("increments", t::INCREMENTS),
+        ("compound_assignment", t::COMPOUND_ASSIGNMENT),
+        ("bit_patterns", t::BIT_PATTERNS),
+        ("bits_shift", t::BITS_SHIFT),
+        ("array_results", t::ARRAY_RESULTS),
+        ("array_copy", t::ARRAY_COPY),
+        ("for_each_and_restarts", t::FOR_EACH_AND_RESTARTS),
+        ("module_init_calls", t::MODULE_INIT_CALLS),
+        ("pure_methods", t::PURE_METHODS),
+        ("last_and_guards", t::LAST_AND_GUARDS),
+    ]);
+    let (mut compared, mut differ, mut extra) = (0, Vec::new(), 0);
+    for (name, src) in programs {
+        let (program, diags) = crate::front_end_formats(src, &[], &crate::tests::exact_format());
+        if diags.iter().any(|d| d.severity == Severity::Error) {
+            continue;
+        }
+        let files = vec![("program.lane".to_string(), src.to_string())];
+        let Ok(w) = super::build_full(&program, "main", files.clone()) else {
+            continue;
+        };
+        let Ok(x86) = crate::native::codegen::build_files_for(
+            &program,
+            "main",
+            files,
+            crate::native::target::Target::WindowsX64,
+        ) else {
+            continue;
+        };
+        compared += 1;
+        let (a, b) = (unproven_of(&w.trace), unproven_of(&x86.listing.trace));
+        let only_wasm: Vec<_> = a.difference(&b).collect();
+        let only_x86: Vec<_> = b.difference(&a).collect();
+        extra += only_wasm.len();
+        if !only_x86.is_empty() || only_wasm.iter().any(|c| c.0 != "L1011") {
+            differ.push(format!(
+                "{name}: only in WebAssembly {only_wasm:?}; only on x86-64 {only_x86:?}"
+            ));
+        }
+    }
+    eprintln!("wasm: {compared} programs' unproven checks compared with x86-64's; {extra} fit checks (L1011) kept only in WebAssembly (LN-2404)");
+    assert!(compared >= 10, "{compared}");
+    assert!(differ.is_empty(), "{}", differ.join("\n"));
+}
+
+/// LN-2403: `lane build --target wasi-wasm32 --checks none` writes the
+/// module only when no run-time check is left in its code.
+#[test]
+fn a_proven_module_is_written_only_when_no_check_is_left() {
+    let dir = Dir::new("proven");
+    let run = |name: &str, src: &str| -> (bool, bool) {
+        let file = dir.0.join(format!("{name}.lane"));
+        let out = dir.0.join(format!("{name}.wasm"));
+        std::fs::write(&file, src).unwrap();
+        let args: Vec<String> = [
+            file.display().to_string(),
+            "--target".into(),
+            super::TARGET.into(),
+            "--main".into(),
+            "main".into(),
+            "--checks".into(),
+            "none".into(),
+            "-o".into(),
+            out.display().to_string(),
+        ]
+        .into();
+        let code = super::build_command(&args);
+        (
+            status(code) == status(std::process::ExitCode::SUCCESS),
+            out.exists(),
+        )
+    };
+    let clean = "procedure main(void) {
+    variable total__count_i range 0 .. 100__count_i := 0;
+    start loop_sum if loop_sum.restarts() < 10__count_i {
+        total__count_i := total__count_i + 1__count_i;
+        restart loop_sum;
+    } end loop_sum;
+    write_output(\"{total__count_i}\\n\");
+    return;
+} end main;
+";
+    assert_eq!(run("clean", clean), (true, true));
+    let unproven = "function square__count_i(n__count_i range 0 .. 1_000_000_000__count_i) range 0 .. 100__count_i {
+    return n__count_i * n__count_i;
+} end square__count_i;
+procedure main(void) {
+    write_output(\"{square__count_i(3__count_i)}\\n\");
+    return;
+} end main;
+";
+    assert_eq!(run("unproven", unproven), (false, false));
+}

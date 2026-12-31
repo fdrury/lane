@@ -83,6 +83,8 @@ pub struct Module {
     data: Vec<(u32, Vec<u8>)>,
     pub pages: u32,
     names: Vec<(u32, String)>,
+    /// Custom sections of our own, after the names: a name and its bytes.
+    pub custom: Vec<(String, Vec<u8>)>,
 }
 
 impl Module {
@@ -289,6 +291,12 @@ impl Module {
         uleb(&mut b, funcs.len() as u64);
         b.extend_from_slice(&funcs);
         section(&mut out, 0, b);
+        for (n, bytes) in &self.custom {
+            let mut b = Vec::new();
+            name(&mut b, n);
+            b.extend_from_slice(bytes);
+            section(&mut out, 0, b);
+        }
         out
     }
 }

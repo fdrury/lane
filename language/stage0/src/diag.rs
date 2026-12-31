@@ -5376,6 +5376,31 @@ pub const EXPLANATIONS: &[(&str, &str, &str)] = &[
       fault of the compiler: please report it. `lane run` and the native targets still \
       run the program.",
     ),
+    (
+        "L1460",
+        "A WebAssembly module's call stack is larger than its target gives",
+        "WebAssembly's call stack belongs to the engine that runs the module, so the \
+      module can't reserve it. The compiler bounds the deepest stack the program can use, \
+      from its calls and each recursion's stated depth (R5), by a stated model of a \
+      frame (language/stage0/src/wasm/stack.rs), and writes it into the module (the \
+      `lane.stack` section). The target says how much stack the engine gives: \
+      `stack__kibibytes` in a bakery `target` block whose `system` is `wasi-wasm32`, or \
+      wasmtime's default, 512 KiB, for `--target wasi-wasm32`. A bound larger than that \
+      could run out mid-run, which the engine reports as a trap rather than a Lane \
+      error, so the module isn't built. Lower a recursion's depth, keep fewer values in \
+      the deepest routines, or give the target a larger `stack__kibibytes` and run the \
+      module with that stack (`lane run --target` does; wasmtime takes \
+      `-W max-wasm-stack=<bytes>`) (LN-2034).",
+    ),
+    (
+        "L1461",
+        "A WebAssembly module's memory is larger than its target gives",
+        "A WebAssembly module's memory is laid out when compiling: the runtime's scratch \
+      words, the output buffer, and every array, text and record the program holds \
+      (R5). The target's `memory__mebibytes` (in a bakery `target` block whose `system` \
+      is `wasi-wasm32`) says how much the host gives; a module that needs more isn't \
+      built. Hold smaller arrays, or give the target more memory (LN-2031).",
+    ),
 ];
 
 /// A code written another way, `311` or `L311`, as `L0311` (LN-1498).

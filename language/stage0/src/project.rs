@@ -359,6 +359,9 @@ pub struct Selected {
     pub stack_kibibytes: u64,
     /// Its block's name in the bakery, and the bakery's file.
     pub at: Option<(Span, String)>,
+    /// A WebAssembly module for WASI (`wasi-wasm32`, LN-2031): checked
+    /// as for `system`, the machine running the compiler.
+    pub wasm: bool,
 }
 
 impl Selected {
@@ -369,6 +372,18 @@ impl Selected {
             memory_mebibytes: crate::limits::DEFAULT_MEMORY_MEBIBYTES,
             stack_kibibytes: crate::limits::DEFAULT_STACK_KIBIBYTES,
             at: None,
+            wasm: false,
+        }
+    }
+
+    /// `--target wasi-wasm32` with no block of that name: the module may
+    /// use the engine's default call stack (LN-2034).
+    fn wasm_defaults() -> Selected {
+        Selected {
+            name: crate::wasm::TARGET.to_string(),
+            stack_kibibytes: crate::wasm::DEFAULT_STACK_KIBIBYTES,
+            wasm: true,
+            ..Selected::defaults(Target::host())
         }
     }
 
@@ -379,6 +394,7 @@ impl Selected {
             memory_mebibytes: block.memory_mebibytes,
             stack_kibibytes: block.stack_kibibytes,
             at: Some((block.name.span, file.to_string())),
+            wasm: block.wasm,
         }
     }
 }
@@ -1163,6 +1179,11 @@ impl Loader<'_> {
             .iter()
             .find(|t| t.name.value == name.to_ascii_lowercase())
         {
+            // A WebAssembly target is checked as for the machine running
+            // the compiler (LN-2031).
+            if t.wasm {
+                return Ok(Selected::of(t, Target::host(), file));
+            }
             // A target with a timing model and no system is analysed by
             // `lane timing`, never built for (LN-511).
             let Some(system) = t.system else {
@@ -1175,6 +1196,9 @@ impl Loader<'_> {
         }
         if let Some(system) = Target::parse(name) {
             return Ok(Selected::defaults(system));
+        }
+        if name.eq_ignore_ascii_case(crate::wasm::TARGET) {
+            return Ok(Selected::wasm_defaults());
         }
         let mut names: Vec<String> = blocks
             .iter()
