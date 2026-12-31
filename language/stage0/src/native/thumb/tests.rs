@@ -524,6 +524,62 @@ procedure main(void) {
             "main",
         ),
         (
+            "equality",
+            r#"constant A__CAR := car {
+    front__wheel_state := wheel_state {
+        speed__count_i := 3__count_i,
+        slip__count_i := 0,
+        brake__flag := false,
+    },
+    history__count_i := {
+        1__count_i,
+        2__count_i,
+        3__count_i,
+    },
+    name__text := "abc",
+    best__count_i_n := null,
+};
+
+procedure show(f__flag) {
+    start context_yes if f__flag {
+        write_output("yes ");
+        leave context_yes;
+    } end context_yes;
+    start context_no if not f__flag {
+        write_output("no ");
+        leave context_no;
+    } end context_no;
+    return;
+} end show;
+
+procedure main(void) {
+    variable b__car := A__CAR;
+    variable t__text[10__count_i] := "abc";
+    show(b__car == A__CAR);
+    b__car.name__text := "abd";
+    show(b__car == A__CAR);
+    b__car.name__text := "abc";
+    b__car.best__count_i_n := 4__count_i;
+    show(b__car != A__CAR);
+    b__car.best__count_i_n := null;
+    b__car.front__wheel_state.brake__flag := true;
+    show(b__car == A__CAR);
+    b__car.front__wheel_state.brake__flag := false;
+    show(b__car == A__CAR);
+    b__car.history__count_i[last] := 9__count_i;
+    show(b__car == A__CAR);
+    show(t__text == "abc");
+    show(t__text != "ab");
+    show(t__text == "abd");
+    show(b__car.name__text == t__text);
+    write_output("\n");
+    return;
+} end main;
+"#,
+            crate::tests::types(),
+            "main",
+        ),
+        (
             "conversions",
             r#"function down__minutes_i(t__seconds_i range -1_000__seconds_i .. 1_000__seconds_i) range -20__minutes_i .. 20__minutes_i {
     return t__seconds_i.round_toward_negative();
@@ -629,7 +685,10 @@ fn programs_match_the_vm_on_the_cortex_m4() {
 /// instruction a line: `mnemonic operands`.
 fn disassemble(code: &[u8]) -> Option<Vec<String>> {
     let py = capstone()?;
-    let dir = scratch("capstone");
+    // A folder of each call's own: tests disassemble in parallel.
+    static CALLS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+    let call = CALLS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let dir = scratch(&format!("capstone-{call}"));
     let bin = dir.join("code.bin");
     std::fs::write(&bin, code).unwrap();
     let script = "import sys, capstone\n\

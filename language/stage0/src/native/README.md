@@ -102,7 +102,9 @@ Thumb-2). `--target <name>` also takes a bakery `target` block whose
 `chip` is a target file with `core: "cortex-m4"` (or `"cortex-m4f"`);
 any other core is L1302 (LN-2002). The image goes next to the `.lane`
 file as `.elf` by default, and the build line gives its sizes and the
-memory it uses.
+memory it uses. `--checks all` keeps every run-time check, and a range
+check the ranges proved stays out of the code, as on x86-64;
+`--checks none` (a proven build) is refused for now (LN-2009).
 
 It is a separate code generator over the same IR, smaller than the
 x86-64 one: one template per IR instruction, each value kept in a frame
@@ -193,7 +195,12 @@ view's length (L1011 when the lengths differ) or fills every element.
 A view whose elements aren't next to each other, and a checked range
 over an array parameter, are refused. A whole row is stored as an
 array of the remaining dimensions; an array of records or texts is
-filled by copying the value into each element.
+filled by copying the value into each element. `==` and `!=` on two
+records of one type, two texts, or two arrays of one layout compare as
+`operators::equal` does: field by field through `lane_memeq`, a text by
+its characters in use, a nullable field null on both sides or present
+and equal. A nullable value's range check runs only when it is
+present, and a character passed for a text parameter is a text of one.
 
 **Calls.** AAPCS for scalars: each one (a whole number, flag,
 character, choice or bit pattern) is a double word, in an even register

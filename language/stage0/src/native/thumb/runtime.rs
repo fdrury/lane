@@ -65,6 +65,7 @@ pub struct Rt {
     pub sdivmod64: Label,
     pub mul64: Label,
     pub copy: Label,
+    pub memeq: Label,
     pub fail: Label,
     pub exit: Label,
     pub fault: Label,
@@ -139,6 +140,7 @@ impl Rt {
             sdivmod64: a.new_label(),
             mul64: a.new_label(),
             copy: a.new_label(),
+            memeq: a.new_label(),
             fail: a.new_label(),
             exit: a.new_label(),
             fault: a.new_label(),
@@ -220,6 +222,29 @@ impl Rt {
 
         // copy(r0 = destination, r1 = source, r2 = bytes): words while
         // all three are multiples of 4, then bytes.
+        // memeq(r0, r1, r2 = bytes) -> r0 = 1 when the bytes are the
+        // same, else 0: a byte at a time (only r0 to r3 and r12 change).
+        a.bind(self.memeq);
+        a.name_label(self.memeq, "lane_memeq");
+        let (eq_top, eq_yes, eq_no) = (a.new_label(), a.new_label(), a.new_label());
+        a.bind(eq_top);
+        a.cmp_imm(R2, 0);
+        a.bcond(Cond::Eq, eq_yes);
+        a.mem(true, Size::B, R3, R0, 0);
+        a.mem(true, Size::B, R12, R1, 0);
+        a.cmp(R3, R12);
+        a.bcond(Cond::Ne, eq_no);
+        a.addw(R0, R0, 1);
+        a.addw(R1, R1, 1);
+        a.subw(R2, R2, 1);
+        a.b(eq_top);
+        a.bind(eq_yes);
+        a.movw(R0, 1);
+        a.bx(LR);
+        a.bind(eq_no);
+        a.movw(R0, 0);
+        a.bx(LR);
+
         a.bind(self.copy);
         a.name_label(self.copy, "lane_copy");
         let (bytes, words, done) = (a.new_label(), a.new_label(), a.new_label());

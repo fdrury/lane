@@ -360,7 +360,7 @@ pub fn is_target(file: &str, name: &str) -> bool {
 /// Cortex-M4.
 pub fn build_command(args: &[String]) -> ExitCode {
     let usage = || {
-        eprintln!("usage: lane build <file.lane> --target cortex-m4|<target> [--main <procedure>] [-o out]");
+        eprintln!("usage: lane build <file.lane> --target cortex-m4|<target> [--main <procedure>] [-o out] [--checks needed|all]");
         ExitCode::from(crate::diag::exit::USAGE)
     };
     let Some(file) = args.first() else {
@@ -369,12 +369,30 @@ pub fn build_command(args: &[String]) -> ExitCode {
     let (mut entry, mut output, mut target) = (None, None, None);
     let mut k = 1;
     while k < args.len() {
+        // `--checks needed|all` (LN-1334): `all` keeps every check, as
+        // the x86-64 back end does; a proven build isn't built here yet.
+        match crate::checks_option::read(args, k) {
+            Some(Ok(checks)) if checks.proven() => {
+                eprintln!("`--checks none`: the cortex-m4 target doesn't make a proven build yet; it takes `--checks needed` or `--checks all` (LN-2009)");
+                return ExitCode::from(crate::diag::exit::USAGE);
+            }
+            Some(Ok(checks)) => {
+                checks.apply();
+                k += 2;
+                continue;
+            }
+            Some(Err(message)) => {
+                eprintln!("{message}");
+                return ExitCode::from(crate::diag::exit::USAGE);
+            }
+            None => {}
+        }
         match (args[k].as_str(), args.get(k + 1)) {
             ("--main", Some(e)) => entry = Some(e.clone()),
             ("-o", Some(o)) => output = Some(std::path::PathBuf::from(o)),
             ("--target", Some(t)) => target = Some(t.clone()),
             (flag, _) => {
-                eprintln!("`{flag}`: the cortex-m4 target takes `--main`, `-o` and `--target` only (LN-2000)");
+                eprintln!("`{flag}`: the cortex-m4 target takes `--main`, `-o`, `--target` and `--checks needed|all` only (LN-2000)");
                 return usage();
             }
         }

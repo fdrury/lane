@@ -1801,17 +1801,48 @@ impl<'a> Gen<'a> {
                 self.f.stack.push(V::Holes(id, values));
             }
             Op::RangeCheck(id) => {
-                let (low, high, dest, _, den) = self.ir.ranges[id as usize].clone();
-                let (v, d) = self.pop();
-                let sc = Self::sc_of_v(&v).unwrap_or(Sc::I64);
-                self.load(&v, d, R0, R1, span)?;
-                if self.kept(at, "L1020") {
-                    if den == 1 || den > 1 << 59 {
-                        return Err(unsupported(span, "a fixed-point range check at this delta"));
-                    }
-                    self.range_check(low, high, &dest, den, span);
+                let (low, high, dest, audit, den) = self.ir.ranges[id as usize].clone();
+                if audit.is_some() {
+                    // `--checks all`: a check the ranges proved stays out
+                    // of native code, as on x86-64 (the VM audits it).
+                    self.asked.borrow_mut().insert("L1020".to_string());
+                    return Ok(at + 1);
                 }
-                self.push_r0(sc);
+                let (v, d) = self.pop();
+                if den == 1 || den > 1 << 59 {
+                    return Err(unsupported(span, "a fixed-point range check at this delta"));
+                }
+                match &v {
+                    // `null` passes (`operators::range_check`).
+                    V::Null => {
+                        self.asked.borrow_mut().insert("L1020".to_string());
+                        self.f.stack.push(v);
+                    }
+                    // A nullable value: checked when present, and still
+                    // nullable after.
+                    V::Agg(p, Lay::Null(inner)) if matches!(**inner, Lay::Sc(_)) => {
+                        if self.kept(at, "L1020") {
+                            let skip = self.a.new_label();
+                            self.addr(R12, *p, 0);
+                            self.a
+                                .mem(true, Size::B, R0, R12, presence_at(inner) as i64);
+                            self.a.cmp_imm(R0, 0);
+                            self.a.bcond(Cond::Eq, skip);
+                            self.load(&v, d, R0, R1, span)?;
+                            self.range_check(low, high, &dest, den, span);
+                            self.a.bind(skip);
+                        }
+                        self.f.stack.push(v);
+                    }
+                    _ => {
+                        let sc = Self::sc_of_v(&v).unwrap_or(Sc::I64);
+                        self.load(&v, d, R0, R1, span)?;
+                        if self.kept(at, "L1020") {
+                            self.range_check(low, high, &dest, den, span);
+                        }
+                        self.push_r0(sc);
+                    }
+                }
             }
             Op::CounterReset(c, t) => {
                 let loc = self.local(c, span)?;
@@ -2755,6 +2786,92 @@ impl<'a> Gen<'a> {
         )
     }
 
+    /// `==` or `!=` on two records of one type, two texts, or two arrays
+    /// of one layout (`operators::equal`): field by field, text by its
+    /// characters in use (LN-233), a nullable field null on both sides or
+    /// present and equal. The flag is pushed.
+    fn equal_whole(&mut self, eq: bool, l: &V, r: &V, span: Span) -> G<()> {
+        let lay_of = |v: &V| match v {
+            V::Agg(_, lay) => Some(lay.clone()),
+            V::Str(..) | V::DynText(_) => Some(Lay::Text(0)),
+            _ => None,
+        };
+        let (Some(ll), Some(rl)) = (lay_of(l), lay_of(r)) else {
+            return Err(unsupported(span, "comparing these values"));
+        };
+        let same = match (&ll, &rl) {
+            (Lay::Text(_), Lay::Text(_)) => true,
+            (Lay::Rec(a), Lay::Rec(b)) => a.name == b.name,
+            (Lay::Arr(..), Lay::Arr(..)) => ll == rl,
+            _ => false,
+        };
+        let mut steps = Vec::new();
+        if !same || !eq_plan(&ll, 0, &mut steps) {
+            return Err(unsupported(span, "comparing these values"));
+        }
+        for (v, reg) in [(l, R4), (r, R5)] {
+            match v {
+                V::Agg(p, _) => self.addr(reg, *p, 0),
+                V::Str(s, _) => self.a.data_address(reg, *s, 0),
+                V::DynText(w) => self.a.ldr(reg, FP, *w as i64),
+                _ => unreachable!("checked above"),
+            }
+        }
+        let (fail, done) = (self.a.new_label(), self.a.new_label());
+        self.emit_eq_steps(&steps, fail);
+        self.a.movw(R0, eq as u16);
+        self.a.b(done);
+        self.a.bind(fail);
+        self.a.movw(R0, !eq as u16);
+        self.a.bind(done);
+        self.a.movw(R1, 0);
+        self.push_r0(Sc::Flag);
+        Ok(())
+    }
+
+    /// The comparisons of `eq_plan`, on the values at r4 and r5: a
+    /// difference jumps to `fail`.
+    fn emit_eq_steps(&mut self, steps: &[EqStep], fail: Label) {
+        for st in steps {
+            match st {
+                EqStep::Bytes(off, n) => {
+                    self.a.add_const(R0, R4, *off as i64);
+                    self.a.add_const(R1, R5, *off as i64);
+                    self.a.mov32(R2, *n as u32);
+                    self.a.bl(self.rt.memeq);
+                    self.a.cmp_imm(R0, 0);
+                    self.a.bcond(Cond::Eq, fail);
+                }
+                EqStep::Text(off) => {
+                    self.a.add_const(R0, R4, *off as i64);
+                    self.a.add_const(R1, R5, *off as i64);
+                    self.a.ldr(R2, R0, 0);
+                    self.a.ldr(R3, R1, 0);
+                    self.a.cmp(R2, R3);
+                    self.a.bcond(Cond::Ne, fail);
+                    self.a.addw(R0, R0, 8);
+                    self.a.addw(R1, R1, 8);
+                    self.a.bl(self.rt.memeq);
+                    self.a.cmp_imm(R0, 0);
+                    self.a.bcond(Cond::Eq, fail);
+                }
+                EqStep::Null(poff, inner) => {
+                    let skip = self.a.new_label();
+                    self.a.add_const(R0, R4, *poff as i64);
+                    self.a.add_const(R1, R5, *poff as i64);
+                    self.a.mem(true, Size::B, R0, R0, 0);
+                    self.a.mem(true, Size::B, R1, R1, 0);
+                    self.a.cmp(R0, R1);
+                    self.a.bcond(Cond::Ne, fail);
+                    self.a.cmp_imm(R0, 0);
+                    self.a.bcond(Cond::Eq, skip);
+                    self.emit_eq_steps(inner, fail);
+                    self.a.bind(skip);
+                }
+            }
+        }
+    }
+
     fn binary(&mut self, b: BinOp, at: u32, ty: &Type, span: Span) -> G<()> {
         let (r, rd) = self.pop();
         let (l, ld) = self.pop();
@@ -2776,6 +2893,9 @@ impl<'a> Gen<'a> {
             V::Agg(_, Lay::Null(inner)) => !matches!(**inner, Lay::Sc(_)),
             _ => matches!(v, V::Agg(..) | V::Str(..) | V::Dyn(..) | V::DynText(..)),
         };
+        if (whole(&l) || whole(&r)) && matches!(b, BinOp::Eq | BinOp::Ne) {
+            return self.equal_whole(b == BinOp::Eq, &l, &r, span);
+        }
         if whole(&l) || whole(&r) {
             return Err(unsupported(
                 span,
@@ -3850,9 +3970,10 @@ impl<'a> Gen<'a> {
                 self.store_elem(sc, R0, R1, R5, 0);
             }
             lay => {
+                // An aggregate, or a value or `null` for a nullable field.
                 let w = self.alloc(4, 4);
                 self.a.str(R10, FP, w as i64);
-                self.store_agg(&value, Place::Ptr(w, 0), &lay, span, at)?;
+                self.store_into(&value, vdepth, Place::Ptr(w, 0), &lay, span, at)?;
             }
         }
         Ok(())
@@ -3946,6 +4067,21 @@ impl<'a> Gen<'a> {
                 (V::DynText(w), [Item::W32, Item::W32]) => {
                     words.push(WordSrc::Frame(*w));
                     words.push(WordSrc::Frame(w + 4));
+                }
+                // A character for a text parameter is a text of one
+                // (R21): a temporary of capacity 1.
+                (
+                    V::Imm(_, Sc::Char) | V::Slot(_, Sc::Char) | V::Home(Sc::Char),
+                    [Item::W32, Item::W32],
+                ) => {
+                    let p = self.make_place(&Lay::Text(1));
+                    self.load(v, *d, R0, R1, span)?;
+                    self.addr(R12, p, 0);
+                    self.a.mem(false, Size::B, R0, R12, 8);
+                    self.a.movw(R0, 1);
+                    self.a.str(R0, R12, 0);
+                    words.push(WordSrc::Addr(p));
+                    words.push(WordSrc::K(1));
                 }
                 _ => {
                     return Err(unsupported(
@@ -4400,6 +4536,59 @@ impl<'a> Gen<'a> {
             _ => return Err(unsupported(span, "writing this value")),
         }
         Ok(())
+    }
+}
+
+/// One comparison of `equal_whole`, at an offset from each value.
+#[derive(Clone, Debug)]
+enum EqStep {
+    /// These bytes, the same on both sides.
+    Bytes(u64, u64),
+    /// A text block: its length, then its characters in use.
+    Text(u64),
+    /// A nullable value's presence byte, then its value's steps when
+    /// both are present.
+    Null(u64, Vec<EqStep>),
+}
+
+/// How two values of layout `lay` at offset `off` compare, as
+/// `operators::equal` does: false for what can't be (a float compares
+/// only by `compare`, an array of many aggregates isn't built).
+fn eq_plan(lay: &Lay, off: u64, out: &mut Vec<EqStep>) -> bool {
+    match lay {
+        Lay::Sc(Sc::F32) => false,
+        Lay::Sc(sc) => {
+            out.push(EqStep::Bytes(off, sc.size() as u64));
+            true
+        }
+        Lay::Text(_) => {
+            out.push(EqStep::Text(off));
+            true
+        }
+        Lay::Rec(r) => r
+            .fields
+            .iter()
+            .all(|(_, foff, fl)| eq_plan(fl, off + *foff as u64, out)),
+        Lay::Arr(e, dims) => {
+            let count: u64 = dims.iter().product();
+            match **e {
+                Lay::Sc(Sc::F32) => false,
+                Lay::Sc(_) => {
+                    out.push(EqStep::Bytes(off, lay.size()));
+                    true
+                }
+                _ if count <= 64 => (0..count).all(|k| eq_plan(e, off + k * e.size(), out)),
+                _ => false,
+            }
+        }
+        Lay::Null(inner) => {
+            let mut sub = Vec::new();
+            if !eq_plan(inner, off, &mut sub) {
+                return false;
+            }
+            out.push(EqStep::Null(off + presence_at(inner), sub));
+            true
+        }
     }
 }
 

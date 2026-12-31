@@ -5044,11 +5044,12 @@ pub const EXPLANATIONS: &[(&str, &str, &str)] = &[
         "`lane build --target cortex-m4` compiles a program to Thumb-2 for a bare-metal \
       Cortex-M4 (LN-1879), from the same IR `lane run` runs. It builds a subset that grows: \
       whole numbers, flags, characters, bit patterns and choices; contexts, `on`, calls \
-      and the checks the IR keeps; arrays and records of those, text, and text with holes \
-      written by `write_output`. The rest, such as collections, views, nullable values, \
-      floats, fixed-point holes, recursion and tasks, is refused with this error naming \
-      what isn't built, never compiled wrongly (LN-2000). `lane run` still runs the \
-      program, and `lane build` for an x86-64 target covers more.",
+      and the checks the IR keeps; arrays, records, text and text holes; nullable values, \
+      views, unit conversions, fixed point, binary32 floats and bounded recursion. The \
+      rest, such as collections, 128-bit whole numbers, fractions, the text helpers and \
+      tasks, is refused with this error naming what isn't built, never compiled wrongly \
+      (LN-2000). `lane run` still runs the program, and `lane build` for an x86-64 target \
+      covers more.",
     ),
     (
         "L1301",
