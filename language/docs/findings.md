@@ -16864,7 +16864,7 @@ the room it is laid out in is unchanged. Found by
 narrower runs before 9d8c399 didn't cover.
 
 #### LN-2310: Random program 34 builds WebAssembly that wasmtime refuses
-- Status: open
+- Status: fixed (see the commit that changes this entry)
 - Source: merging the test and fuzz hygiene build with main, 2026-12-30 (`wasm::tests::fuzz_seeds_agree_with_the_vm`)
 - Rules: LN-2035; LN-2302
 
@@ -16877,6 +16877,18 @@ stored into a nullable `range -10 .. 10` local. Expected: a valid
 module that stops with the same L1002. Neither branch alone showed it:
 the WebAssembly target joined main after the hygiene branch last merged
 it.
+
+The cause wasn't the division: the program also calls
+`f15__flag(f2__count_i(...), ..., f67__flag or ...)`. A whole number
+passed for a nullable parameter is two WebAssembly values, the value
+and a presence (LN-2032), and the `or` in a later argument ends a basic
+block with both on the stack. The locals that carry a stack slot from
+one block to the next held one value a slot, so the presence was lost
+and the next block read the flag where the value belonged. Now a slot
+is carried as its value and, where its taker wants it nullable, its
+presence, in two locals. Seed 588 (a nullable argument before an `and`)
+was the same fault. All 1,882 seeds of 2,000 that build now agree with
+the VM; `nullable_argument_across_or` in `wasm/tests.rs` keeps it.
 
 ## Stage 1 parser build
 
