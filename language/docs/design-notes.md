@@ -4607,8 +4607,8 @@ listed at the end.
 
 Not built yet: preemption by priority on a target (LN-2340), with each
 job's budget its execution time; Taster's coverage of the coupling
-(5.3); a window's end enforced by a target's timer; budgets per window in
-`lane timing` (LN-2252); and multicore (3.9),
+(5.3); a window's end enforced by a target's timer; an event task's wait for
+its window in `lane timing`'s response times (LN-2253); and multicore (3.9),
 with data placed per core, cross-core communication only through
 deterministic channels, and interference analysis inputs for AMC 20-193
 / AC 20-193.
@@ -5142,6 +5142,20 @@ function on the shared IR (13.11), for one simple core:
   program (L0701), so `lane build --checks none` on the program alone
   reports L0873 to L0875 and L1436 first, with the target's model, then
   that.
+- **Windows of a time table** (LN-2252, LN-2253). Under a `schedule`,
+  each window is checked against the budgets of every job it may have
+  to hold, since the jobs of one window share it: its partition's
+  periodic jobs released in it, in the frame where they are most; its
+  partition's event jobs that may wait for it, those arriving since the
+  partition's last window closed, at most what their channel holds plus
+  what arrives in the window; and the interrupts and health step
+  released in it, which run above every partition (LN-2251). More than
+  the window's length is L1432, reported as L0873 is. An ARINC 653
+  integrator makes the same check by hand, or with a tool, when sizing
+  each partition's windows; AUTOSAR's timing tools do it per time
+  frame. The tasks' response times still come from priorities alone:
+  an event task's wait for its partition's window is not in them yet
+  (LN-2253).
 
 ```
 $ lane timing idle_speed.lane

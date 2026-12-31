@@ -92,9 +92,9 @@ sits in the section where it was registered, whatever its ID):
 | WebAssembly target build | 2030-2042 | 3 | 8 | 0 | 2 | 0 | 0 | 0 | 13 |
 | Stage 1 parser build | 2090-2102 | 9 | 1 | 0 | 3 | 0 | 0 | 0 | 13 |
 | Prover phase 3, part 2 | 2270-2274 | 2 | 0 | 0 | 2 | 0 | 0 | 1 | 5 |
-| Native kernel build | 2240-2253 | 1 | 11 | 0 | 2 | 0 | 0 | 0 | 14 |
+| Native kernel build | 2240-2253 | 0 | 11 | 0 | 3 | 0 | 0 | 0 | 14 |
 | Test and fuzz hygiene build, 2026-12-30 | 2300-2308 | 1 | 0 | 0 | 7 | 1 | 0 | 0 | 9 |
-| Kernel round 3 build, 2026-12-31 | 2340-2359 | 2 | 8 | 0 | 2 | 0 | 0 | 0 | 12 |
+| Kernel round 3 build, 2026-12-31 | 2340-2359 | 2 | 8 | 0 | 3 | 0 | 0 | 0 | 13 |
 | **Total** | | **383** | **166** | **107** | **576** | **10** | **1** | **8** | **1251** |
 
 Duplicates: LN-626 is a duplicate of LN-960, LN-1319 of LN-470, LN-1581, LN-1839 and LN-1888 of LN-1693, LN-1951 of LN-1944, LN-2063 of LN-2171, and LN-2274 of LN-1580. The register's counts are
@@ -17505,7 +17505,7 @@ them. A tiny example: an interrupt raised at 12 ms in a frame whose
 `control` window is 0 to 10 ms runs at 12 ms under (a), at 20 ms under
 (b). Built: (a): an interrupt block takes no `partition` key, and a
 fault is handled at once; its time comes out of the running window's,
-which `lane timing` should count against each partition (not built).
+which `lane timing` counts against each window (L1432, LN-2348).
 
 #### LN-2252: How much of a window a job may take
 - Status: decision needed (built as (a))
@@ -17521,11 +17521,11 @@ the kernel stops a job when its window closes. A tiny example: two
 tasks of `control`, each with a 6 ms budget, released at 0 in a 10 ms
 window: (a) accepts them, (b) refuses them (12 ms in 10 ms), (c) stops
 the second at 10 ms. Built: (a), which needs no response-time analysis;
-(b) is the bound `lane timing` should check per window, with the
-partition's priorities (not built).
+(b) is now also checked by `lane timing`, per window, as a warning
+(L1432, LN-2348), while the kernel and the checker run (a).
 
 #### LN-2253: `lane timing` and `lane fpga` don't know the time table
-- Status: open
+- Status: fixed in part (242f27e): `lane timing` checks each window against the budgets of the jobs it may hold (L1432, LN-2348); still to do: an event task's wait for its window in the response times, and `lane fpga`
 - Source: native kernel build, 2026-12-30
 - Rules: LN-505, LN-2249, LN-2252
 
@@ -17850,6 +17850,31 @@ the fuzzer's changes merged before it (6672f2a) generate new programs
 for the same seeds, so the seed is new rather than the bug. Left for
 the WebAssembly work (LN-2009), not looked into here: the module's
 `main` leaves an i32 where an i64 is expected.
+
+#### LN-2348: `lane timing` checks each window of a time table
+- Status: fixed (242f27e)
+- Source: kernel round 3 build, 2026-12-31; LN-2252 (b), LN-2253
+- Rules: LN-505, LN-2251, LN-2252; L1432
+
+`lane timing` now writes a table of the time table's windows, each
+against the budgets of every job it may have to hold: its partition's
+periodic jobs released in it, in the frame where they are most (over
+the frames until the releases repeat, or, past 10,000 frames, as many
+as its length holds); its partition's event jobs that may wait for it,
+arriving since the partition's last window closed, at most what their
+channel holds plus what arrives in the window; and the interrupts and
+health step released in it, which run above every partition (LN-2251
+(a)). More than the window's length is L1432, a warning, and an error
+with `--checks none`, as L0873 is. A tiny example: `logging` has one
+10 ms window in a 20 ms frame; its logger, 3 ms a job, at most one job
+every 5 ms, may find four jobs waiting, 12 ms, and the monitor adds
+1 ms: "the window `logging_window` of `logging` is 10000 microseconds,
+and the jobs it may hold have budgets of 13000 microseconds"
+(`lane_timing_checks_each_window_against_its_jobs_budgets`). The kernel
+and the bakery's checks still run option (a) of LN-2252 (each job fits
+between its release and its window's end); this adds (b) as a warning,
+so the owner's choice there decides whether it stays a warning. Not
+done: the response times still come from priorities alone (LN-2253).
 
 #### LN-2352: What the kernel does with a job past its budget, on every engine
 - Status: decision needed (built as (a), 1b42e0a)
