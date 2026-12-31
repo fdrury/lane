@@ -77,7 +77,7 @@ sits in the section where it was registered, whatever its ID):
 | Concurrency build | 1260-2172 | 14 | 18 | 7 | 10 | 0 | 0 | 0 | 49 |
 | Text type build | 1200-1210 | 6 | 0 | 2 | 3 | 0 | 0 | 0 | 11 |
 | Help audit, 2026-11-30 | 1450-1538 | 6 | 5 | 1 | 51 | 0 | 0 | 0 | 63 |
-| Advent of Code 2026 feedback | 1514-1951 | 15 | 9 | 9 | 53 | 1 | 0 | 1 | 88 |
+| Advent of Code 2026 feedback | 1514-2600 | 15 | 9 | 11 | 52 | 1 | 0 | 1 | 89 |
 | Device registers build | 1870-1888 | 6 | 10 | 0 | 2 | 0 | 0 | 1 | 19 |
 | Declared commands build | 1850-1862 | 4 | 6 | 0 | 3 | 0 | 0 | 0 | 13 |
 | FPGA synthesis build | 1800-1809 | 3 | 5 | 0 | 2 | 0 | 0 | 0 | 10 |
@@ -98,7 +98,7 @@ sits in the section where it was registered, whatever its ID):
 | Kernel round 3 build, 2026-12-31 | 2340-2355 | 0 | 9 | 0 | 4 | 0 | 0 | 1 | 14 |
 | C interoperability build, 2026-12-31 | 2320-2339 | 8 | 11 | 0 | 0 | 0 | 0 | 1 | 20 |
 | Taster round 2 build, 2026-12-31 | 2380-2394 | 4 | 3 | 0 | 5 | 0 | 0 | 0 | 12 |
-| **Total** | | **389** | **190** | **108** | **596** | **10** | **1** | **10** | **1304** |
+| **Total** | | **389** | **190** | **110** | **595** | **10** | **1** | **10** | **1305** |
 
 Duplicates: LN-626 is a duplicate of LN-960, LN-1319 of LN-470, LN-1581, LN-1839 and LN-1888 of LN-1693, LN-1951 of LN-1944, LN-2063 of LN-2171, LN-2274 of LN-1580, and LN-2339 and LN-2347 of LN-2310. The register's counts are
 re-run whenever entries change status in bulk; if the table and the entries
@@ -13982,7 +13982,7 @@ the copy is; (b) also `same as` a local; (c) a result's size by
 little, as a local's size is a constant already.
 
 #### LN-1950: Whole dimensions at the end of an index are left out
-- Status: fixed (83fc67d, 7156536): an index or view of a named array writes its dimensions up to the last one it fixes or narrows; those after it are whole and left out, so `grid[y: first + i]` is a row of `grid[y: 3][x: 3]`; a whole dimension written at the end (`grid[y: first + i][x: all]`) is L0823, whose help gives the short form; a dimension left out before one that is written (`grid[x: first + j]`) is still L0633 with `[y: all][x: first + j]` as its help; a renaming view keeps the dimensions it leaves out under their own names
+- Status: decided (owner, 2026-12-31: "I don't love that our dimensions have a defined order, I would prefer that they be orderless. I wouldn't be against killing the "all" so that the shortform is the one way to do this."): replaced by LN-2600, where any dimension not written is whole, in any position, and `all` is gone from indices; built as (b) in 83fc67d and 7156536, a whole dimension left out only at the end
 - Source: building LN-1656, 2026-12-29
 - Rules: R56, R84, L0633, L0823; LN-254, LN-1656
 
@@ -14015,6 +14015,33 @@ one that is written (L0633): that is where a swapped pair hides.
 fraction, from the bounded fractions build), while `1__count_i_n` keeps
 its unit. Expected: stage 1 reads the `_r` suffix as stage 0's lexer
 does, so the listings match again.
+
+#### LN-2600: Named dimensions in any order, and a dimension not written is whole
+- Status: decided (owner, 2026-12-31, on LN-1950: dimensions orderless, and `all` gone from indices so the short form is the one way)
+- Source: owner, 2026-12-31, answering LN-1950
+- Rules: R56, R84, L0633, L0636, L0823; LN-254, LN-1656, LN-1950
+
+Today the dimensions of a named array have an order: `grid[y: 3][x: 3]`
+must be indexed `grid[y: ...][x: ...]` (L0636 for `[x: ...][y: ...]`),
+a dimension may be left out only at the end (a row is
+`grid[y: first + i]`), and one left out before a written one must be
+written `all` (a column is `grid[y: all][x: first + j]`, L0633 without
+it). Decided: an index names the dimensions it fixes or narrows, in any
+order, and every dimension it does not name is whole. So
+`grid[x: first + j][y: first + i]` and `grid[y: first + i][x: first + j]`
+are the same element, `grid[y: first + i]` is a row and
+`grid[x: first + j]` a column. `all` is no longer written in an index
+(an error whose help removes it); `{ all := false }`, which fills every
+element, is another use of the word and stays. The declaration's order
+still fixes how the array is laid out in memory (and a nested aggregate's
+nesting), but no index depends on it. Each dimension is still named at
+most once in an index (L0635's rule for declarations, applied to
+indices). Compared: xarray's `da.isel(y=i)` names the dimensions it
+fixes, in any order, and keeps the rest whole, the closest match; Julia's
+NamedDims does the same; NumPy, Fortran and Ada index by position, so a
+column needs `a[:, j]` or `A(:, J)`; C has no column view. A missing
+dimension cannot silently pick the wrong element, since a view where one
+value is wanted is already an error of its own (a view is not a value).
 
 ## Device registers build
 
