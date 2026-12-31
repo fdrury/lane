@@ -3047,7 +3047,7 @@ reported as warnings in a development build and errors in a proven one.
 The parser's nesting limit (LN-474) is separate.
 
 #### LN-540: The prover's engine
-- Status: decided (owner, 2026-11-26): (b) relational domains plus Lane's own decision procedure in Rust, with step limits; an external solver later only as hints. Built: the relations (prover phase 2, af42491) and the decision procedure (prover phase 3: `decide.rs`, `ranges/solve.rs`, notes 5.2a); what it leaves is LN-860 to LN-867
+- Status: decided (owner, 2026-11-26): (b) relational domains plus Lane's own decision procedure in Rust, with step limits; an external solver later only as hints. Built: the relations (prover phase 2, af42491) and the decision procedure (prover phase 3: `decide.rs`, `ranges/solve.rs`, notes 5.2a), exact for whole numbers since ae9472b (LN-860); what it leaves is LN-863 to LN-867 and LN-2272
 - Source: [proposal](proposals/prover.md) 3; related LN-016, LN-080
 - Rules: R15, R52, R110
 
@@ -3513,7 +3513,7 @@ kind. LN-604's option (b), lines before the first arm for the context
 as a whole, would let them carry one.
 
 #### LN-860: The decision procedure is complete over the rationals only
-- Status: open
+- Status: fixed (ae9472b): branch-and-bound where elimination leaves a rational solution and back substitution finds no whole one, so the procedure is exact for whole numbers where every atom is bounded, within its limits; numbers of any size (to 1,024 bits) in the procedure and the checker; the certificate's `branch` step (notes 5.2a). Why not the Omega test: LN-2270
 - Source: prover phase 3, 2026-11-27; `decide.rs`
 - Rules: R110; related LN-540
 
@@ -3528,7 +3528,7 @@ planned big whole numbers. Proposed: the dark shadow and splinters when
 a program needs them; big numbers if a contract's constants grow.
 
 #### LN-861: Arrays after a store aren't read over the write
-- Status: open
+- Status: fixed (ae9472b): an element store `a[i] := v` is a fact (`Bound::Store`) until the array or anything `i` or `v` reads is stored again, and each element of the array a problem names gets McCarthy's rules (notes 5.2a); a chain of stores since LN-2272
 - Source: prover phase 3, 2026-11-27; `decide.rs`, `ranges/solve.rs`
 - Rules: related LN-540, LN-551
 
@@ -3541,7 +3541,7 @@ position, the value) until the array is stored again, when a program
 needs it.
 
 #### LN-862: An imported function's `-- ensures` reaches only the functions imported
-- Status: open
+- Status: fixed (ae9472b): an imported function carries the module functions its contracts call, and those their `-- ensures` call (`contract_fns`, `fold_signatures`); the importer matches each to its own function of the same definition or gives it a name no program can write, with its `-- ensures` (`imported_contracts`, notes 5.2a); this also fixed LN-2271
 - Source: prover phase 3, 2026-11-27; `ranges.rs` (`fold_signatures`)
 - Rules: R43; related LN-600, LN-806
 
@@ -17090,3 +17090,107 @@ Fixed: the stand-in gained `warning`, and the lister prints `::` as one
 symbol. Until `lane tokens` replaces the lister (LN-1120), a change to
 what `lexer.rs` calls in `diag.rs` needs the same in the stand-in;
 recommended: build the lister in stage 0's tests.
+
+## Prover phase 3, part 2
+
+#### LN-2270: Whole-number exactness by branch-and-bound, not the Omega test
+- Status: open (decision needed); built: (a)
+- Source: prover phase 3, part 2, 2026-12-30 (LN-860); `decide.rs`
+- Rules: R110; related LN-540, LN-541, LN-860
+
+Fourier–Motzkin with tightening is exact over the rationals only: `27 <=
+11x + 13y <= 45` with `-10 <= 7x - 9y <= 4` has rational solutions and no
+whole one, and it said "not shown" there. Three ways to make it exact:
+(a) branch-and-bound: where elimination finds no refutation, back
+substitution looks for whole values; where an atom has none between its
+bounds, split it, `x <= 2` or `x >= 3`, and refute both; the certificate
+gets one step, `branch b1 +1*a0 -2 <= 0`, whose two cases cover every
+whole number, so the checker needs no argument to trust it; (b) the
+Omega test (Pugh): the dark shadow and the splinters, complete with no
+limit on depth, but each splinter's case list is sound only by Pugh's
+theorem, which the checker would have to re-derive or trust; (c) a
+simplex with Gomory cuts (Z3, CVC5), fast on large problems, but each cut
+comes from the tableau's rational arithmetic, which the certificate
+would have to carry. SPARK, Frama-C's WP, Why3, and Dafny get exactness
+from the SMT solvers they call ((c), with (a) inside). Built: (a). It is
+exact where every atom is bounded (every declared range bounds one), and
+stops at its step limits otherwise, saying "not shown", never a wrong
+"shown". Recommended: keep (a); (b) only if a program needs a proof over
+unbounded atoms that the limits stop.
+
+#### LN-2271: An importer's function read for a module's function of the same name
+- Status: fixed (ae9472b): in the importer, a call in an imported contract is renamed to the importer's function of the same definition, or to a name no program can write
+- Source: prover phase 3, part 2, 2026-12-30 (LN-862); `ranges.rs` (`imported_contracts`)
+- Rules: R43, R110; related LN-600, LN-862
+
+An imported function's contracts call its module's functions by the
+module's names. The importer's prover read those names in its own
+scope: if the importer had its own function of the same name (say a
+`digits__count_i` whose `-- ensures` says it is always 1), the call in
+the module's `-- requires digits__count_i(n__count_i) == 1__count_i`
+took the importer's range and `-- ensures`, so a call that fails at run
+time (L1013) could be shown when compiling. Fixed with LN-862: each call
+in an imported contract is matched to its function by where it is
+defined, not by name. Test: `a_callees_ensures_reaches_through_an_import`.
+
+#### LN-2272: Read-over-write keeps only the last store into an array
+- Status: fixed (0907c54): element stores into one array form a chain (up to 8), each read over the one before (notes 5.2a), and the element before the first link has the array's declared range
+- Source: prover phase 3, part 2, 2026-12-30 (LN-861); `ranges.rs` (`store_fact`), `ranges/solve.rs`
+- Rules: R110; related LN-551, LN-861
+
+The ranges end every fact about an array at a store into it, so the
+store fact LN-861 adds is the only thing known about it, and the next
+store ends it too: after `a[i] := 3; a[j] := 5;`, `a[i]` is not shown to
+be 3 even where `i != j`. The element before the store is an atom with no
+interval (its declared range would be sound to add). Z3 and CVC5 keep
+every store as a term (`store(store(a, i, 3), j, 5)`) and instantiate the
+read-over-write axioms on demand; Why3 and SPARK's provers do the same.
+Fixed by keeping the store before as a link of the new store's fact, in
+the way the SMT solvers nest `store` terms; facts about elements other
+than stores (a condition on `a[i]`) still end at a store.
+
+#### LN-2273: Invariants in a loop of several arms wait on where the line goes
+- Status: open (decision needed: LN-604)
+- Source: prover phase 3, part 2, 2026-12-30 (LN-865)
+- Rules: R7, R110; related LN-604, LN-807, LN-865
+
+Proving an invariant in a loop of several arms should be no harder than
+in a loop of one block: each arm's block starts where every arm before
+it was tested false and its own true, when the loop first starts and
+after each `restart`, which tests them again. That change to
+`decide_invariants` was drafted and set aside untested, because L0910
+refuses an `-- invariant` in such a loop before the prover sees it, as
+LN-604 left open. In plain words:
+```
+start loop_n if n__count_i < 5__count_i {
+    -- invariant n__count_i < 5__count_i;   // L0910 today
+    n__count_i := n__count_i + 1__count_i;
+    restart loop_n;
+} else if n__count_i < 9__count_i {
+    -- invariant n__count_i >= 5__count_i;  // L0910 today
+    n__count_i := n__count_i + 1__count_i;
+    restart loop_n;
+} end loop_n;
+```
+Options: (a) as now, none; (b) an `-- invariant` first in any arm's
+block, holding where that arm is taken (a `-- decreases` stays in loops
+of one block, LN-604's worry being which pass a measure counts); (c)
+LN-604's (b), lines after `start loop_n` before its first arm, holding
+at every start. Not built: either (b) or (c) changes L0910, which is the
+owner's call. Recommended: (c) for the context as a whole, with (b) as
+well if programs need a per-arm fact.
+
+#### LN-2274: Fuzz seed 1793 isn't built natively (L0701, a view with steps as an argument)
+- Status: open; fails the same way on main (e625fe1), so it predates this branch
+- Source: `LANE_FUZZ_SEEDS=2000 cargo test --release fuzz`, prover phase 3, part 2, 2026-12-30
+- Rules: related LN-980
+
+With 2,000 seeds, beside the five known LN-1693 rejections (675, 892,
+1398, 1589, 1745), seed 1793 checks but isn't built natively: "argument 2
+of `x` is a view with steps of its own, which this parameter wasn't
+compiled to take" (L0701), so `random_programs_agree_on_every_engine`
+fails (every program that checks must build natively, LN-980). It
+reproduces alone (`LANE_FUZZ_START=1793 LANE_FUZZ_SEEDS=1`). The prover
+work on this branch changes no code a build makes (R110), and main
+(e625fe1) fails the same way on this seed. Proposed: compile the parameter to take a view with steps, or
+refuse the call when checking.

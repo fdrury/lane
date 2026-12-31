@@ -1239,6 +1239,13 @@ pub struct Function {
     /// or `decoded` calls (`bitpack.rs`), every token at the call's span.
     /// Holds what a failed precondition says, for the call's line.
     pub generated: Option<String>,
+    /// For a function as an importer sees it (LN-862): the functions of
+    /// its module that its contracts call, and that their `-- ensures`
+    /// call in turn, each with its signature and `-- ensures` only (no
+    /// body, the module's constants folded, `ranges::fold_signatures`), so
+    /// the importer's prover reads them at those calls whether it imports
+    /// them or not. Empty otherwise.
+    pub contract_fns: Vec<Function>,
 }
 
 /// A field of a record: a value name, with constant array sizes.

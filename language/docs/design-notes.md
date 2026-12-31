@@ -1643,7 +1643,25 @@ every check, and one that fails reports its own code (LN-2201).
   one function bring Ackermann's clause (some argument differs, or the
   results are equal); `minimum`, `maximum`, and `absolute_value` their
   definitions; a quotient or remainder by a constant above 0, of a value
-  at least 0, is exact (`k·q <= a <= k·q + k - 1`). Beside the facts of
+  at least 0, is exact (`k·q <= a <= k·q + k - 1`). An element store
+  `a[i] := v` is a fact until the array, or anything `i` or `v` reads, is
+  stored again (not kept when `i` or `v` reads the array itself), and each
+  element of `a` a problem names gets McCarthy's read-over-write rules:
+  where every position equals the store's it is `v`, where one differs
+  it is the element before the store, an atom known only to be in the
+  array's declared range (LN-861). Element stores into one array follow one another as a
+  chain (up to 8, a count), each read over the one before it, so after
+  `a[i] := 3; a[j] := 5;` where `i != j`, `a[i]` is 3; any other store
+  into the array, or into what a link's position or value reads, ends
+  the chain (LN-2272). An
+  imported function's contracts carry the functions of its module they
+  call, and those their `-- ensures` call (`contract_fns`, folded by
+  `fold_signatures`); in the importer each is its own function of the
+  same definition (imported, by whatever name) or, where it has none, a
+  name no program can write, with its `-- ensures`: a callee's line
+  reaches its calls in a contract whether the importer imports it or not
+  (LN-862), and a function of the importer's that shares a module
+  function's name is never read for it (LN-2271). Beside the facts of
   5.2a, the ranges keep for it the conditions they can't hold as
   relations (`or`, `!=`, flags, calls, fields), the value a local was
   given (`FULL := groups(kind)`), the members an `on` branch fixes, and
@@ -1654,21 +1672,39 @@ every check, and one that fails reports its own code (LN-2201).
   case left is propagated), and refutes each branch by Fourier–Motzkin
   elimination with integer tightening (a constraint whose coefficients
   share a factor is divided by it, its constant rounded up:
-  Chvátal–Gomory). Every limit is a count (40,000 steps, 600 tries, 400
-  constraints, 64 atoms per problem), never a time, as SPARK's `--steps`;
-  everything is in a fixed order, so every machine gives the same answer
-  (R110). How others do it: Z3 decides linear integer arithmetic with a
-  simplex, branch-and-bound, cuts, and GCD tests, and congruence closure
-  in an E-graph; Alt-Ergo with a simplex and Fourier–Motzkin, and
-  CC(X); the Omega test (Pugh) makes Fourier–Motzkin exact for whole
-  numbers by its dark shadow and splinters; Why3 hands each condition to
-  such provers; SPARK's proof levels (`--level=0` to `4`) choose which
-  provers run and for how many steps. Fourier–Motzkin with tightening is
-  the smallest of these whose every derived constraint is a sum with
-  whole multipliers (Farkas) or a tightening, the certificate's `sum` and
-  `cut` steps; it is complete over the rationals and sound over whole
-  numbers, and where only the dark shadow would refute a branch it says
-  "not shown" (LN-860). It only gates (R110, LN-542): a line it shows
+  Chvátal–Gomory). Where elimination ends with no refutation, a rational
+  solution exists; back substitution, last atom eliminated first, gives
+  each atom a whole value between its bounds, the later atoms fixed. If
+  every atom gets one, the branch has a whole solution and can't be
+  refuted; if an atom has none (its bounds `l'` and `h'` with no whole
+  number between), the procedure branches on it, `x <= l - 1` or `x >=
+  l` (`l` the least whole number above `l'`), and refutes both cases:
+  branch-and-bound. Each branch cuts off the rational point found, and
+  the branches on one atom along a path are at different whole numbers
+  inside its bounds, so where every atom is bounded the search ends: the
+  procedure is exact for whole numbers within its limits (LN-860).
+  Numbers have any size, so 128-bit ranges (R86) and the products a sum
+  of constraints makes are exact (a number past 1,024 bits, a count,
+  leaves its combination out). Every limit is a count (40,000 steps, 600
+  tries and branches, 400 constraints, 64 atoms per problem), never a
+  time, as SPARK's `--steps`; everything is in a fixed order, so every
+  machine gives the same answer (R110). How others do it: Z3 decides
+  linear integer arithmetic with a simplex, branch-and-bound, Gomory and
+  GCD cuts, and congruence closure in an E-graph, and arrays by
+  read-over-write axioms instantiated on demand; CVC5 likewise; Alt-Ergo
+  with a simplex and Fourier–Motzkin, and CC(X); the Omega test (Pugh)
+  makes Fourier–Motzkin exact by its dark shadow and splinters; Why3 and
+  Frama-C's WP hand each condition to such provers (WP's Qed simplifier
+  first), and Dafny to Z3; SPARK's proof levels (`--level=0` to `4`)
+  choose which provers run and for how many steps. Lane's choice:
+  Fourier–Motzkin with tightening, whose every derived constraint is a
+  sum with whole multipliers (Farkas) or a tightening, the certificate's
+  `sum` and `cut` steps, and branch-and-bound for exactness, whose one
+  new step, `branch`, is the excluded middle over whole numbers and needs
+  no argument to check. The Omega test's splinters are sound only by the
+  Omega theorem, which the checker would have to trust or re-derive; a
+  simplex's Gomory cuts need the tableau's rational arithmetic in the
+  certificate. The owner may weigh this (LN-2270). It only gates (R110, LN-542): a line it shows
   changes no code; a development build checks every line when it runs
   either way; the line it shows goes into the certificate.
   **Loop invariants** (LN-807) are proved where a loop of one block first
@@ -1755,11 +1791,16 @@ every check, and one that fails reports its own code (LN-2201).
   only where its intervals can (LN-802). Each proof line the decision
   procedure shows is a `decided` entry: its atoms, the hypotheses its
   proof uses (as clauses, each with where it comes from), the line
-  denied, and the proof (`split hK` and its cases; `sN sum(m h, ...)`,
-  `sN cut(x, d)`, and `contradiction x` in each case). The checker
-  replays every step in its own exact arithmetic and checks each split
-  covers its clause; it takes the hypotheses as given (LN-863). On the
-  Advent of Code's `solve`s every decided entry replays.
+  denied, and the proof (`split hK` and its cases; `branch bN c` and its
+  two cases, `c` and its denial `-c + 1 <= 0`, which cover every whole
+  number; `sN sum(m h, ...)`, `sN cut(x, d)`, and `contradiction x` in
+  each case). The checker replays every step in its own exact arithmetic,
+  with whole numbers of any size (its own, sharing nothing with the
+  prover's), checks each split covers its clause, and makes each branch's
+  denial itself; it takes the hypotheses as given (LN-863). The proof
+  rules are version 2 (branches, numbers of any size, read-over-write
+  hypotheses). On the Advent of Code's `solve`s every decided entry
+  replays.
 - **Reports.** `lane ranges` lists every overflow, division, bounds, and
   view check of the program with its proof or why it couldn't be
   proved, after the range checks; the native listing (`lane build

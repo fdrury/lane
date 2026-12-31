@@ -839,9 +839,10 @@ conditions, lengths, and counters, which its domain doesn't have yet
 (LN-602). It reads the IR in memory, not yet the `lane ir` text
 (LN-603). The steps of 5.2 came with the decision procedure (phase 3):
 each proof line it shows is a `decided` entry (its atoms, the
-hypotheses it uses as clauses, the line denied, then `split`, `sum`,
-`cut`, and `contradiction` lines), which the checker replays in its own
-arithmetic, taking the hypotheses as given (LN-863).
+hypotheses it uses as clauses, the line denied, then `split`, `branch`,
+`sum`, `cut`, and `contradiction` lines), which the checker replays in
+its own arithmetic, with whole numbers of any size, taking the
+hypotheses as given (LN-863).
 
 ### 5.2 What a certificate holds
 
@@ -852,7 +853,7 @@ checker can't easily find, and nothing the checker can work out itself.
 ```
 lane-proof 1
 ir sha256:4be0c7...91c2        ; the `lane ir` text it proves
-rules 1                         ; the proof rules' version (design notes)
+rules 2                         ; the proof rules' version (design notes)
 
 ; s: sum__count_i, r: loop_add.restarts(), u: used__count_i,
 ; n: items__count_i.capacity(), e: the element read
@@ -901,11 +902,12 @@ Each obligation names:
     and round its constant down, sound for whole numbers
     (Chvátal-Gomory);
   - `split t <= c`: two cases, `t <= c` and `t >= c + 1`, each with its
-    own proof; `split minimum` (or `maximum`) at an instruction: its
-    two cases;
+    own proof (built as `branch bN c`, branch-and-bound's step, LN-860);
+    `split minimum` (or `maximum`) at an instruction: its two cases;
   - `equal a b by ...`: congruence-closure steps for pure calls;
   - `read a i j`: an array element after a store, at the same or another
-    position;
+    position (built as hypotheses, McCarthy's rules over a chain of
+    element stores, LN-861, LN-2272);
   - `mod x m r`: a congruence fact;
 - **derives**: for each output, the inputs that reach it, each with one
   path (data or control) through the IR, so a reviewer can see why.
@@ -1043,23 +1045,29 @@ step limits; pure calls equal for equal arguments (one atom per text,
 and Ackermann's clause for two calls of one function, the clauses
 congruence closure gives); a callee's `-- ensures` read where its call
 appears; choices, characters, and flags as small whole numbers; exact
-division by a constant. It is called where the fixed rules leave a
+division by a constant; branch-and-bound where elimination leaves a
+rational solution but no whole one, so the procedure is exact for whole
+numbers whenever every atom is bounded, within its limits, with numbers
+of any size (LN-860); McCarthy's read-over-write rules over a chain of
+element stores into an array (LN-861, LN-2272); and the `-- ensures` of the functions an
+imported contract calls, carried with it, whether the importer imports
+them or not (LN-862). It is called where the fixed rules leave a
 callee's `-- requires` at a call, an `-- ensures` at a `return`, a
 loop's written invariant, or a predicate open, and its proofs go into
 the certificate as `decided` entries the checker replays. The weighing
-of section 3 held in the building: the Omega test's exactness (dark
-shadow, splinters) and a simplex (Z3, Alt-Ergo) weren't needed for the
-corpus, and Fourier–Motzkin's derivations are the certificate's `sum`
-and `cut` steps as they are; SPARK's proof levels pick provers and
+of section 3 held in the building: Fourier–Motzkin's derivations are
+the certificate's `sum` and `cut` steps as they are, and
+branch-and-bound adds one step, the excluded middle over whole numbers,
+which a checker replays with no argument, where the Omega test's
+splinters (dark shadow) rest on Pugh's theorem and a simplex's Gomory
+cuts (Z3, CVC5) on its tableau (LN-2270); SPARK's proof levels pick provers and
 step counts, where Lane has one procedure and one set of counts, so
 every machine and every build agrees (R110). On the corpus: all 134
 calls with a `-- requires` shown (38 of 109 before), so an unshown one
 is now an error in every build (LN-601, LN-803); `lane check --proven`
 reports no L0909 (47 in the Advent of Code and 99 in the coreutils
-before). Left: exactness for whole numbers and big numbers (LN-860),
-arrays after a store (LN-861), callees' `-- ensures` through imports
-(LN-862), the checker's hypotheses (LN-863), guards that never fire
-until quantifiers come (LN-864), loops of several blocks (LN-865),
+before). Left: the checker's hypotheses (LN-863), guards that never fire until
+quantifiers come (LN-864), loops of several blocks (LN-865, LN-2273),
 verification conditions over the IR, and predicates in records
 (LN-546).
 

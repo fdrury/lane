@@ -16,7 +16,7 @@
 //! ```text
 //! lane-proof 1
 //! ir sha256:4be0c7...91c2
-//! rules 1
+//! rules 2
 //! start main
 //! claim f2 L0 range 0..100        ; half__count_i: x__count_i
 //! claim f2 result range 0..50     ; half__count_i
@@ -49,12 +49,16 @@
 //!    `-- ensures` at a `return`, a loop's invariant, a predicate) is a
 //!    `decided` entry: its atoms, its hypotheses as clauses of linear
 //!    constraints `Σ c·a + k <= 0` with where each comes from, the line
-//!    denied, and the proof: case splits over clauses, and in each case
-//!    sums with whole multipliers above 0 (Farkas) and tightenings
-//!    (divide by a common factor, round the constant up) ending in
-//!    `k <= 0` with `k > 0`. The checker replays every step in its own
-//!    exact arithmetic and checks each split names a clause and covers
-//!    all its cases. It takes the hypotheses as given: rebuilding them
+//!    denied, and the proof: case splits over clauses, branches over
+//!    whole numbers (`branch bN c`: the cases `c` and, as the checker
+//!    itself denies it, `-c + 1 <= 0`, which cover every whole number,
+//!    LN-860), and in each case sums with whole multipliers above 0
+//!    (Farkas) and tightenings (divide by a common factor, round the
+//!    constant up) ending in `k <= 0` with `k > 0`. The checker replays
+//!    every step in its own exact arithmetic, with whole numbers of any
+//!    size (its own, sharing nothing with the prover's), and checks each
+//!    split names a clause and covers all its cases, and each branch's
+//!    name is new on its path. It takes the hypotheses as given: rebuilding them
 //!    from the IR is LN-602's work, so a replayed proof shows the
 //!    arithmetic right, not that the facts are the program's (LN-863).
 //!
@@ -73,8 +77,10 @@ use crate::value::Value;
 /// The certificate format's version.
 pub const FORMAT: u32 = 1;
 /// The version of the proof rules the certificate relies on (design notes
-/// 5.2a).
-pub const RULES: u32 = 1;
+/// 5.2a). 2: a decided line may branch over whole numbers (`branch`, LN-860),
+/// its numbers have any size, and its hypotheses may be read-over-write
+/// rules (LN-861).
+pub const RULES: u32 = 2;
 
 // ----- SHA-256 (FIPS 180-4), for the IR text's fingerprint -----------------
 
@@ -399,29 +405,206 @@ pub fn read(text: &str) -> Result<Certificate, String> {
 
 // ----- decided lines: the decision procedure's proofs, replayed -----------
 
+/// A whole number of any size: the checker's own, sharing nothing with
+/// `decide.rs` (LN-860). A sign and base-2^32 digits, least significant
+/// first, no leading zero digit; zero has no digits and isn't negative.
+/// Only what replaying needs: reading decimal text, sums, products, and
+/// division with a remainder.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+struct N {
+    neg: bool,
+    d: Vec<u32>,
+}
+
+impl N {
+    fn small(v: i64) -> N {
+        let mut d = Vec::new();
+        let mut u = v.unsigned_abs();
+        while u > 0 {
+            d.push(u as u32);
+            u >>= 32;
+        }
+        N { neg: v < 0, d }
+    }
+
+    fn fix(mut self) -> N {
+        while self.d.last() == Some(&0) {
+            self.d.pop();
+        }
+        if self.d.is_empty() {
+            self.neg = false;
+        }
+        self
+    }
+
+    fn zero(&self) -> bool {
+        self.d.is_empty()
+    }
+
+    /// Above 0?
+    fn positive(&self) -> bool {
+        !self.neg && !self.d.is_empty()
+    }
+
+    /// Decimal text, with an optional sign.
+    fn parse(s: &str) -> Option<N> {
+        let (neg, digits) = match s.as_bytes().first()? {
+            b'-' => (true, &s[1..]),
+            b'+' => (false, &s[1..]),
+            _ => (false, s),
+        };
+        if digits.is_empty() || !digits.bytes().all(|b| b.is_ascii_digit()) {
+            return None;
+        }
+        let mut d: Vec<u32> = Vec::new();
+        for b in digits.bytes() {
+            let mut carry = u64::from(b - b'0');
+            for x in d.iter_mut() {
+                let t = u64::from(*x) * 10 + carry;
+                *x = t as u32;
+                carry = t >> 32;
+            }
+            if carry > 0 {
+                d.push(carry as u32);
+            }
+        }
+        Some(N { neg, d }.fix())
+    }
+
+    fn cmp_digits(a: &[u32], b: &[u32]) -> std::cmp::Ordering {
+        a.len()
+            .cmp(&b.len())
+            .then_with(|| a.iter().rev().cmp(b.iter().rev()))
+    }
+
+    fn add(&self, o: &N) -> N {
+        let n = self.d.len().max(o.d.len());
+        if self.neg == o.neg {
+            let mut d = Vec::with_capacity(n + 1);
+            let mut carry = 0u64;
+            for i in 0..n {
+                let t = u64::from(*self.d.get(i).unwrap_or(&0))
+                    + u64::from(*o.d.get(i).unwrap_or(&0))
+                    + carry;
+                d.push(t as u32);
+                carry = t >> 32;
+            }
+            d.push(carry as u32);
+            return N { neg: self.neg, d }.fix();
+        }
+        // Signs differ: the larger magnitude less the smaller.
+        let (big, little) = if N::cmp_digits(&self.d, &o.d) == std::cmp::Ordering::Less {
+            (o, self)
+        } else {
+            (self, o)
+        };
+        let mut d = Vec::with_capacity(n);
+        let mut borrow = 0i64;
+        for i in 0..n {
+            let mut t = i64::from(*big.d.get(i).unwrap_or(&0))
+                - i64::from(*little.d.get(i).unwrap_or(&0))
+                - borrow;
+            borrow = i64::from(t < 0);
+            if t < 0 {
+                t += 1 << 32;
+            }
+            d.push(t as u32);
+        }
+        N { neg: big.neg, d }.fix()
+    }
+
+    fn mul(&self, o: &N) -> N {
+        let mut d = vec![0u32; self.d.len() + o.d.len() + 1];
+        for (i, &x) in self.d.iter().enumerate() {
+            let mut carry = 0u64;
+            for (j, &y) in o.d.iter().enumerate() {
+                let t = u64::from(d[i + j]) + u64::from(x) * u64::from(y) + carry;
+                d[i + j] = t as u32;
+                carry = t >> 32;
+            }
+            let mut k = i + o.d.len();
+            while carry > 0 {
+                let t = u64::from(d[k]) + carry;
+                d[k] = t as u32;
+                carry = t >> 32;
+                k += 1;
+            }
+        }
+        N {
+            neg: self.neg != o.neg,
+            d,
+        }
+        .fix()
+    }
+
+    /// `self / m` rounded up and whether `m` divides `self`, for `m` above
+    /// 0: magnitudes by binary long division, then the sign.
+    fn div_up(&self, m: &N) -> (N, bool) {
+        let mut q = vec![0u32; self.d.len()];
+        let mut r = N::default();
+        let two = N::small(2);
+        for bit in (0..self.d.len() * 32).rev() {
+            r = r
+                .mul(&two)
+                .add(&N::small(i64::from((self.d[bit / 32] >> (bit % 32)) & 1)));
+            if N::cmp_digits(&r.d, &m.d) != std::cmp::Ordering::Less {
+                r = r.add(&N {
+                    neg: true,
+                    d: m.d.clone(),
+                });
+                q[bit / 32] |= 1 << (bit % 32);
+            }
+        }
+        let exact = r.zero();
+        let q = N {
+            neg: self.neg,
+            d: q,
+        }
+        .fix();
+        // Truncated toward 0: up for a positive inexact quotient.
+        let q = if !exact && !self.neg {
+            q.add(&N::small(1))
+        } else {
+            q
+        };
+        (q, exact)
+    }
+}
+
 /// `Σ c·a + k`, by atom number: the checker's own linear forms, sharing
 /// nothing with `decide.rs`.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 struct Form {
-    terms: BTreeMap<u32, i128>,
-    k: i128,
+    terms: BTreeMap<u32, N>,
+    k: N,
 }
 
 impl Form {
-    /// `self + m·o`, exact, or `None` past 128 bits.
-    fn add(&self, o: &Form, m: i128) -> Option<Form> {
+    /// `self + m·o`, exact.
+    fn add(&self, o: &Form, m: &N) -> Form {
         let mut terms = self.terms.clone();
         for (a, c) in &o.terms {
-            let e = terms.entry(*a).or_insert(0);
-            *e = e.checked_add(c.checked_mul(m)?)?;
-            if *e == 0 {
+            let e = terms.entry(*a).or_default();
+            *e = e.add(&c.mul(m));
+            if e.zero() {
                 terms.remove(a);
             }
         }
-        Some(Form {
+        Form {
             terms,
-            k: self.k.checked_add(o.k.checked_mul(m)?)?,
-        })
+            k: self.k.add(&o.k.mul(m)),
+        }
+    }
+
+    /// `not (self <= 0)` over whole numbers: `-self + 1 <= 0`.
+    fn denied(&self) -> Form {
+        Form::default().add(self, &N::small(-1)).add(
+            &Form {
+                terms: BTreeMap::new(),
+                k: N::small(1),
+            },
+            &N::small(1),
+        )
     }
 }
 
@@ -432,13 +615,13 @@ fn read_form(s: &str) -> Option<Form> {
     for word in s.split_whitespace() {
         match word.split_once("*a") {
             Some((c, a)) => {
-                let c: i128 = c.parse().ok()?;
+                let c = N::parse(c)?;
                 let a: u32 = a.parse().ok()?;
-                if c == 0 || f.terms.insert(a, c).is_some() {
+                if c.zero() || f.terms.insert(a, c).is_some() {
                     return None;
                 }
             }
-            None => f.k = f.k.checked_add(word.parse().ok()?)?,
+            None => f.k = f.k.add(&N::parse(word)?),
         }
     }
     Some(f)
@@ -459,32 +642,64 @@ fn replay(lines: &[String]) -> Result<(), String> {
                     clause.split(" or ").map(read_form).collect()
                 };
                 let clause = clause.ok_or_else(|| format!("can't read `{}`", lines[at]))?;
-                hyps.insert(h.to_string(), clause);
+                if !h.starts_with('h') || hyps.insert(h.to_string(), clause).is_some() {
+                    return Err(format!("`{h}` isn't a new hypothesis"));
+                }
             }
             _ => break,
         }
         at += 1;
     }
     let mut cases: Vec<(String, usize)> = Vec::new();
-    let end = replay_tree(lines, &mut at, &hyps, &mut cases)?;
+    let end = replay_tree(lines, &mut at, &mut hyps, &mut cases)?;
     if end != lines.len() {
         return Err(format!("`{}` after the proof", lines[end]));
     }
     Ok(())
 }
 
-/// One subtree from line `at`: a split and its cases, or a leaf's steps.
+/// One subtree from line `at`: a split and its cases, a branch over whole
+/// numbers and its two, or a leaf's steps. A branch `bN` is put among the
+/// hypotheses while its cases are replayed: case 1 is its constraint,
+/// case 2 the checker's own denial of it.
 fn replay_tree(
     lines: &[String],
     at: &mut usize,
-    hyps: &BTreeMap<String, Vec<Form>>,
+    hyps: &mut BTreeMap<String, Vec<Form>>,
     cases: &mut Vec<(String, usize)>,
 ) -> Result<usize, String> {
     let line = lines.get(*at).ok_or("a proof that stops early")?;
-    if let Some(h) = line.strip_prefix("split ") {
-        let clause = hyps.get(h).ok_or_else(|| format!("no hypothesis {h}"))?;
+    if let Some(rest) = line.strip_prefix("branch ") {
+        let (b, form) = rest
+            .split_once(' ')
+            .ok_or_else(|| format!("can't read `{line}`"))?;
+        let f = read_form(form).ok_or_else(|| format!("can't read `{line}`"))?;
+        if !b.starts_with('b') || hyps.contains_key(b) {
+            return Err(format!("`{b}` isn't a new branch"));
+        }
+        let den = f.denied();
+        hyps.insert(b.to_string(), vec![f, den]);
         *at += 1;
-        for j in 0..clause.len() {
+        for j in 0..2 {
+            if lines.get(*at).map(String::as_str) != Some(&format!("case {}", j + 1)) {
+                return Err(format!("branch {b} lacks its case {}", j + 1));
+            }
+            *at += 1;
+            cases.push((b.to_string(), j));
+            replay_tree(lines, at, hyps, cases)?;
+            cases.pop();
+        }
+        hyps.remove(b);
+        return Ok(*at);
+    }
+    if let Some(h) = line.strip_prefix("split ") {
+        let n = hyps
+            .get(h)
+            .filter(|_| h.starts_with('h'))
+            .ok_or_else(|| format!("no hypothesis {h}"))?
+            .len();
+        *at += 1;
+        for j in 0..n {
             if lines.get(*at).map(String::as_str) != Some(&format!("case {}", j + 1)) {
                 return Err(format!("split {h} lacks its case {}", j + 1));
             }
@@ -517,7 +732,7 @@ fn replay_tree(
                     .ok_or_else(|| format!("no case {name}"))
             }
             None => match hyps.get(name).map(Vec::as_slice) {
-                Some([one]) => Ok(one.clone()),
+                Some([one]) if name.starts_with('h') => Ok(one.clone()),
                 _ => Err(format!("{name} isn't a hypothesis of one constraint")),
             },
         }
@@ -527,11 +742,11 @@ fn replay_tree(
         *at += 1;
         if let Some(x) = line.strip_prefix("contradiction ") {
             // A false hypothesis (an empty clause) refutes by itself.
-            if hyps.get(x).is_some_and(Vec::is_empty) {
+            if x.starts_with('h') && hyps.get(x).is_some_and(Vec::is_empty) {
                 return Ok(*at);
             }
             let f = get(x, &steps)?;
-            if !f.terms.is_empty() || f.k <= 0 {
+            if !f.terms.is_empty() || !f.k.positive() {
                 return Err(format!("{x} isn't a contradiction"));
             }
             return Ok(*at);
@@ -548,27 +763,33 @@ fn replay_tree(
                 let (m, src) = part
                     .split_once(' ')
                     .ok_or_else(|| format!("can't read `{part}`"))?;
-                let m: i128 = m.parse().map_err(|_| format!("can't read `{part}`"))?;
-                if m <= 0 {
-                    return Err(format!("a multiplier {m} not above 0"));
+                let m = N::parse(m).ok_or_else(|| format!("can't read `{part}`"))?;
+                if !m.positive() {
+                    return Err(format!("a multiplier {m:?} not above 0"));
                 }
-                acc = acc
-                    .add(&get(src, &steps)?, m)
-                    .ok_or("a sum past 128 bits")?;
+                acc = acc.add(&get(src, &steps)?, &m);
             }
             acc
         } else if let Some(args) = body.strip_prefix("cut(").and_then(|b| b.strip_suffix(')')) {
             let (src, d) = args
                 .split_once(", ")
                 .ok_or_else(|| format!("can't read `{body}`"))?;
-            let d: i128 = d.parse().map_err(|_| format!("can't read `{body}`"))?;
+            let d = N::parse(d).ok_or_else(|| format!("can't read `{body}`"))?;
             let f = get(src, &steps)?;
-            if d <= 0 || f.terms.values().any(|c| c % d != 0) {
-                return Err(format!("{d} doesn't divide every coefficient of {src}"));
+            if !d.positive() {
+                return Err(format!("a divisor not above 0 in `{body}`"));
+            }
+            let mut terms = BTreeMap::new();
+            for (a, c) in &f.terms {
+                let (q, exact) = c.div_up(&d);
+                if !exact {
+                    return Err(format!("{args} doesn't divide every coefficient"));
+                }
+                terms.insert(*a, q);
             }
             Form {
-                terms: f.terms.iter().map(|(a, c)| (*a, c / d)).collect(),
-                k: f.k.div_euclid(d) + i128::from(f.k.rem_euclid(d) != 0),
+                terms,
+                k: f.k.div_up(&d).0,
             }
         } else {
             return Err(format!("can't read `{line}`"));

@@ -1239,6 +1239,7 @@ impl Fact<'_> {
             (Bound::Def(a), Bound::Def(b)) => std::ptr::eq(*a, *b),
             (Bound::Moved(a), Bound::Moved(b)) => Rc::ptr_eq(a, b),
             (Bound::OneOf(a, x, _), Bound::OneOf(b, y, _)) => std::ptr::eq(*a, *b) && x == y,
+            (Bound::Store(a, ..), Bound::Store(b, ..)) => std::ptr::eq(*a, *b),
             _ => false,
         };
         bound && self.subject == other.subject && self.rel == other.rel && self.stale == other.stale
@@ -1282,6 +1283,14 @@ enum Bound<'p> {
     /// one that held before, with the old `x` written as the new one less
     /// `e`; read only by the decision procedure.
     Moved(Rc<relations::Relation>),
+    /// The element store `a[i] := v` just made (subject `Subject::Rel`;
+    /// the target, the value, the variables they read, the array among
+    /// them, and the store into the same array before it, if its fact
+    /// still held): until any of those variables but the array is stored,
+    /// `a` is the array before it with `v` at `i`, and so on down the
+    /// chain. Read only by the decision procedure, as McCarthy's
+    /// read-over-write rules (LN-861, LN-2272).
+    Store(&'p Expr, &'p Expr, Rc<[usize]>, Option<Rc<Fact<'p>>>),
 }
 
 /// Something known at a point of the program: `subject rel bound`.
@@ -2034,6 +2043,65 @@ impl<'p, 'g> Fa<'p, 'g> {
         });
     }
 
+    /// The element store `target := value` into local array `v`, as a fact
+    /// for the decision procedure (LN-861), when every name the position
+    /// and the value read is a local or a constant and neither reads the
+    /// array itself (whose value the store changes): it ends when any of
+    /// them is stored, or the array other than by an element store whose
+    /// fact this one becomes the next link of. `before`, the store into the
+    /// array before this one while its fact held, stays in the chain (up
+    /// to 8 links, a count, R110), its variables with it (LN-2272).
+    fn store_fact(
+        &self,
+        v: usize,
+        target: &'p Expr,
+        value: &'p Expr,
+        before: Option<Fact<'p>>,
+        out: &mut Vec<Fact<'p>>,
+    ) {
+        let ExprKind::Index { indices, .. } = &target.kind else {
+            return;
+        };
+        let mut vars = vec![v];
+        let mut known = true;
+        let mut read = |n: &Name| match self.var_of(n) {
+            Some(w) if w == v => known = false,
+            Some(w) => vars.push(w),
+            None if self.g.mutable(&n.norm) => known = false,
+            None => {}
+        };
+        for i in indices {
+            self.each_name(i, &mut read);
+        }
+        self.each_name(value, &mut read);
+        if !known {
+            return;
+        }
+        let mut chain = before;
+        let mut links = 0;
+        let mut link = chain.as_ref();
+        while let Some(Fact {
+            bound: Bound::Store(_, _, old, next),
+            ..
+        }) = link
+        {
+            links += 1;
+            vars.extend(old.iter().copied());
+            link = next.as_deref();
+        }
+        if links >= 8 {
+            chain = None;
+        }
+        vars.sort_unstable();
+        vars.dedup();
+        out.push(Fact {
+            subject: Subject::Rel,
+            rel: Rel::Le,
+            bound: Bound::Store(target, value, vars.into(), chain.map(Rc::new)),
+            stale: false,
+        });
+    }
+
     /// `x + k`, `k + x`, or `x - k`, with `x` a subject and `k` constant:
     /// `(x, k)` (`-k` for `-`).
     /// Also nested: `x + 2 + 1` is `(x, 3)`.
@@ -2150,9 +2218,9 @@ impl<'p, 'g> Fa<'p, 'g> {
             Subject::Elem(a, _, vars) => stored(*a) || vars.iter().any(|&w| stored(w)),
             Subject::Rel => match &f.bound {
                 Bound::Lin(r) | Bound::Moved(r) => r.lin.terms.iter().any(|(t, _)| t.reads(stored)),
-                Bound::Cond(_, _, vars) | Bound::OneOf(_, _, vars) => {
-                    vars.iter().any(|&w| stored(w))
-                }
+                Bound::Cond(_, _, vars)
+                | Bound::OneOf(_, _, vars)
+                | Bound::Store(_, _, vars, _) => vars.iter().any(|&w| stored(w)),
                 _ => false,
             },
         });
@@ -2480,10 +2548,21 @@ impl<'p, 'g> Fa<'p, 'g> {
                     } else {
                         Vec::new()
                     };
+                    // The store into the array before this one, while its
+                    // fact holds: the chain the new one extends.
+                    let before = facts
+                        .iter()
+                        .find(
+                            |f| matches!(&f.bound, Bound::Store(t, ..) if self.root(t) == Some(v)),
+                        )
+                        .cloned();
                     self.kill(v, facts);
                     if matches!(target.kind, ExprKind::Name(_)) {
                         self.value_facts(v, value, facts);
                         self.def_facts(v, value, facts);
+                    }
+                    if matches!(target.kind, ExprKind::Index { .. }) {
+                        self.store_fact(v, target, value, before, facts);
                     }
                     facts.extend(moved);
                 }
@@ -3253,6 +3332,7 @@ impl<'p, 'g> Fa<'p, 'g> {
             | Bound::Cond(..)
             | Bound::Def(_)
             | Bound::OneOf(..)
+            | Bound::Store(..)
             | Bound::Moved(_) => Iv::full(),
         }
     }
@@ -3654,6 +3734,7 @@ impl<'p, 'g> Fa<'p, 'g> {
                     | Bound::Cond(..)
                     | Bound::Def(_)
                     | Bound::OneOf(..)
+                    | Bound::Store(..)
                     | Bound::Moved(_) => continue,
                 };
                 let less = match f.rel {
@@ -6769,7 +6850,8 @@ pub fn check(program: &Program, quiet: bool) -> (Vec<Diagnostic>, Report, Plan) 
     let mut report = Report::default();
     let mut plan = Plan::default();
     let mut g = Globals::default();
-    let imported: Vec<&Item> = program.imported.iter().map(|i| &i.item).collect();
+    let carried = imported_contracts(program);
+    let imported: Vec<&Item> = carried.iter().collect();
     let all: Vec<&Item> = imported
         .iter()
         .copied()
@@ -7893,7 +7975,167 @@ pub fn fold_signatures(program: &Program, mut items: Vec<Item>) -> Vec<Item> {
             }
         }
     }
+    // LN-862: the module's functions each one's contracts call, and that
+    // their `-- ensures` call in turn, go with it, signature and
+    // `-- ensures` only, folded the same way: the importer reads them at
+    // those calls (`imported_contracts`), imported or not.
+    let module_fns: HashMap<&str, &Function> = program
+        .items
+        .iter()
+        .filter_map(|i| match i {
+            Item::Function(f) if !f.is_procedure => Some((f.name.norm.as_str(), f)),
+            _ => None,
+        })
+        .collect();
+    for item in &mut items {
+        let Item::Function(f) = item else { continue };
+        let mut todo: Vec<String> = Vec::new();
+        for c in f.requires.iter().chain(f.ensures.iter()) {
+            calls_in(c, &mut todo);
+        }
+        let mut seen: HashSet<String> = HashSet::new();
+        seen.insert(f.name.norm.clone());
+        let mut carried: Vec<Function> = Vec::new();
+        while let Some(n) = todo.pop() {
+            // R110: a count, never a time.
+            if carried.len() >= 32 || !seen.insert(n.clone()) {
+                continue;
+            }
+            let Some(h) = module_fns.get(n.as_str()) else {
+                continue;
+            };
+            let mut h = (*h).clone();
+            h.body = Block {
+                stmts: Vec::new(),
+                open: h.body.open,
+                close: h.body.close,
+                proofs: Vec::new(),
+            };
+            h.requires.clear();
+            h.decreases.clear();
+            h.recursion = None;
+            h.derives.clear();
+            h.contract_fns.clear();
+            for p in &mut h.params {
+                fold_spec(&mut p.range);
+            }
+            fold_spec(&mut h.result_range);
+            let mut own: HashSet<String> = h.params.iter().map(|p| p.name.norm.clone()).collect();
+            own.insert(h.name.norm.clone());
+            let mut v = Consts {
+                consts: &consts,
+                own,
+                results: &results,
+            };
+            for c in h.ensures.iter_mut() {
+                crate::walk::VisitMut::expr(&mut v, c);
+                calls_in(c, &mut todo);
+            }
+            carried.push(h);
+        }
+        carried.sort_by(|a, b| a.name.norm.cmp(&b.name.norm));
+        f.contract_fns = carried;
+    }
     items
+}
+
+/// The functions `e` calls, by name, in order.
+fn calls_in(e: &Expr, out: &mut Vec<String>) {
+    struct Calls<'o>(&'o mut Vec<String>);
+    impl crate::walk::VisitMut for Calls<'_> {
+        fn expr(&mut self, e: &mut Expr) {
+            if let ExprKind::Call { callee, .. } = &e.kind {
+                self.0.push(callee.norm.clone());
+            }
+            crate::walk::walk_expr(self, e);
+        }
+    }
+    let mut copy = e.clone();
+    crate::walk::VisitMut::expr(&mut Calls(out), &mut copy);
+}
+
+/// The imported items as the ranges read them (LN-862). An imported
+/// function's contracts call its module's functions by the module's
+/// names; each such call is renamed to the importer's function of the same
+/// definition (the same span: imported, by whatever name), or, where the
+/// importer has none, to a name of its own no program can write
+/// (`file:line:col#name`), and that function's signature and `-- ensures`,
+/// carried in `contract_fns`, are added as an item under it. So a callee's
+/// `-- ensures` reaches its calls in a contract whether the importer
+/// imports it or not, and a function of the importer's own that shares a
+/// module function's name is never mistaken for it.
+fn imported_contracts(program: &Program) -> Vec<Item> {
+    let mut by_span: HashMap<crate::span::Span, String> = HashMap::new();
+    for item in program
+        .items
+        .iter()
+        .chain(program.imported.iter().map(|i| &i.item))
+    {
+        if let Item::Function(f) = item {
+            by_span.insert(f.span, f.name.norm.clone());
+        }
+    }
+    struct Rename<'m>(&'m HashMap<String, String>);
+    impl crate::walk::VisitMut for Rename<'_> {
+        fn expr(&mut self, e: &mut Expr) {
+            if let ExprKind::Call { callee, .. } = &mut e.kind {
+                if let Some(to) = self.0.get(&callee.norm) {
+                    callee.norm = to.clone();
+                }
+            }
+            crate::walk::walk_expr(self, e);
+        }
+    }
+    let mut out: Vec<Item> = Vec::new();
+    let mut added: HashSet<String> = HashSet::new();
+    let mut extra: Vec<Item> = Vec::new();
+    for imp in &program.imported {
+        let mut item = imp.item.clone();
+        if let Item::Function(f) = &mut item {
+            if !f.contract_fns.is_empty() {
+                let names: HashMap<String, String> = f
+                    .contract_fns
+                    .iter()
+                    .map(|h| {
+                        let to = by_span.get(&h.span).cloned().unwrap_or_else(|| {
+                            // In front, so the name keeps its unit.
+                            format!(
+                                "{}:{}:{}#{}",
+                                h.span.file, h.span.line, h.span.col, h.name.norm
+                            )
+                        });
+                        (h.name.norm.clone(), to)
+                    })
+                    .collect();
+                let mut rename = Rename(&names);
+                for c in f.requires.iter_mut().chain(f.ensures.iter_mut()) {
+                    crate::walk::VisitMut::expr(&mut rename, c);
+                }
+                for h in std::mem::take(&mut f.contract_fns) {
+                    let to = &names[&h.name.norm];
+                    if by_span.contains_key(&h.span) || !added.insert(to.clone()) {
+                        continue;
+                    }
+                    let mut h = h;
+                    for c in h.ensures.iter_mut() {
+                        crate::walk::VisitMut::expr(&mut rename, c);
+                    }
+                    // The result keeps its written name inside its lines
+                    // (R66); only calls of it are renamed.
+                    let result = h.name.norm.clone();
+                    h.name.norm = to.clone();
+                    h.result = h.result.map(|mut r| {
+                        r.norm = result;
+                        r
+                    });
+                    extra.push(Item::Function(h));
+                }
+            }
+        }
+        out.push(item);
+    }
+    out.extend(extra);
+    out
 }
 
 /// A whole-number expression as a sum (R5, LN-065: a recursion's measure
