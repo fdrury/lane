@@ -1600,6 +1600,7 @@ fn command() -> ExitCode {
             }
         }
         "build" => native::build_command(&args[1..]),
+        "header" => native::library::header_command(&args[1..]),
         "timing" => timing_command(&args[1..]),
         "test" => testrun::command(&args[1..]),
         "fetch" => fetch::command(&args[1..]),
@@ -3225,6 +3226,8 @@ procedure main(void) {
             include_str!("main.rs"),
             include_str!("native/codegen.rs"),
             include_str!("native/codegen/coll.rs"),
+            include_str!("native/codegen/export.rs"),
+            include_str!("native/library.rs"),
             include_str!("native/runtime.rs"),
         ];
         let mut missing = Vec::new();

@@ -3763,6 +3763,47 @@ pub const EXPLANATIONS: &[(&str, &str, &str)] = &[
         "A job runs inside one window of its partition (LN-2249, LN-2252); an event task's job waits for a window with room for its budget.\n      Fix: make a window of the partition at least as long as the task's budget, or shorten the budget.",
     ),
     (
+        "L1420",
+        "A library C calls is built from a package that lists routines",
+        "`lane build x.lane --library` (and `lane header x.lane`) builds a library a C program \
+      calls (R54, design notes 13.4): the routines C may call are the ones the package's \
+      `.liner` lists, so the file must be a package's body with its `.liner` beside it, and \
+      the `.liner` must list at least one function or procedure.\n\
+      Fix: write `x.liner` beside `x.lane` with the signatures C may call, as the body writes \
+      them, then build again.",
+    ),
+    (
+        "L1421",
+        "A routine whose parameters or result can't cross to C",
+        "Every value that crosses to C has a layout both sides agree on and is checked as it \
+      comes in (R54): whole numbers (`_i`, with their ranges) as `int64_t`, floats as `double` \
+      or `float`, flags as `uint8_t` (0 or 1), characters as `char` (0 to 127), bit patterns \
+      and bytes as `uint8_t` to `uint64_t`, members of a choice as `int32_t`, records of those \
+      (and of text kept in a record) as a C struct with Lane's layout, and arrays and text of \
+      scalars as a pointer and lengths. Fixed-point numbers (LN-2327), nullable values, \
+      collections, 128-bit numbers, arrays of records or texts, named text types, and array \
+      or text results (LN-2328) don't cross yet. The message names the parameter or result.\n\
+      Fix: give C a routine that takes and gives values that cross, and call the rest from \
+      it; or leave the routine out of the `.liner`.",
+    ),
+    (
+        "L1422",
+        "A library C calls can't use the process built-ins",
+        "In a library the process belongs to the C program: its arguments, standard input, \
+      files and exit status (13.10), as do tasks, connections and device registers, which \
+      belong to a program with tasks. A library's routines may write to standard output and \
+      standard error, which it writes after each call.\n\
+      Fix: pass what the routine reads as parameters and give back what it finds; the C side \
+      reads the files and the arguments.",
+    ),
+    (
+        "L1423",
+        "A library C calls for a target not built yet",
+        "Libraries C calls are built for x86-64 Windows (a COFF `.obj`) and x86-64 Linux (an ELF \
+      `.o`) so far (LN-2330); the Cortex-M4 and WebAssembly back ends build programs only.\n\
+      Fix: build with `--target windows-x86-64` or `--target linux-x86-64`.",
+    ),
+    (
         "L1080",
         "More publications wait for their deadlines than Oven keeps (run time)",
         "Under logical execution time (LN-503) what a job publishes is seen at its deadline, so \
