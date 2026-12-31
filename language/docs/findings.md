@@ -17771,8 +17771,9 @@ fix. (c) comes with LN-2340 (b).
 
 A test program the Cortex-M4 kernel can't run is refused with L1430,
 which names why, and the tests print it as a note. Not built: programs
-joined by links (`with:`, LN-2164); a connection or a task's state that holds an array, text, a character
-or a nullable value; `watch` of a fixed-point value shows its stored
+joined by links (`with:`, LN-2164); a connection that holds an array,
+text, a character or a nullable value (a task's state may hold any
+value); `watch` of a fixed-point value shows its stored
 whole number, as on the VM and x86-64 (LN-2243). The kernel's text
 buffers hold 2,040 bytes each between flushes (what doesn't fit is
 dropped), and its publication queue 64 (L1080).
