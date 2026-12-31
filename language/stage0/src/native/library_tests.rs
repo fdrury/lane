@@ -766,6 +766,29 @@ fn a_proven_library_builds_only_when_every_check_is_proven() {
     .unwrap();
     let o = library::build_checked(&dir.join("p.lane"), Some("windows-x86-64"), Checks::None);
     assert!(o.built.is_some(), "{}", o.messages);
+    // A precondition is proved at each call in a proven build, and C's
+    // calls are proved nowhere (LN-2337).
+    let dir = scratch("proven_requires");
+    std::fs::write(
+        dir.join("lane.bakery"),
+        "project p {\n    lane: \"0.0.1\",\n}\n",
+    )
+    .unwrap();
+    let requires = "-- requires x__count_i > 0;";
+    std::fs::write(dir.join("p.liner"), format!("{signature}\n{requires}\n")).unwrap();
+    std::fs::write(
+        dir.join("p.lane"),
+        format!("{signature}\n{requires}\n{{\n    return x__count_i * 2__count_i;\n}} end doubled__count_i;\n"),
+    )
+    .unwrap();
+    let o = library::build_checked(&dir.join("p.lane"), Some("windows-x86-64"), Checks::None);
+    assert!(
+        o.built.is_none(),
+        "a proven library trusted C with a precondition"
+    );
+    assert!(o.messages.contains("error[L1424]"), "{}", o.messages);
+    let o = library::build_checked(&dir.join("p.lane"), Some("windows-x86-64"), Checks::Needed);
+    assert!(o.built.is_some(), "{}", o.messages);
 }
 
 /// LLVM's linker, as rustup installs it beside the compiler, if it is
