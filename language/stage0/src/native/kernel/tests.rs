@@ -673,3 +673,402 @@ procedure scenario(total__count_i_shared range 0 .. 1_000__count_i) {
         assert_eq!(others, expected, "{target:?}");
     }
 }
+
+/// A time table of partitions (LN-505, LN-2249): `control` runs in the
+/// first half of a 20 ms frame and `logging` in the second. The control
+/// task's releases are in its windows; the logger, an event task of
+/// `logging`, waits for its partition's window to take what `control`
+/// sent, natively as on the VM.
+const PARTITIONED: &str = "program sys {
+    clock: release_microseconds,
+}
+
+program test {
+    tests: sys,
+    main: scenario,
+}
+
+schedule frame {
+    program: sys,
+    major_frame: 20__milliseconds_i,
+}
+
+window control_window {
+    program: sys,
+    partition: control,
+    offset: 0__milliseconds_i,
+    duration: 10__milliseconds_i,
+}
+
+window logging_window {
+    program: sys,
+    partition: logging,
+    offset: 10__milliseconds_i,
+    duration: 10__milliseconds_i,
+}
+
+channel samples__count_i_channel {
+    program: sys,
+    capacity: 4,
+}
+
+task controller {
+    program: sys,
+    step: controlled__count_i,
+    initial: 0,
+    every: 20__milliseconds_i,
+    offset: 2__milliseconds_i,
+    deadline: 20__milliseconds_i,
+    budget: 1__milliseconds_i,
+    partition: control,
+}
+
+task logger {
+    program: sys,
+    step: logged,
+    on: samples__count_i_channel,
+    separation: 5__milliseconds_i,
+    deadline: 5__milliseconds_i,
+    budget: 2__milliseconds_i,
+    partition: logging,
+}
+
+task monitor {
+    program: sys,
+    step: monitored,
+    every: 20__milliseconds_i,
+    offset: 15__milliseconds_i,
+    deadline: 10__milliseconds_i,
+    budget: 1__milliseconds_i,
+    partition: logging,
+}
+";
+
+const PARTITIONED_SOURCE: &str = "constant MOST__COUNT_I := 1_000__count_i;
+
+procedure controlled__count_i(old__count_i range 0 .. 1_000__count_i,
+        samples__count_i_channel range 0 .. 1_000__count_i) range 0 .. 1_000__count_i {
+    constant NOW__RELEASE_MICROSECONDS_I := release_time();
+    send(samples__count_i_channel, old__count_i);
+    write_output(\"{NOW__RELEASE_MICROSECONDS_I}: control sends {old__count_i}\\n\");
+    return minimum(old__count_i + 1__count_i, MOST__COUNT_I);
+} end controlled__count_i;
+
+procedure logged(sample__count_i range 0 .. 1_000__count_i,
+        samples__count_i_channel range 0 .. 1_000__count_i) {
+    constant NOW__RELEASE_MICROSECONDS_I := release_time();
+    write_output(\"{NOW__RELEASE_MICROSECONDS_I}: logger takes {sample__count_i}\\n\");
+    return;
+} end logged;
+
+procedure monitored(void) {
+    constant NOW__RELEASE_MICROSECONDS_I := release_time();
+    write_output(\"{NOW__RELEASE_MICROSECONDS_I}: monitor\\n\");
+    return;
+} end monitored;
+";
+
+const PARTITIONED_TEST: &str =
+    "constant END__RELEASE_MICROSECONDS_I := 60_000__release_microseconds_i;
+
+procedure scenario(samples__count_i_channel range 0 .. 1_000__count_i) {
+    watch(samples__count_i_channel);
+    run_until(END__RELEASE_MICROSECONDS_I);
+    return;
+} end scenario;
+";
+
+#[test]
+fn a_time_table_runs_each_partition_in_its_windows() {
+    let l = project(
+        "partitions",
+        PARTITIONED,
+        RECIPE,
+        PARTITIONED_SOURCE,
+        PARTITIONED_TEST,
+    );
+    let schedule = l.system.as_ref().unwrap().schedule.clone().unwrap();
+    assert_eq!(schedule.major_frame, 20_000);
+    assert_eq!(schedule.partitions, ["control", "logging"]);
+    let out = agree(&l, "scenario");
+    assert_eq!(
+        out.replace("\r\n", "\n"),
+        "2000: control sends 0
+2000 microseconds: samples__count_i_channel <- 0
+10000: logger takes 0
+15000: monitor
+22000: control sends 1
+22000 microseconds: samples__count_i_channel <- 1
+30000: logger takes 1
+35000: monitor
+42000: control sends 2
+42000 microseconds: samples__count_i_channel <- 2
+50000: logger takes 2
+55000: monitor
+"
+    );
+    assert!(build(&l, "scenario", Target::host()).is_ok());
+    // Without the table, the logger takes each item as it is sent: the
+    // steps are the same code under both policies (LN-505).
+    let plain = PARTITIONED
+        .split("schedule frame {")
+        .next()
+        .unwrap()
+        .to_string()
+        + &PARTITIONED[PARTITIONED.find("channel samples").unwrap()..]
+            .replace("    partition: control,\n", "")
+            .replace("    partition: logging,\n", "");
+    let l = project(
+        "unpartitioned",
+        &plain,
+        RECIPE,
+        PARTITIONED_SOURCE,
+        PARTITIONED_TEST,
+    );
+    let out = agree(&l, "scenario");
+    assert!(out.contains("2000: logger takes 0"), "{out}");
+}
+
+/// Each check of a time table (LN-2249), by its code.
+#[test]
+fn a_time_table_is_checked() {
+    let codes = |bakery: &str| -> Vec<String> {
+        let dir = std::env::temp_dir().join(format!(
+            "lane-oven-table-{}-{}",
+            std::process::id(),
+            bakery.len()
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("lane.bakery"), bakery).unwrap();
+        std::fs::write(dir.join("sys.recipe"), RECIPE).unwrap();
+        std::fs::write(dir.join("sys.lane"), PARTITIONED_SOURCE).unwrap();
+        std::fs::write(dir.join("test.lane"), PARTITIONED_TEST).unwrap();
+        let l = crate::project::load(&dir.join("test.lane"), PARTITIONED_TEST).unwrap();
+        let mut out: Vec<String> = l
+            .diags
+            .iter()
+            .filter(|d| d.severity == Severity::Error)
+            .map(|d| d.code.to_string())
+            .collect();
+        out.sort();
+        out.dedup();
+        out
+    };
+    let without = |from: &str, to: &str| {
+        let (a, b) = (
+            PARTITIONED.find(from).unwrap(),
+            PARTITIONED.find(to).unwrap(),
+        );
+        format!("{}{}", &PARTITIONED[..a], &PARTITIONED[b..])
+    };
+    assert!(codes(PARTITIONED).is_empty());
+    // A partition, and windows, with no schedule.
+    assert_eq!(
+        codes(&without("schedule frame", "window control_window")),
+        ["L1403"]
+    );
+    // Two schedules.
+    assert_eq!(
+        codes(&PARTITIONED.replace(
+            "window control_window",
+            "schedule other {\n    program: sys,\n    major_frame: 20__milliseconds_i,\n}\n\nwindow control_window"
+        )),
+        ["L1404"]
+    );
+    // Windows that overlap, and one past the frame.
+    assert_eq!(
+        codes(&PARTITIONED.replace(
+            "    offset: 10__milliseconds_i,\n    duration: 10__milliseconds_i,",
+            "    offset: 8__milliseconds_i,\n    duration: 10__milliseconds_i,"
+        )),
+        ["L1405"]
+    );
+    assert_eq!(
+        codes(&PARTITIONED.replace(
+            "    offset: 10__milliseconds_i,\n    duration: 10__milliseconds_i,",
+            "    offset: 10__milliseconds_i,\n    duration: 11__milliseconds_i,"
+        )),
+        // The window is left out, so `logging` has none.
+        ["L1405", "L1406"]
+    );
+    // A task with no partition, and one with no window.
+    assert_eq!(
+        codes(&PARTITIONED.replace("    partition: control,\n}", "}")),
+        ["L1406"]
+    );
+    assert_eq!(
+        codes(&PARTITIONED.replace("    partition: control,\n}", "    partition: nowhere,\n}")),
+        ["L1406"]
+    );
+    // A period that doesn't divide the frame.
+    assert_eq!(
+        codes(&PARTITIONED.replace(
+            "    every: 20__milliseconds_i,\n    offset: 2__milliseconds_i,\n    deadline: 20__milliseconds_i,",
+            "    every: 15__milliseconds_i,\n    offset: 2__milliseconds_i,\n    deadline: 15__milliseconds_i,"
+        )),
+        ["L1407"]
+    );
+    // A release outside its partition's windows, and one too late in
+    // its window for its budget.
+    assert_eq!(
+        codes(&PARTITIONED.replace(
+            "    offset: 2__milliseconds_i,",
+            "    offset: 12__milliseconds_i,"
+        )),
+        ["L1408"]
+    );
+    assert_eq!(
+        codes(&PARTITIONED.replace(
+            "    offset: 2__milliseconds_i,",
+            "    offset: 9_500__microseconds_i,"
+        )),
+        ["L1408"]
+    );
+    // An event task whose budget no window holds.
+    assert_eq!(
+        codes(&PARTITIONED.replace(
+            "    separation: 5__milliseconds_i,\n    deadline: 5__milliseconds_i,\n    budget: 2__milliseconds_i,",
+            "    separation: 12__milliseconds_i,\n    deadline: 12__milliseconds_i,\n    budget: 11__milliseconds_i,"
+        )),
+        ["L1409"]
+    );
+}
+
+/// Watched records, floats and bit patterns, and a record of 320 bytes
+/// crossing a link (LN-2243): natively as on the VM.
+#[test]
+fn records_floats_and_bit_patterns_are_watched_and_cross_links() {
+    let fields: Vec<String> = (1..=40).map(|k| format!("f{k}__count_i")).collect();
+    let decl: String = fields
+        .iter()
+        .map(|f| format!("    {f} range 0 .. 1_000__count_i;\n"))
+        .collect();
+    let lit: Vec<String> = fields
+        .iter()
+        .map(|f| format!("        {f} := old__count_i,\n"))
+        .collect();
+    let recipe = format!(
+        "{RECIPE}unit volts;\n\nrecord frame {{\n{decl}}}\n\nrecord note {{\n    level__volts_f;\n    pattern__bits16;\n    on__flag;\n    gear__gear;\n}}\n"
+    );
+    let mut bakery = String::from(
+        "program ecus::sensor {
+    clock: release_microseconds,
+}
+
+program ecus::logger {
+    clock: release_microseconds,
+}
+
+program ecus::logger_test {
+    tests: ecus::logger,
+    with: ecus::sensor,
+    main: scenario,
+}
+
+task sampler {
+    program: ecus::sensor,
+    step: sampled__count_i,
+    initial: 0,
+    every: 1__milliseconds_i,
+    deadline: 1__milliseconds_i,
+    budget: 10__microseconds_i,
+}
+
+task logger {
+    program: ecus::logger,
+    step: logged,
+    on: frames__frame_channel,
+    separation: 1__milliseconds_i,
+    deadline: 1__milliseconds_i,
+    budget: 10__microseconds_i,
+}
+
+task noter {
+    program: ecus::logger,
+    step: noted,
+    on: notes__note_channel,
+    separation: 1__milliseconds_i,
+    deadline: 900__microseconds_i,
+    budget: 10__microseconds_i,
+}
+",
+    );
+    for side in ["sensor", "logger"] {
+        for c in ["frames__frame_channel", "notes__note_channel"] {
+            bakery.push_str(&format!(
+                "\nchannel {c} {{\n    program: ecus::{side},\n    capacity: 2,\n}}\n"
+            ));
+        }
+    }
+    for (name, c) in [
+        ("frames", "frames__frame_channel"),
+        ("notes", "notes__note_channel"),
+    ] {
+        bakery.push_str(&format!(
+            "\nlink {name} {{\n    from: ecus::sensor::{c},\n    to: ecus::logger::{c},\n    latency: 300__microseconds_i,\n}}\n"
+        ));
+    }
+    let sensor = format!(
+        "constant MOST__COUNT_I := 1_000__count_i;
+constant LEVEL__VOLTS_F := 0.1__volts_f;
+constant PATTERN__BITS16 := 0x0A5F;
+
+procedure sampled__count_i(old__count_i range 0 .. 1_000__count_i,
+        frames__frame_channel, notes__note_channel) range 0 .. 1_000__count_i {{
+    send(frames__frame_channel, frame {{
+{}    }});
+    send(notes__note_channel, note {{
+        level__volts_f := LEVEL__VOLTS_F,
+        pattern__bits16 := PATTERN__BITS16,
+        on__flag := true,
+        gear__gear := HIGH__GEAR,
+    }});
+    return minimum(old__count_i + 1__count_i, MOST__COUNT_I);
+}} end sampled__count_i;
+",
+        lit.concat()
+    );
+    let logger = "procedure logged(frame__frame, frames__frame_channel) {
+    constant NOW__RELEASE_MICROSECONDS_I := release_time();
+    write_output(\"{NOW__RELEASE_MICROSECONDS_I}: logger takes {frame__frame.f40__count_i}\\n\");
+    return;
+} end logged;
+
+procedure noted(note__note, notes__note_channel) {
+    constant NOW__RELEASE_MICROSECONDS_I := release_time();
+    write_output(\"{NOW__RELEASE_MICROSECONDS_I}: noted\\n\");
+    return;
+} end noted;
+";
+    let test = "constant END__RELEASE_MICROSECONDS_I := 3_000__release_microseconds_i;
+
+procedure scenario(frames__frame_channel, notes__note_channel) {
+    watch(frames__frame_channel);
+    watch(notes__note_channel);
+    run_until(END__RELEASE_MICROSECONDS_I);
+    return;
+} end scenario;
+";
+    let dir = std::env::temp_dir().join(format!("lane-oven-watched-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(dir.join("ecus")).unwrap();
+    std::fs::write(dir.join("lane.bakery"), &bakery).unwrap();
+    std::fs::write(dir.join("sys.recipe"), &recipe).unwrap();
+    std::fs::write(dir.join("ecus").join("sensor.lane"), &sensor).unwrap();
+    std::fs::write(dir.join("ecus").join("logger.lane"), logger).unwrap();
+    std::fs::write(dir.join("ecus").join("logger_test.lane"), test).unwrap();
+    let l = load(&dir.join("ecus").join("logger_test.lane"));
+    if let Err(d) = build(&l, "scenario", Target::host()) {
+        panic!("{}", l.sources.render(&d));
+    }
+    let out = agree(&l, "scenario");
+    assert!(out.contains("notes__note_channel <- note { "), "{out}");
+    assert!(out.contains("pattern__bits16 := 0x0a5f"), "{out}");
+    assert!(
+        out.contains("level__volts_f := 0.1000000000000000055511151231257827021181583404541015625"),
+        "{out}"
+    );
+    assert!(out.contains("f40__count_i := 1 }"), "{out}");
+    assert!(out.contains("logger takes 1"), "{out}");
+}

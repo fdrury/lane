@@ -493,7 +493,14 @@ impl Live {
             let waiting = (task.interrupt && self.raised[k])
                 || task.on.is_some_and(|c| !self.conns[c].queue.is_empty());
             if waiting {
-                consider(self.last[k].map_or(t + 1, |l| (l + task.separation).max(t + 1)));
+                let at = self.last[k].map_or(t + 1, |l| (l + task.separation).max(t + 1));
+                // An event task waits for a window of its partition too
+                // (LN-2249).
+                let at = match (&self.system.schedule, task.partition, task.on) {
+                    (Some(s), Some(p), Some(_)) => s.next_fit(p, at, task.budget).unwrap_or(at),
+                    _ => at,
+                };
+                consider(at);
             }
         }
         next
@@ -923,7 +930,13 @@ fn release(vm: &mut Vm, t: i64) -> R<()> {
                 } else if task.interrupt {
                     l.raised[k] && spaced
                 } else if let Some(c) = task.on {
-                    spaced && !l.conns[c].queue.is_empty()
+                    // Under a time table, in a window of its partition
+                    // with room for its budget (LN-2249).
+                    let open = match (&system.schedule, task.partition) {
+                        (Some(s), Some(p)) => s.fits(p, t, task.budget),
+                        _ => true,
+                    };
+                    spaced && open && !l.conns[c].queue.is_empty()
                 } else {
                     false
                 }

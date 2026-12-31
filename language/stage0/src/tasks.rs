@@ -57,6 +57,7 @@ use crate::span::Span;
 pub mod link;
 mod priority;
 pub mod run;
+pub mod schedule;
 pub mod wiring;
 
 pub use wiring::{check_wiring, System};

@@ -60,6 +60,32 @@ pub struct Bakery {
     pub connections: Vec<Connection>,
     /// Connections between two programs (LN-1360), in bakery order.
     pub links: Vec<Link>,
+    /// Time tables of partitions (LN-505, LN-2249): a program's major
+    /// frame, and each window of a partition in it, in bakery order.
+    pub schedules: Vec<Schedule>,
+    pub windows: Vec<Window>,
+}
+
+/// `schedule frame { program: sys, major_frame: 20__milliseconds_i, }`
+/// (LN-505, LN-2249): the program's tasks run in partitions, each only
+/// in its windows of a frame that repeats.
+#[derive(Debug, Clone)]
+pub struct Schedule {
+    pub name: Written<String>,
+    pub program: Written<String>,
+    pub major_frame: Duration,
+}
+
+/// `window control_first { program: sys, partition: control, offset:
+/// 0__milliseconds_i, duration: 8__milliseconds_i, }` (LN-2249): one
+/// stretch of the major frame in which the partition's tasks run.
+#[derive(Debug, Clone)]
+pub struct Window {
+    pub name: Written<String>,
+    pub program: Written<String>,
+    pub partition: Written<String>,
+    pub offset: Duration,
+    pub duration: Duration,
 }
 
 impl Bakery {
@@ -153,6 +179,8 @@ pub struct Task {
     pub above: Option<Written<String>>,
     /// The longest a job may run (LN-510); enforced by the kernel.
     pub budget: Duration,
+    /// The partition it runs in, under a time table (LN-505, LN-2249).
+    pub partition: Option<Written<String>>,
 }
 
 impl Task {
@@ -1092,6 +1120,7 @@ const KINDS: &[Kind] = &[
             required("deadline", Want::Duration(1)),
             required("budget", Want::Duration(1)),
             key("above", Want::Name),
+            key("partition", Want::Name),
         ],
     },
     Kind {
@@ -1151,6 +1180,28 @@ const KINDS: &[Kind] = &[
     },
     // A connection between two programs (LN-1360): both ends and the
     // medium; `tasks/link.rs`.
+    // A time table of partitions (LN-505, LN-2249): the major frame,
+    // then each window of a partition in it; `tasks/schedule.rs`.
+    Kind {
+        name: "schedule",
+        naming: Naming::Name,
+        many: true,
+        keys: &[
+            required("program", Want::Name),
+            required("major_frame", Want::Duration(1)),
+        ],
+    },
+    Kind {
+        name: "window",
+        naming: Naming::Name,
+        many: true,
+        keys: &[
+            required("program", Want::Name),
+            required("partition", Want::Name),
+            required("offset", Want::Duration(0)),
+            required("duration", Want::Duration(1)),
+        ],
+    },
     Kind {
         name: "link",
         naming: Naming::Name,
@@ -1230,7 +1281,7 @@ fn unit_in_key<'a>(kind: &Kind, written: &'a str) -> Option<(&'static str, &'a s
 fn not_a_kind(kind: &str) -> Option<&'static str> {
     Some(match kind {
         "profile" => "there are two profiles only, development and proven, chosen by `--checks none`; the target is chosen by `--target` from the `target` blocks (LN-524)",
-        "partition" | "schedule" | "table" => "partitions and time tables come after fixed priorities, with the same steps (LN-505)",
+        "partition" | "table" => "a partition is named by its `window` blocks and by its tasks' `partition:`; the time table is the `schedule` block (LN-505)",
         "health" => "the health step, told of overruns and of a channel's first drop (LN-504, LN-508), is not built yet",
         "variant" | "workspace" | "double" => "variants, test doubles, and workspaces come later (R34)",
         "recipe" => "recipes apply by folder (4.3); the bakery doesn't list them",
@@ -1923,6 +1974,35 @@ impl Checker {
             "task" | "interrupt" => self.task(kind.name == "interrupt", b, &v),
             "health" => self.health(b, &v),
             "shared" | "channel" | "device" => self.connection(kind.name, b, &v),
+            "schedule" => {
+                let (Some(program), Some(major_frame)) =
+                    (v.text("program"), v.duration("major_frame"))
+                else {
+                    return;
+                };
+                self.bakery.schedules.push(Schedule {
+                    name: name.expect("named"),
+                    program,
+                    major_frame,
+                });
+            }
+            "window" => {
+                let (Some(program), Some(partition), Some(offset), Some(duration)) = (
+                    v.text("program"),
+                    v.text("partition"),
+                    v.duration("offset"),
+                    v.duration("duration"),
+                ) else {
+                    return;
+                };
+                self.bakery.windows.push(Window {
+                    name: name.expect("named"),
+                    program,
+                    partition,
+                    offset,
+                    duration,
+                });
+            }
             "link" => {
                 let (Some(from), Some(to), Some(latency)) =
                     (v.text("from"), v.text("to"), v.duration("latency"))
@@ -2118,6 +2198,7 @@ impl Checker {
             deadline,
             budget,
             above: v.text("above"),
+            partition: v.text("partition"),
         });
     }
 
@@ -2163,6 +2244,7 @@ impl Checker {
             deadline,
             budget,
             above: v.text("above"),
+            partition: None,
         });
     }
 
@@ -2786,8 +2868,15 @@ limits {
         let (_, m, h) = one("profile proven {\n    lints: error,\n}\n");
         assert!(m.contains("`profile` is not a kind"), "{m}");
         assert!(h.contains("LN-524"), "{h}");
-        let (_, _, h) = one("schedule frames {\n    major: 10,\n}\n");
+        let (_, _, h) = one("partition control {\n    major: 10,\n}\n");
         assert!(h.contains("LN-505"), "{h}");
+        let d = parse("window w {\n    program: p,\n    partition: c,\n    ofset: 0__milliseconds_i,\n    duration: 1__milliseconds_i,\n}\n").1;
+        let e = d.iter().find(|d| d.message.contains("no key `ofset`"));
+        assert_eq!(
+            e.and_then(|e| e.help.as_deref()),
+            Some("did you mean `offset`?"),
+            "{d:#?}"
+        );
         let (_, m, h) = one("format money {\n    places := 2,\n}\n");
         assert!(m.contains("expected `:`"), "{m}");
         assert!(h.contains("not `:=`"), "{h}");

@@ -1101,10 +1101,11 @@ Bakery = { BakeryBlock } .
 (* A block: its kind (`project`, `dependency`, `format`, `target`,
    `program`, `limits`, `lints`, and for a program with tasks `task`,
    `interrupt`, `health`, `shared`, `channel`, and `device`, LN-501,
-   LN-1300, LN-561), its name, and its pairs. Checked:
+   LN-1300, LN-561, and its time table's `schedule` and `window`, LN-505),
+   its name, and its pairs. Checked:
    `limits` and `lints` have no name and every other kind has one (L0883);
    one pair per line, and the closing `}` on its own line (L0603). A
-   `task`, `interrupt`, `health`, `shared`, `channel`, or `device` block names the
+   `task`, `interrupt`, `health`, `shared`, `channel`, `device`, `schedule`, or `window` block names the
    program with tasks it belongs to, `program: brake_unit,`, a `program`
    block with a `clock` (L0884), so a project may hold several (LN-1261);
    its name is used once in that program (L0883). *)

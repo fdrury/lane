@@ -39,6 +39,8 @@ pub struct System {
     pub partners: Vec<Partner>,
     /// What the links between this program (0) and those (1 on) carry.
     pub routes: Vec<Route>,
+    /// Its time table of partitions, if it has one (LN-505, LN-2249).
+    pub schedule: Option<super::schedule::Schedule>,
 }
 
 /// A program run beside a tested one (LN-2164): its system and its code.
@@ -99,6 +101,9 @@ pub struct TaskPlan {
     /// The connection each of the step's connection parameters names, in
     /// order.
     pub args: Vec<usize>,
+    /// Under a time table (LN-505, LN-2249), its partition: a position in
+    /// the schedule's `partitions`.
+    pub partition: Option<usize>,
 }
 
 #[derive(Debug, Clone)]
@@ -491,6 +496,7 @@ pub fn check_wiring(
             priority: 0,
             part: part(&t.name.value).unwrap_or(0),
             args: Vec::new(),
+            partition: None,
         };
         // The step and its signature (L0859).
         let step = by_bakery_name(&w.routines, &t.step.value).map(|(n, f)| (n.clone(), *f));
@@ -788,6 +794,10 @@ pub fn check_wiring(
     // LN-1512).
     let order = super::priority::assign(&blocks, &mut tasks, file, shown);
     w.diags.extend(order);
+    // A time table of partitions, if the program has one (LN-505,
+    // LN-2249): each task's partition, and its releases in its windows.
+    let (schedule, diags) = super::schedule::plan(b, shown, file, &times, &mut tasks);
+    w.diags.extend(diags);
     let ok = !w
         .diags
         .iter()
@@ -812,6 +822,7 @@ pub fn check_wiring(
         parts,
         partners: Vec::new(),
         routes: Vec::new(),
+        schedule,
     });
     (system, w.diags)
 }

@@ -4353,8 +4353,9 @@ listed at the end.
   brake-by-wire example prints the same natively. Device registers are
   simulated as on the VM: a word starting at its reset value, read and
   written whole. What Oven doesn't run yet is refused with L1400
-  (LN-2243): watching a record, a float, a decimal or a bit pattern, and
-  a connection that carries an array or text.
+  (LN-2243): a connection that carries an array or text, and watching a
+  record that holds one; records, floats and bit patterns are watched
+  as the VM writes them, and a link carries a value of any size.
   - **Tables from the bakery, as data** (`native/kernel`): the task
     table (kind, period, offset, deadline, budget, separation, the
     channel that releases it, its member of `task_part`), the priority
@@ -4403,6 +4404,38 @@ listed at the end.
     a time-triggered architecture's table) is the simplest to certify
     but hard-codes every release; Oven keeps its release times as data
     and computes the order at each instant.
+- **A time table of partitions** (LN-505, the ARINC 653 way, LN-2249 to
+  LN-2252): the second scheduling policy, with the same steps. A
+  `schedule` block gives the program's major frame, which repeats from
+  time 0; each `window` block gives a partition one stretch of it; each
+  task names its partition, `partition: control,`, and runs by its
+  priority inside it:
+  ```
+  schedule frame { program: sys, major_frame: 20__milliseconds_i, }
+  window control_window { program: sys, partition: control,
+      offset: 0__milliseconds_i, duration: 10__milliseconds_i, }
+  ```
+  The table places the releases (LN-2250): every periodic release falls
+  in a window of its partition with room for its budget (L1408), so a
+  periodic job runs at its release and logical execution time sees what
+  it sees under priorities alone. An event task's job waits for a
+  window of its partition with room for its budget, as an ARINC 653
+  process waits for its partition. Interrupts and the health step are
+  above every partition (LN-2251). The checks are L1403 to L1409; the VM
+  and Oven run it alike, checked against each other.
+  - **How others do it.** ARINC 653 configures a module's major frame
+    and, per partition, a list of windows (offset, duration, whether the
+    window starts a partition's period); processes released while their
+    partition is shut wait for it. Lane keeps the frame and the windows,
+    one block each, but refuses a periodic release outside its windows,
+    so the table never changes what a step computes. A TTA or
+    TTEthernet schedule goes further: every job and every frame on the
+    network starts at a fixed time in a cluster cycle, computed offline;
+    Lane's windows are coarser, a partition's priorities deciding inside
+    each. AUTOSAR OS schedule tables are expiry points on a counter, each
+    activating tasks or setting events, with synchronisation to a global
+    time; Lane's releases stay the tasks' own periods and offsets, and
+    the table only says when each partition may run.
 - **On an FPGA** (13.12), `lane fpga` with no `--top` builds a
   program's periodic and event tasks, interrupts and health step as one
   module:
@@ -4413,8 +4446,8 @@ listed at the end.
 
 Not built yet: budgets enforced on a target, by the kernel's budget
 timer (LN-508); Taster's coverage of the coupling (5.3); Oven on a
-target; a time table of
-partitions (LN-505); and multicore (3.9),
+target, with a partition's windows on its timer; budgets per window in
+`lane timing` (LN-2252); and multicore (3.9),
 with data placed per core, cross-core communication only through
 deterministic channels, and interference analysis inputs for AMC 20-193
 / AC 20-193.

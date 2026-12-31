@@ -3728,6 +3728,41 @@ pub const EXPLANATIONS: &[(&str, &str, &str)] = &[
       or build without `--real-time`.",
     ),
     (
+        "L1403",
+        "A partition or window with no time table",
+        "A `window` block, or a task's `partition`, belongs to a program's time table of partitions (LN-505, LN-2249), which a `schedule` block gives: its major frame.\n      Fix: add `schedule frame { program: sys, major_frame: 20__milliseconds_i, }`, or remove the windows and the tasks' `partition`, and the tasks run by their priorities alone.",
+    ),
+    (
+        "L1404",
+        "Two time tables for one program",
+        "A program runs by one major frame (LN-2249).\n      Fix: keep one `schedule` block for the program, and give every window to it.",
+    ),
+    (
+        "L1405",
+        "Windows that overlap or leave the major frame",
+        "One partition runs at a time, in windows inside the major frame, which repeats from time 0 (LN-2249).\n      Fix: make each window's offset plus its duration at most the major frame, and start each window at or after the one before it ends.",
+    ),
+    (
+        "L1406",
+        "A task with no partition, or a partition with no window",
+        "Under a time table every task (but interrupts and the health step, LN-2251) runs in a partition, which its windows name (LN-2249).\n      Fix: write `partition: control,` in the task's block, naming a partition that has a `window`.",
+    ),
+    (
+        "L1407",
+        "A period that doesn't divide the major frame",
+        "Each major frame repeats the same releases, so every periodic task's period divides the frame (LN-2249).\n      Fix: make the major frame a multiple of every period of its tasks.",
+    ),
+    (
+        "L1408",
+        "A periodic release outside its partition's windows",
+        "The time table places each periodic release in a window of its task's partition, with room for its budget before the window closes (LN-2250), so the job runs at its release as under priorities alone.\n      Fix: move or widen the window, or change the task's offset, so every release in the frame falls in it.",
+    ),
+    (
+        "L1409",
+        "An event task's budget longer than every window",
+        "A job runs inside one window of its partition (LN-2249, LN-2252); an event task's job waits for a window with room for its budget.\n      Fix: make a window of the partition at least as long as the task's budget, or shorten the budget.",
+    ),
+    (
         "L1080",
         "More publications wait for their deadlines than Oven keeps (run time)",
         "Under logical execution time (LN-503) what a job publishes is seen at its deadline, so \
