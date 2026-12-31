@@ -92,9 +92,9 @@ sits in the section where it was registered, whatever its ID):
 | WebAssembly target build | 2030-2042 | 3 | 8 | 0 | 2 | 0 | 0 | 0 | 13 |
 | Stage 1 parser build | 2090-2102 | 9 | 1 | 0 | 3 | 0 | 0 | 0 | 13 |
 | Prover phase 3, part 2 | 2270-2274 | 2 | 0 | 0 | 2 | 0 | 0 | 1 | 5 |
-| Native kernel build | 2240-2248 | 1 | 7 | 0 | 1 | 0 | 0 | 0 | 9 |
+| Native kernel build | 2240-2253 | 1 | 11 | 0 | 2 | 0 | 0 | 0 | 14 |
 | Test and fuzz hygiene build, 2026-12-30 | 2300-2308 | 1 | 0 | 0 | 7 | 1 | 0 | 0 | 9 |
-| **Total** | | **383** | **162** | **107** | **575** | **10** | **1** | **8** | **1246** |
+| **Total** | | **383** | **166** | **107** | **576** | **10** | **1** | **8** | **1251** |
 
 Duplicates: LN-626 is a duplicate of LN-960, LN-1319 of LN-470, LN-1581, LN-1839 and LN-1888 of LN-1693, LN-1951 of LN-1944, LN-2063 of LN-2171, and LN-2274 of LN-1580. The register's counts are
 re-run whenever entries change status in bulk; if the table and the entries
@@ -1085,7 +1085,7 @@ branch is live validation at a boundary (R100); `lane timing` still
 reports when the rates show room.
 
 #### LN-505: Scheduling
-- Status: fixed in part (bfaa10a): decided (owner, 2026-11-26), the ARINC 653 way: fixed priorities first; then a time table of partitions with priorities inside each; same step code under both. Built: fixed priorities on the VM, in logical time; still to build: the kernel, time tables of partitions, and multicore
+- Status: fixed in part (bfaa10a; native kernel build 2026-12-30): decided (owner, 2026-11-26), the ARINC 653 way: fixed priorities first; then a time table of partitions with priorities inside each; same step code under both. Built: fixed priorities on the VM and under Oven, in logical time; a time table of partitions (`schedule` and `window` blocks, `partition:` in a task, LN-2249 to LN-2252), on the VM and under Oven, checked against each other; still to build: windows on a target's timer, per-window budgets in `lane timing`, and multicore
 - Source: [proposal](proposals/concurrency-and-timing.md) 3.8, 3.9
 - Rules: R5, R53
 
@@ -17275,24 +17275,33 @@ For example, with (1)(a) a task every 10 ms and one every 5 ms set the
 timer to 5 ms, then 10 ms, never waking between.
 
 #### LN-2243: What Oven doesn't run yet
-- Status: open
+- Status: fixed in part (native kernel build 2026-12-30)
 - Source: native kernel build, 2026-12-30
 - Rules: LN-511, LN-1360, LN-2164, LN-561
 
 A test program Oven can't run is refused with L1400, which names the
-reason; the VM runs it. Not built: (1) a device register wider than 8
-bytes (the VM's are 1, 2, 4 or 8); (2) `watch` of a connection that
-carries a record, a float, fixed point shown as a decimal, or a bit
-pattern (whole numbers, flags, members of a choice, and device
-registers are written); (3) a connection that carries an array or text,
-and a step whose state is one; (4) a value larger than 256 bytes carried
-by a link. Built since: two programs run together (`with:`, LN-2164)
-and the values links carry between them (LN-1360, LN-2247), so the
-brake-by-wire example runs natively too; and device registers (LN-561),
-simulated as the VM does: each a word of memory starting at its reset
-value, `read_device` one read of its bytes, `write_device` one write,
-watched as hexadecimal with "(the device)" after a write by the
-scenario.
+reason; the VM runs it. Built: `watch` of a connection carrying a whole
+number, a flag, a member of a choice, a float (its exact decimal, as
+`write_output` writes it), a bit pattern (`0x` and width/4 small
+hexadecimal digits, as the VM shows it), or a record of these
+(`note { level__volts_f := 0.1000..., pattern__bits16 := 0x0a5f, ... }`);
+device registers, simulated as the VM does (each a word of memory
+starting at its reset value, `read_device` one read of its bytes,
+`write_device` one write, watched as hexadecimal with "(the device)"
+after a write by the scenario), and since a register is always 1, 2, 4
+or 8 bytes (L1261) the refusal of wider ones is gone; two programs run
+together (`with:`, LN-2164) and the values links carry between them
+(LN-1360, LN-2247); a value of any size crossing a link that has the
+tested program at one end, the outbox's entries sized by its largest
+linked value (a record of 320 bytes is tested).
+Not built: (1) a connection that carries an array or text, and a step
+whose state is one; (2) `watch` of a record holding an array, text, a
+character or a bit pattern whose width is not a multiple of 4; (3) a
+link between two partners carrying a value larger than both 256 bytes
+and every link of the tested program. A fixed-point value is a stored
+whole number to both engines, and the VM's `watch` writes it as one
+(`Value::display` has no delta), so Oven writes the same; whether a
+watched fixed-point value should show its decimal is not decided here.
 Every scenario the stage 0 tests run on the VM is built and compared
 (`native/kernel/tests.rs`), and each refusal is printed as a note.
 
@@ -17426,6 +17435,111 @@ can rely on, and would also give `lane timing` its unit. `--real-time`
 on anything but a test program is L1402. Its output differs from the
 VM's wherever a measured fault appears, so the differential tests
 compare it with the faults left out (`native/kernel/tests.rs`).
+
+#### LN-2249: How the bakery writes a time table of partitions
+- Status: decision needed (built as (a))
+- Source: native kernel build, 2026-12-30; LN-505 (decided the ARINC 653 way)
+- Rules: R34, LN-505, LN-506
+
+A time table gives a program a major frame that repeats from time 0,
+and gives each partition windows of it; each task runs in one
+partition, by its priority inside it. Options: (a) one `schedule` block
+for the frame, one `window` block per window naming its partition, and
+`partition: control,` in each task's block; a partition is named by its
+windows; (b) a `partition` block that lists its windows, `windows: [0 ..
+8 ms, 10 .. 18 ms]`, which needs lists in the bakery; (c) no windows
+written: a tool computes them from the tasks' periods and budgets, as a
+cyclic executive's table generator does. A tiny example of (a):
+
+    schedule frame { program: sys, major_frame: 20__milliseconds_i, }
+    window control_window { program: sys, partition: control,
+        offset: 0__milliseconds_i, duration: 10__milliseconds_i, }
+
+Built: (a): each window is one block with keys the bakery already
+reads, as ARINC 653's configuration lists one `Window_Schedule` entry
+per window, and a window has a name a diagnostic can give. (c) suits a
+generator later, writing (a)'s blocks. Checks: a window or a
+`partition` with no `schedule` (L1403); two schedules for one program
+(L1404); windows that overlap or end after the frame (L1405); a task
+with no partition, or one with no window (L1406); a period that doesn't
+divide the frame (L1407).
+
+#### LN-2250: A periodic release outside its partition's windows
+- Status: decision needed (built as (a))
+- Source: native kernel build, 2026-12-30; LN-505, LN-503
+- Rules: LN-503, LN-505
+
+Under a time table, a periodic task may be released while its
+partition's window is shut. Options: (a) not allowed: every release in
+the frame falls in a window of its partition with room for its budget
+before the window closes, checked when the bakery is (L1408), so each
+periodic job runs at its release exactly as under priorities alone, and
+logical execution time sees the same values: the table changes no
+output of a periodic task; (b) the job waits for the next window, as an
+ARINC 653 process waits for its partition, reading what is visible
+when it runs, so its results may differ from priorities alone; (c) it
+waits, but reads the values visible at its release (a snapshot, as LET
+reads at the release), so the results stay the same. An event task's
+job always waits for a window of its partition with room for its
+budget, in every option, as it is released by what arrives. A tiny
+example: a task every 20 ms with offset 12 ms in `control`, whose
+window is 0 to 10 ms: (a) refuses it, "task `controller` is released at
+12000 microseconds, when no window of `control` is open"; (b) runs it at
+20 ms. Built: (a), the time-triggered way (TTA, TTEthernet's schedule):
+the table places the releases, and what the steps compute is the same
+under both policies, which is what LN-505 asks. (c) is the one to build
+if a program needs releases that don't fit.
+
+#### LN-2251: Interrupts and the health step under a time table
+- Status: decision needed (built as (a))
+- Source: native kernel build, 2026-12-30; LN-505, LN-507, LN-508
+- Rules: LN-507, LN-508
+
+Options: (a) interrupts and the health step belong to no partition and
+run whenever they are released, above every partition, as an ARINC 653
+module's interrupt handlers and health monitor belong to the operating
+system; (b) each names a partition and waits for its window, as an
+event task does; (c) a system partition with windows of its own holds
+them. A tiny example: an interrupt raised at 12 ms in a frame whose
+`control` window is 0 to 10 ms runs at 12 ms under (a), at 20 ms under
+(b). Built: (a): an interrupt block takes no `partition` key, and a
+fault is handled at once; its time comes out of the running window's,
+which `lane timing` should count against each partition (not built).
+
+#### LN-2252: How much of a window a job may take
+- Status: decision needed (built as (a))
+- Source: native kernel build, 2026-12-30; LN-505, LN-510
+- Rules: LN-510
+
+Options: (a) each job's budget fits between its release (or, for an
+event task, its start) and the end of its window: a periodic release
+is checked (L1408), an event task waits for a window with room
+(L1409 if none has); (b) the budgets of every job a window may hold
+together fit in it, since jobs in one window share it; (c) no check:
+the kernel stops a job when its window closes. A tiny example: two
+tasks of `control`, each with a 6 ms budget, released at 0 in a 10 ms
+window: (a) accepts them, (b) refuses them (12 ms in 10 ms), (c) stops
+the second at 10 ms. Built: (a), which needs no response-time analysis;
+(b) is the bound `lane timing` should check per window, with the
+partition's priorities (not built).
+
+#### LN-2253: `lane timing` and `lane fpga` don't know the time table
+- Status: open
+- Source: native kernel build, 2026-12-30
+- Rules: LN-505, LN-2249, LN-2252
+
+The time table (LN-2249) is honoured by the VM and by Oven, but two
+other readers of a program with tasks ignore it. `lane timing`
+(`timing/report.rs`) computes each task's worst-case response time from
+priorities alone, so for an event task in a partition it leaves out the
+wait for the partition's next window: an event that arrives at 9 ms,
+when `logging`'s window is 10 to 20 ms in a 20 ms frame, is answered no
+sooner than 10 ms, which the bound doesn't count, so the bound can be
+too small. `lane fpga` (`fpga/system.rs`) synthesizes the tasks with
+their priorities and no windows. Until each reads the schedule, the
+safe course is for both to refuse a program with a `schedule` block
+rather than report a bound or a circuit that ignores it; neither is
+changed yet.
 
 ## Test and fuzz hygiene build, 2026-12-30
 

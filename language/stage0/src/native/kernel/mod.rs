@@ -75,6 +75,10 @@ pub struct TaskRow {
     pub initial: Option<Initial>,
     /// The connection each of the step's connection parameters names.
     pub args: Vec<usize>,
+    /// Under a time table, an event task's windows that hold its budget
+    /// (LN-2249): (first start, last start) in the frame. `None`: it
+    /// runs whenever it is released.
+    pub windows: Option<Vec<(i64, i64)>>,
 }
 
 /// A row of the connection table, in the system's order (the health
@@ -110,24 +114,8 @@ pub struct Tables {
     pub health: Option<usize>,
     /// The members of `task_part`, in order.
     pub parts: Vec<String>,
-}
-
-/// Why Oven can't run a system yet (L1400).
-pub fn unsupported(system: &System) -> Option<String> {
-    let programs = std::iter::once(system).chain(system.partners.iter().map(|p| &p.system));
-    for s in programs {
-        if let Some(c) = s
-            .conns
-            .iter()
-            .find(|c| c.device.as_ref().is_some_and(|d| d.bytes > 8))
-        {
-            return Some(format!(
-                "`{}` is a device register wider than 8 bytes, which Oven doesn't simulate (LN-2243)",
-                c.name
-            ));
-        }
-    }
-    None
+    /// Under a time table (LN-505, LN-2249): the major frame.
+    pub frame: i64,
 }
 
 impl Tables {
@@ -158,6 +146,10 @@ impl Tables {
                     step: t.step.clone(),
                     initial: t.initial.clone(),
                     args: t.args.clone(),
+                    windows: match (&system.schedule, t.partition, t.on) {
+                        (Some(s), Some(p), Some(_)) => Some(s.starts(p, t.budget)),
+                        _ => None,
+                    },
                 }
             })
             .collect();
@@ -185,6 +177,7 @@ impl Tables {
             conns,
             health: system.health,
             parts: system.parts.clone(),
+            frame: system.schedule.as_ref().map_or(0, |s| s.major_frame),
         }
     }
 

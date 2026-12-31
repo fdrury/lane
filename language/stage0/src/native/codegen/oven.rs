@@ -257,9 +257,6 @@ impl<'p> Cg<'p> {
     /// Set Oven up for `system`, before any function is compiled: each
     /// connection's type and storage, and the labels the built-ins call.
     pub(super) fn oven_setup(&mut self, system: &crate::tasks::System, real_time: bool) -> CR<()> {
-        if let Some(why) = kernel::unsupported(system) {
-            return Err(refuse(Span::default(), why));
-        }
         self.oven_setup_side(system, &system.routes, 0, None)?;
         if real_time {
             let Some(tick) = clock::tick_of(&system.base) else {
@@ -353,10 +350,23 @@ impl<'p> Cg<'p> {
         let routed: Vec<bool> = (0..tables.conns.len())
             .map(|i| routes.iter().any(|r| r.from == (side, i)))
             .collect();
+        let linked = |i: usize| {
+            routes
+                .iter()
+                .any(|r| r.from == (side, i) || r.to == (side, i))
+        };
         let (outbox, ob_size, put, put_i64, clock) = match shared {
             Some(s) => s,
             None => {
-                let size = 32 + OB_VALUE;
+                // The tested program's end of every link it has carries
+                // the link's type, so its largest sizes the outbox's
+                // entries; a link between two partners has at least
+                // `OB_VALUE` bytes.
+                let most = (0..conn_sc.len())
+                    .filter(|&i| linked(i))
+                    .map(|i| round(conn_sc[i].size()) as i32)
+                    .fold(OB_VALUE, i32::max);
+                let size = 32 + most;
                 (
                     self.img.bss((8 + OB_CAP * size) as u32, 8),
                     size,
@@ -366,19 +376,15 @@ impl<'p> Cg<'p> {
                 )
             }
         };
-        let linked = |i: usize| {
-            routes
-                .iter()
-                .any(|r| r.from == (side, i) || r.to == (side, i))
-        };
-        if let Some(i) =
-            (0..conn_sc.len()).find(|&i| linked(i) && round(conn_sc[i].size()) as i32 > OB_VALUE)
+        if let Some(i) = (0..conn_sc.len())
+            .find(|&i| linked(i) && round(conn_sc[i].size()) as i32 > ob_size - 32)
         {
             return Err(refuse(
                 Span::default(),
                 format!(
-                    "`{}` carries a value larger than Oven's links carry ({OB_VALUE} bytes)",
-                    tables.conns[i].name
+                    "`{}` joins two partners with a value larger than any link of the tested program carries ({} bytes)",
+                    tables.conns[i].name,
+                    ob_size - 32
                 ),
             ));
         }
@@ -624,7 +630,7 @@ impl<'p> Cg<'p> {
                     return Err(refuse(
                         span,
                         format!(
-                            "`{}` holds values Oven doesn't write yet: whole numbers, flags, and members of a choice are written",
+                            "`{}` holds values Oven doesn't write yet: whole numbers, floats, flags, members of a choice, bit patterns a whole number of hexadecimal digits wide, and records of these are written",
                             self.oven().tables.conns[i].name
                         ),
                     ));
@@ -765,18 +771,42 @@ impl<'p> Cg<'p> {
         self.a.load(W64, Rax, watched);
         self.a.test_rr(W64, Rax, Rax);
         self.a.jcc(Cond::E, skip);
-        let (g, trace, digits) = (self.oven().g, self.oven().trace, self.oven().digits);
+        let (g, trace) = (self.oven().g, self.oven().trace);
         let name = self.oven().tables.conns[i].name.clone();
         self.k_stamp(trace, Mem::Symbol(g, NOW));
         self.k_text(trace, &format!("{name} := "));
         // As `devices::target::hex` writes it: 0x, then the digits, an
         // underscore before each group of four from the right.
-        let n = 2 * bytes as usize;
-        let table = self.string(b"0123456789ABCDEF");
+        self.k_hex(trace, word, 2 * bytes as usize, true);
+        let (job, end) = (self.a.new_label(), self.a.new_label());
+        self.a.load(W64, Rax, Mem::Symbol(g, IN_JOB));
+        self.a.test_rr(W64, Rax, Rax);
+        self.a.jcc(Cond::Ne, job);
+        self.k_text(trace, " (the device)\n");
+        self.a.jmp(end);
+        self.a.bind(job);
+        self.k_text(trace, "\n");
+        self.a.bind(end);
+        self.a.bind(skip);
+        Ok(())
+    }
+
+    /// Write the low `n` hexadecimal digits of the word at `word` to
+    /// `buf` after `0x`: in capitals with an underscore before each group
+    /// of four from the right when `device`, as `devices::target::hex`
+    /// writes a register; otherwise in small letters with no underscores,
+    /// as the VM shows a bit pattern. Keeps r11.
+    fn k_hex(&mut self, buf: Symbol, word: Mem, n: usize, device: bool) {
+        let digits = self.oven().digits;
+        let table = if device {
+            self.string(b"0123456789ABCDEF")
+        } else {
+            self.string(b"0123456789abcdef")
+        };
         let mut text = b"0x".to_vec();
         let mut places = Vec::new();
         for k in 0..n {
-            if k > 0 && (n - k) % 4 == 0 {
+            if device && k > 0 && (n - k) % 4 == 0 {
                 text.push(b'_');
             }
             places.push(text.len());
@@ -799,27 +829,30 @@ impl<'p> Cg<'p> {
             self.a.load_u8(Rax, Mem::Index(R10, Rdx, 1, 0));
             self.a.store8(Mem::Symbol(digits, pos as i32), Rax);
         }
-        self.a.lea(Rcx, Mem::Symbol(trace, 0));
+        self.a.lea(Rcx, Mem::Symbol(buf, 0));
         self.a.lea(Rdx, Mem::Symbol(digits, 0));
         self.imm(R8, text.len() as i64);
         let put = self.oven().put;
         self.a.call(put);
-        let (job, end) = (self.a.new_label(), self.a.new_label());
-        self.a.load(W64, Rax, Mem::Symbol(g, IN_JOB));
-        self.a.test_rr(W64, Rax, Rax);
-        self.a.jcc(Cond::Ne, job);
-        self.k_text(trace, " (the device)\n");
-        self.a.jmp(end);
-        self.a.bind(job);
-        self.k_text(trace, "\n");
-        self.a.bind(end);
-        self.a.bind(skip);
-        Ok(())
     }
 
     /// Whether Oven writes values of `sc` (a watched connection's).
     fn oven_shown(&self, sc: Sc) -> bool {
-        matches!(sc, Sc::Int | Sc::Bool | Sc::Choice(_))
+        match sc {
+            Sc::Int | Sc::Bool | Sc::Choice(_) => true,
+            Sc::Bits(w) => w > 0 && w % 4 == 0,
+            Sc::Float | Sc::Float32 => true,
+            Sc::Agg(..) => match self.agg_kind(sc) {
+                Some(AggKind::Record { fields, .. }) => fields.iter().all(|f| {
+                    f.dims.is_empty()
+                        && f.named.is_none()
+                        && f.coll.is_none()
+                        && self.oven_shown(f.elem)
+                }),
+                _ => false,
+            },
+            Sc::Char => false,
+        }
     }
 
     // ----- emitting the kernel --------------------------------------------
@@ -873,10 +906,18 @@ impl<'p> Cg<'p> {
     /// buffer `buf`, as `Value::display` writes it.
     fn k_show(&mut self, buf: Symbol, i: usize, ptr: Mem) {
         let sc = self.oven().conn_sc[i];
+        self.k_show_at(buf, sc, ptr, 0);
+    }
+
+    /// Append the value of type `sc` at `off` bytes past the address at
+    /// `ptr` to `buf`, as `Value::display` writes it: a record as
+    /// `name { field := value, ... }`, a float its exact decimal, a bit
+    /// pattern `0x` and its digits.
+    fn k_show_at(&mut self, buf: Symbol, sc: Sc, ptr: Mem, off: i32) {
         match sc {
             Sc::Int => {
                 self.a.load(W64, Rax, ptr);
-                self.a.load(W64, Rdx, Mem::Base(Rax, 0));
+                self.a.load(W64, Rdx, Mem::Base(Rax, off));
                 self.a.lea(Rcx, Mem::Symbol(buf, 0));
                 let put = self.oven().put_i64;
                 self.a.call(put);
@@ -884,7 +925,7 @@ impl<'p> Cg<'p> {
             Sc::Bool => {
                 let (no, done) = (self.a.new_label(), self.a.new_label());
                 self.a.load(W64, Rax, ptr);
-                self.a.load_u8(Rax, Mem::Base(Rax, 0));
+                self.a.load_u8(Rax, Mem::Base(Rax, off));
                 self.a.test_rr(W64, Rax, Rax);
                 self.a.jcc(Cond::E, no);
                 self.k_text(buf, "true");
@@ -899,7 +940,7 @@ impl<'p> Cg<'p> {
                 for (k, name) in names.iter().enumerate() {
                     let next = self.a.new_label();
                     self.a.load(W64, Rax, ptr);
-                    self.a.load(W32, Rax, Mem::Base(Rax, 0));
+                    self.a.load(W32, Rax, Mem::Base(Rax, off));
                     self.a.cmp_ri(W64, Rax, k as i32);
                     self.a.jcc(Cond::Ne, next);
                     self.k_text(buf, name);
@@ -908,7 +949,39 @@ impl<'p> Cg<'p> {
                 }
                 self.a.bind(done);
             }
-            _ => {}
+            // Its exact decimal (`floats::show`), as `write_output` writes
+            // it; a binary32 float as the binary64 equal to it (LN-620).
+            Sc::Float | Sc::Float32 => {
+                let text = self.rt.float_text;
+                self.a.load(W64, Rax, ptr);
+                self.load_elem(Rcx, sc, Mem::Base(Rax, off));
+                self.a.lea(Rdx, Mem::Symbol(text, 0));
+                self.a.call(self.rt.fmt_f64);
+                self.a.lea(Rdx, Mem::Symbol(text, 0));
+                self.a.mov_rr(W64, R8, Rax);
+                self.a.alu_rr(Alu::Sub, W64, R8, Rdx);
+                self.a.lea(Rcx, Mem::Symbol(buf, 0));
+                let put = self.oven().put;
+                self.a.call(put);
+            }
+            Sc::Bits(w) => {
+                self.a.load(W64, R11, ptr);
+                self.k_hex(buf, Mem::Base(R11, off), w as usize / 4, false);
+            }
+            Sc::Agg(..) => {
+                let Some(AggKind::Record { text, fields }) = self.agg_kind(sc).cloned() else {
+                    return;
+                };
+                self.k_text(buf, &format!("{text} {{ "));
+                for (k, f) in fields.iter().enumerate() {
+                    let sep = if k > 0 { ", " } else { "" };
+                    self.k_text(buf, &format!("{sep}{} := ", f.norm));
+                    self.k_show_at(buf, f.elem, ptr, off + f.offset as i32);
+                }
+                self.k_text(buf, " }");
+            }
+            // Never watched (`oven_shown`).
+            Sc::Char => {}
         }
     }
 
@@ -1371,6 +1444,28 @@ impl<'p> Cg<'p> {
                     }
                     Kind::Event => {
                         spaced(self);
+                        if let Some(windows) = &row.windows {
+                            // Under a time table, in a window of its
+                            // partition with room for its budget (LN-2249).
+                            let frame = self.oven().tables.frame;
+                            let open = self.a.new_label();
+                            self.a.load(W64, Rax, t);
+                            self.a.cqo();
+                            self.imm(Rcx, frame);
+                            self.a.idiv(W64, Rcx);
+                            for &(s, last) in windows {
+                                let after = self.a.new_label();
+                                self.imm(R8, s);
+                                self.a.cmp_rr(W64, Rdx, R8);
+                                self.a.jcc(Cond::L, after);
+                                self.imm(R8, last);
+                                self.a.cmp_rr(W64, Rdx, R8);
+                                self.a.jcc(Cond::Le, open);
+                                self.a.bind(after);
+                            }
+                            self.a.jmp(next);
+                            self.a.bind(open);
+                        }
                         let c = row.on.expect("an event task's channel");
                         let count = self.oven().cw(CW_COUNT, c);
                         self.a.load(W64, Rax, count);
@@ -2406,6 +2501,39 @@ impl<'p> Cg<'p> {
             self.a.jcc(Cond::Ge, later);
             self.a.mov_rr(W64, Rcx, Rax);
             self.a.bind(later);
+            if let Some(windows) = &row.windows {
+                // The first start at or after rcx in a window of its
+                // partition (LN-2249); r9 and r10 are kept.
+                let frame = self.oven().tables.frame;
+                self.a.mov_rr(W64, Rax, Rcx);
+                self.a.cqo();
+                self.imm(R8, frame);
+                self.a.idiv(W64, R8);
+                self.a.mov_rr(W64, R11, Rcx);
+                self.a.alu_rr(Alu::Sub, W64, R11, Rdx);
+                self.imm(Rax, i64::MAX);
+                for &(s, last) in windows {
+                    let (wrap, have, skip) =
+                        (self.a.new_label(), self.a.new_label(), self.a.new_label());
+                    self.imm(R8, last);
+                    self.a.cmp_rr(W64, Rdx, R8);
+                    self.a.jcc(Cond::G, wrap);
+                    self.imm(R8, s);
+                    self.a.cmp_rr(W64, Rdx, R8);
+                    self.a.jcc(Cond::L, have);
+                    self.a.mov_rr(W64, R8, Rdx);
+                    self.a.jmp(have);
+                    self.a.bind(wrap);
+                    self.imm(R8, frame + s);
+                    self.a.bind(have);
+                    self.a.alu_rr(Alu::Add, W64, R8, R11);
+                    self.a.cmp_rr(W64, R8, Rax);
+                    self.a.jcc(Cond::Ge, skip);
+                    self.a.mov_rr(W64, Rax, R8);
+                    self.a.bind(skip);
+                }
+                self.a.mov_rr(W64, Rcx, Rax);
+            }
             consider(self);
             self.a.bind(not);
         }
