@@ -134,18 +134,22 @@ fn field_ranges(program: &crate::ast::Program, ir: &crate::ir::Program) -> Field
         .filter_map(|g| g.konst.map(|v| (g.name.norm.as_str(), v)))
         .collect();
     let value = |n: &crate::ast::Name| consts.get(n.norm.as_str()).copied();
-    let mut out = FieldRanges::new();
+    let mut out = FieldRanges::default();
     for item in &program.items {
         let Item::Record(r) = item else {
             continue;
         };
         for f in &r.fields {
+            let key = (r.name.norm.clone(), f.name.norm.clone());
+            if let Some(steps) = fixed_range(&f.range, &f.delta) {
+                out.fixed.insert(key.clone(), steps);
+            }
             if let Some(RangeSpec::Bounds { low, high, .. }) = &f.range {
                 if let (Some(lo), Some(hi)) = (
                     crate::ranges::fold(low, &value),
                     crate::ranges::fold(high, &value),
                 ) {
-                    out.insert((r.name.norm.clone(), f.name.norm.clone()), (lo, hi));
+                    out.whole.insert(key, (lo, hi));
                 }
             }
         }
@@ -161,6 +165,46 @@ pub struct Outcome {
     pub exit: u8,
 }
 
+/// The fixed-point parameters and result of the routine `norm` (LN-2327):
+/// each one's delta 1/N and its range in steps, when both are written in
+/// numbers (`range 0.0 .. 1_000.0__metres_q delta 0.001`).
+fn fixed_steps(
+    program: &crate::ast::Program,
+    norm: &str,
+) -> (Vec<Option<export::FixedSteps>>, Option<export::FixedSteps>) {
+    let steps = fixed_range;
+    for item in &program.items {
+        if let Item::Function(f) = item {
+            if f.name.norm.eq_ignore_ascii_case(norm) {
+                let params = f.params.iter().map(|p| steps(&p.range, &p.delta)).collect();
+                return (params, steps(&f.result_range, &f.result_delta));
+            }
+        }
+    }
+    (Vec::new(), None)
+}
+
+/// A fixed-point value's delta 1/N and range in steps, when both are
+/// written in numbers and the range fits 64 bits. The checker has already
+/// written each literal bound as its stored whole number of steps
+/// (`units::fixed_bounds`); a bound that names a constant is left as it
+/// is, and isn't taken.
+fn fixed_range(
+    range: &Option<RangeSpec>,
+    delta: &Option<crate::ast::Delta>,
+) -> Option<export::FixedSteps> {
+    let den = crate::fixed::den(delta.as_ref()?).ok()?;
+    let Some(RangeSpec::Bounds { low, high, .. }) = range else {
+        return None;
+    };
+    let steps = |e: &crate::ast::Expr| match crate::fixed::exact(e) {
+        Some((k, 1)) => Some(k),
+        _ => None,
+    };
+    let (lo, hi) = (steps(low)?, steps(high)?);
+    (i128::from(i64::MIN) <= lo && hi <= i128::from(i64::MAX)).then_some((den, lo, hi))
+}
+
 fn refused(d: Diagnostic) -> Outcome {
     Outcome {
         built: None,
@@ -171,6 +215,7 @@ fn refused(d: Diagnostic) -> Outcome {
 
 /// Build the library of the package whose body is at `path` for
 /// `target` (a system, or a bakery `target` block; the host's when none).
+#[cfg(test)]
 pub fn build(path: &Path, target: Option<&str>) -> Outcome {
     build_checked(path, target, Checks::Needed)
 }
@@ -263,9 +308,12 @@ pub fn build_checked(path: &Path, target: Option<&str>, checks: Checks) -> Outco
         let Some(&func) = ir.func_index.get(&norm) else {
             continue;
         };
+        let (fixed, fixed_result) = fixed_steps(&loaded.program, &norm);
         exports.push(Exported {
             func: func as usize,
             signature,
+            fixed,
+            fixed_result,
         });
     }
     if exports.is_empty() {

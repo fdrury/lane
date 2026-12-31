@@ -110,7 +110,16 @@ const C_FRAME: u32 = 0x78;
 pub struct Exported {
     pub func: usize,
     pub signature: String,
+    /// Each parameter's, then the result's, fixed-point delta 1/N and range
+    /// in steps, `(N, low, high)`, when it is a fixed-point number whose
+    /// range is written in numbers (LN-2327): the IR keeps neither.
+    pub fixed: Vec<Option<FixedSteps>>,
+    pub fixed_result: Option<FixedSteps>,
 }
+
+/// A fixed-point value at the boundary: the N of its delta 1/N, and its
+/// range in steps of the delta.
+pub type FixedSteps = (u64, i128, i128);
 
 /// What a library build gives: the object file, the C header, and sizes.
 pub struct LibraryOutput {
@@ -125,8 +134,31 @@ pub struct LibraryOutput {
 }
 
 /// What the boundary needs that the IR doesn't keep: each record field's
-/// declared range, by record and field (lowercased).
-pub type FieldRanges = HashMap<(String, String), (i128, i128)>;
+/// declared range, by record and field (lowercased); and each fixed-point
+/// field's delta and range in steps (LN-2327).
+#[derive(Default)]
+pub struct FieldRanges {
+    pub whole: HashMap<(String, String), (i128, i128)>,
+    pub fixed: HashMap<(String, String), FixedSteps>,
+}
+
+impl FieldRanges {
+    /// A whole-number field's range.
+    pub fn get(&self, key: &(String, String)) -> Option<&(i128, i128)> {
+        self.whole.get(key)
+    }
+
+    /// What the field `name` of record `record` crosses as, a fixed-point
+    /// one included.
+    fn leaf_of(&self, cg: &Cg<'_>, sc: Sc, record: &str, name: &str) -> Option<BLeaf> {
+        let key = (record.to_string(), name.to_string());
+        cg.boundary_leaf(sc, name, self.get(&key).copied())
+            .or_else(|| {
+                let f = self.fixed.get(&key)?;
+                (sc == Sc::Int).then_some(BLeaf::Fixed(*f))
+            })
+    }
+}
 
 /// A C argument's machine class.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -145,6 +177,9 @@ struct CArg {
 #[derive(Clone, Debug)]
 enum BLeaf {
     Whole(Option<(i128, i128)>),
+    /// A fixed-point number (LN-108), as its stored whole number of steps
+    /// of 1/N: checked against its range in steps, as a whole number is.
+    Fixed(FixedSteps),
     Float,
     Float32,
     Flag,
@@ -236,7 +271,7 @@ fn refuse(span: Span, msg: String, help: &str) -> Diagnostic {
 /// The C type a scalar crosses as.
 fn c_scalar(leaf: &BLeaf, prefix: &str, choices: &[String]) -> String {
     match leaf {
-        BLeaf::Whole(_) => "int64_t".into(),
+        BLeaf::Whole(_) | BLeaf::Fixed(_) => "int64_t".into(),
         BLeaf::Float => "double".into(),
         BLeaf::Float32 => "float".into(),
         BLeaf::Flag => "uint8_t".into(),
@@ -251,6 +286,14 @@ fn leaf_note(leaf: &BLeaf) -> String {
     match leaf {
         BLeaf::Whole(Some((lo, hi))) => format!("{} .. {}", group(*lo), group(*hi)),
         BLeaf::Whole(None) => "any".into(),
+        BLeaf::Fixed((den, lo, hi)) => format!(
+            "steps of {} ({} .. {} steps: {} .. {})",
+            crate::fixed::delta_text(*den),
+            group(*lo),
+            group(*hi),
+            crate::fixed::show(*lo, *den),
+            crate::fixed::show(*hi, *den)
+        ),
         BLeaf::Float => "finite".into(),
         BLeaf::Float32 => "finite".into(),
         BLeaf::Flag => "0 false, 1 true".into(),
@@ -330,14 +373,18 @@ impl<'p> Cg<'p> {
                     }
                 },
                 Sc::Int => {
-                    let range = ranges.get(&(text.to_ascii_lowercase(), f.norm.clone()));
-                    if self.boundary_leaf(Sc::Int, &f.norm, range.copied()).is_none() {
-                        return Err(format!(
-                            "field `{}` of `{text}` is a fixed-point number (LN-2327)",
-                            f.norm
-                        ));
+                    let rec = text.to_ascii_lowercase();
+                    match ranges.leaf_of(self, Sc::Int, &rec, &f.norm) {
+                        None => {
+                            return Err(format!(
+                                "field `{}` of `{text}` is a fixed-point number whose range isn't written in numbers (LN-2327)",
+                                f.norm
+                            ))
+                        }
+                        Some(BLeaf::Fixed(_)) => continue,
+                        Some(_) => {}
                     }
-                    if range.is_none() {
+                    if ranges.get(&(rec, f.norm.clone())).is_none() {
                         return Err(format!(
                             "field `{}` of `{text}` has no range of constants to check it against",
                             f.norm
@@ -396,7 +443,7 @@ impl<'p> Cg<'p> {
         let strided = entry.strided.clone();
         let result_ty = entry.result.clone();
         let result_cap = entry.result_cap;
-        let help = "the boundary takes whole numbers (`_i`, with ranges), floats, flags, characters, bit patterns, bytes, members of a choice, records of those, arrays and text of scalars, and nullable values and records; give the C side a routine that takes those, and call the rest from it";
+        let help = "the boundary takes whole numbers (`_i`, with ranges), fixed-point numbers (`_q`, with ranges in numbers), floats, flags, characters, bit patterns, bytes, members of a choice, records of those, arrays and text of scalars, and nullable values and records; give the C side a routine that takes those, and call the rest from it";
         let mut params = Vec::new();
         for (k, ty) in tys.iter().enumerate() {
             let slot = &info.locals[k];
@@ -428,10 +475,14 @@ impl<'p> Cg<'p> {
                     _ => return Err(why("is a 128-bit number or a named text type (LN-2328)")),
                 },
                 Ty::S(s) => {
-                    match self.boundary_leaf(*s, &slot.name.norm, slot.range) {
-                        Some(l) => BParam::Scalar(l),
-                        None => return Err(why(
-                            "is a fixed-point number (LN-2327) or a type the boundary doesn't take",
+                    match (
+                        self.boundary_leaf(*s, &slot.name.norm, slot.range),
+                        e.fixed.get(k).copied().flatten(),
+                    ) {
+                        (Some(l), _) => BParam::Scalar(l),
+                        (None, Some(f)) if *s == Sc::Int => BParam::Scalar(BLeaf::Fixed(f)),
+                        (None, _) => return Err(why(
+                            "is a fixed-point number whose range isn't written in numbers, or a type the boundary doesn't take (LN-2327)",
                         )),
                     }
                 }
@@ -483,9 +534,17 @@ impl<'p> Cg<'p> {
                 _ => return Err(why_result("is a 128-bit number or a named text type (LN-2328)")),
             },
             (Some(Ty::S(s)), true) => {
-                match self.boundary_leaf(*s, &info.fname.norm, info.result_range) {
-                    Some(l) => Result_::Scalar(l, *s),
-                    None => return Err(why_result("is a fixed-point number (LN-2327)")),
+                match (
+                    self.boundary_leaf(*s, &info.fname.norm, info.result_range),
+                    e.fixed_result,
+                ) {
+                    (Some(l), _) => Result_::Scalar(l, *s),
+                    (None, Some(f)) if *s == Sc::Int => Result_::Scalar(BLeaf::Fixed(f), *s),
+                    (None, _) => {
+                        return Err(why_result(
+                            "is a fixed-point number whose range isn't written in numbers (LN-2327)",
+                        ))
+                    }
                 }
             }
             (Some(Ty::A(sc, dims)), true)
@@ -679,7 +738,7 @@ impl<'p> Cg<'p> {
     /// `bad` if it is outside. Uses r11.
     fn check_leaf(&mut self, leaf: &BLeaf, bad: Label) {
         match leaf {
-            BLeaf::Whole(Some((lo, hi))) => {
+            BLeaf::Whole(Some((lo, hi))) | BLeaf::Fixed((_, lo, hi)) => {
                 if *lo > i64::MIN as i128 {
                     self.a.mov_ri64(R11, *lo as i64);
                     self.a.cmp_rr(W64, Rax, R11);
@@ -843,9 +902,8 @@ impl<'p> Cg<'p> {
             }
             Some(_) => unreachable!("checked by record_crosses"),
             None => {
-                let range = record.and_then(|r| ranges.get(&(r.to_string(), name.to_string())));
-                let leaf = self
-                    .boundary_leaf(sc, name, range.copied())
+                let leaf = ranges
+                    .leaf_of(self, sc, record.unwrap_or(""), name)
                     .expect("checked by record_crosses");
                 self.load_sc(sc, Mem::Base(src, off));
                 match dst {
@@ -1209,7 +1267,9 @@ impl<'p> Cg<'p> {
     /// from its C width (a C caller leaves the bits above it undefined).
     fn load_c(&mut self, leaf: &BLeaf, mem: Mem) {
         match leaf {
-            BLeaf::Whole(_) | BLeaf::Float | BLeaf::Bits(64) => self.a.load(W64, Rax, mem),
+            BLeaf::Whole(_) | BLeaf::Fixed(_) | BLeaf::Float | BLeaf::Bits(64) => {
+                self.a.load(W64, Rax, mem)
+            }
             BLeaf::Float32 | BLeaf::Bits(32) | BLeaf::Choice(..) => self.a.load(W32, Rax, mem),
             BLeaf::Bits(16) => self.a.load_u16(Rax, mem),
             BLeaf::Flag | BLeaf::Character | BLeaf::Bits(_) => self.a.load_u8(Rax, mem),
@@ -1586,7 +1646,7 @@ impl<'p> Cg<'p> {
         let choices = self.choice_names();
         let mut h = String::new();
         h.push_str(&format!(
-            "/* {prefix}.h: the C interface of the Lane package `{prefix}`, written by\n   `lane build --library` (design notes 13.4, R54). Don't edit it: build again.\n\n   Call {prefix}__init() once before anything else, and again after a call\n   returns {up}__STOPPED or {up}__OUTPUT_FAILED. Every entry point returns a\n   status and gives its result, if any, through the pointer it takes last.\n   The library runs one call at a time on a stack of its own ({} KiB), and\n   keeps no pointer it is given after the call returns. */\n\n",
+            "/* {prefix}.h: the C interface of the Lane package `{prefix}`, written by\n   `lane build --library` (design notes 13.4, R54). Don't edit it: build again.\n\n   Call {prefix}__init() once before anything else, and again after a call\n   returns {up}__STOPPED or {up}__OUTPUT_FAILED. Every entry point returns a\n   status and gives its result, if any, through the pointers it takes last.\n   The library runs one call at a time on a stack of its own ({} KiB), and\n   keeps no pointer it is given after the call returns. */\n\n",
             stack / 1024
         ));
         h.push_str(&format!("#ifndef {guard}\n#define {guard}\n\n#include <stddef.h>\n#include <stdint.h>\n\n#ifdef __cplusplus\nextern \"C\" {{\n#endif\n\n"));
@@ -1683,13 +1743,10 @@ impl<'p> Cg<'p> {
                         let dims: String = f.dims.iter().map(|d| format!("[{d}]")).collect();
                         let note = match (self.agg_kind(f.elem), f.elem) {
                             (Some(_), _) => String::new(),
-                            (None, Sc::Int) => {
-                                let r = match ranges.get(&(rec.clone(), f.norm.clone())) {
-                                    Some((lo, hi)) => format!("{} .. {}", group(*lo), group(*hi)),
-                                    None => "any".into(),
-                                };
-                                format!(" /* {r} */")
-                            }
+                            (None, Sc::Int) => match ranges.leaf_of(self, Sc::Int, &rec, &f.norm) {
+                                Some(l) => format!(" /* {} */", leaf_note(&l)),
+                                None => " /* any */".into(),
+                            },
                             (None, s) => match self.boundary_leaf(s, &f.norm, None) {
                                 Some(l) => format!(" /* {} */", leaf_note(&l)),
                                 None => String::new(),

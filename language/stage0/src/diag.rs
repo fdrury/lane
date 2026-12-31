@@ -3782,8 +3782,10 @@ pub const EXPLANATIONS: &[(&str, &str, &str)] = &[
       (and of text kept in a record) as a C struct with Lane's layout, and arrays and text of \
       scalars as a pointer and lengths, nullable values as a pointer (null for null), and \
       array and text results as a buffer C gives (and a place for the length, when it is \
-      known only when running). Fixed-point numbers (LN-2327), collections, 128-bit \
-      numbers, arrays of records or texts, and named text types (LN-2328) don't cross yet. The message names the parameter or result.\n\
+      known only when running), and fixed-point numbers (`_q`) as `int64_t`, their steps of \
+      the delta. Collections, 128-bit numbers, arrays of records or texts, named text types \
+      (LN-2328), and fixed-point numbers whose range isn't written in numbers (LN-2327) \
+      don't cross yet. The message names the parameter or result.\n\
       Fix: give C a routine that takes and gives values that cross, and call the rest from \
       it; or leave the routine out of the `.liner`.",
     ),
