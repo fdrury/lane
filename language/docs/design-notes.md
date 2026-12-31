@@ -4399,7 +4399,9 @@ listed at the end.
   step's `-- requires`, nothing it published is seen (under logical
   execution time a publication waits for the deadline), and what it sent
   stays sent. A channel's first drop (LN-1264) and an interrupt raised
-  again while one waits (LN-1267) are faults too.
+  again while one waits (LN-1267) are faults too. The health step's own
+  overrun is written but never told to it, or one that always overruns
+  would tell itself forever (LN-2355).
 
   ```
   procedure handled__health_log(old__health_log, fault__task_fault) {

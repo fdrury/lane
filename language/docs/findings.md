@@ -17790,7 +17790,7 @@ let a budget name its function with its module's path, but splits one
 chip's timing model over several blocks.
 
 #### LN-2355: A health step that overruns is told of its own overrun
-- Status: decision needed (built as (a))
+- Status: decision needed (built as (b), 8f84bd6)
 - Source: kernel round 3 build, 2026-12-31; LN-2352
 - Rules: LN-508, LN-1300
 
@@ -17798,12 +17798,14 @@ The health step is an event task with a budget like any other. Stopped
 at its budget (measured past it in real time, or by a scenario's
 `overrun(MONITOR__TASK_PART)` on the VM), its fault goes on its own
 fault channel, which releases it again after its separation; a health
-step that always overruns then runs once per separation forever, each
-time stopped, telling itself. Options: (a) as built, it is told like
-any task; (b) its own overrun is written to the run's output (and on a
+step that always overruns then ran once per separation forever, each
+time stopped, telling itself. Options: (a) it is told like any task, as
+it was; (b) its own overrun is written to the run's output (and on a
 target counted) but not told to it; (c) its overrun is the safe state
 (LN-2352 (c)). A tiny example: with a 5 ms separation, (a) gives a fault
 every 5 ms until the run ends, (b) one line, (c) a stop. ARINC 653
 raises an error in a partition's error handler to the partition level
 (the module's tables decide, often a restart), never to the handler
-again. Recommended: (b) now, (c) once a safe state exists.
+again. Built: (b), on the VM and in Oven alike
+(`the_health_step_is_not_told_of_its_own_overrun`); (c) once a safe
+state exists. A target's kernel is to give the same response.
