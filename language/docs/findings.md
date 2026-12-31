@@ -16170,7 +16170,7 @@ digits; Lane's product needs a delta, so one is taken. Recommended: (a).
 ## Thumb-2 target build
 
 #### LN-2000: The Cortex-M4 target compiles a subset of stage 0
-- Status: open (the subset built, 5fc31c6; binary32 floats and recursion, 05921ab; nullable values, views, conversions that divide and fixed point, 782fdf7; stores into views and filled record arrays, 08611a3)
+- Status: open (the subset built, 5fc31c6; binary32 floats and recursion, 05921ab; nullable values, views, conversions that divide and fixed point, 782fdf7; stores into views and filled record arrays, 08611a3; equality of records and texts and `--checks needed|all`, 813c030)
 - Source: building LN-1879, 2026-12-30
 - Rules: R15, R53; LN-1879
 
@@ -16187,7 +16187,8 @@ the FPU (LN-2004), recursion with its stated depth in the stack bound,
 unit conversions (those that divide too), fixed-point values with their
 exact decimal, nullable scalars and records, views whose elements are
 next to each other (stored into by a copy or a fill), text holes (with a format only when it changes
-nothing, such as `exact`), and the exit status. Everything else is
+nothing, such as `exact`), `==` on records, texts and arrays, `--checks
+needed|all` (LN-2009), and the exit status. Everything else is
 refused with L1300 naming what, never compiled wrong, and so is a kept
 check a template doesn't handle: binary64 floats (L1304), 128-bit whole
 numbers (which a `range ?` past 64 bits makes), a fixed-point product
@@ -16330,3 +16331,17 @@ range proves it fits, as R86 plans for every target: `variable
 k__count_i range 0__count_i .. 100__count_i` would take one register
 and its `k__count_i + 1__count_i` one `adds`, where (a) takes two. Recommended: (a) until R86's
 widths are built for every engine, then (b).
+
+#### LN-2009: A proven build isn't made for the Cortex-M4
+- Status: open (`needed` and `all` built, 813c030)
+- Source: building LN-1879, 2026-12-30
+- Rules: R115; LN-1334, LN-2000
+
+`lane build f.lane --target cortex-m4` takes `--checks needed` (the
+default) and `--checks all`. With `all` every check is kept, and a range
+check the ranges proved stays out of the code, as on x86-64 (the VM
+audits it, L1090). `--checks none` is refused with a usage error: the
+x86-64 back end lists each check left in its compiled code (L0853) from
+its listing, and the Cortex-M4 back end writes no listing yet.
+Expected: the unproven checks listed from the IR sites this back end
+keeps, then the image written only when there are none.
