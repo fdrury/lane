@@ -750,6 +750,14 @@ impl<'p> Cg<'p> {
         // (`call_user`); the preconditions are checked here.
         let mut ended = false;
         for at in f.entry..f.body {
+            if self.cover.is_some() {
+                // The entry's probe, and those of the checks of the
+                // parameters, which the caller makes (`cover.rs`).
+                self.cover_between(at);
+                if !matches!(self.op(at), Op::Check(_)) {
+                    self.cover_pre(at);
+                }
+            }
             if let Op::Check(_) = self.op(at) {
                 self.reach(at);
                 let r = self.contract(at);
@@ -1026,6 +1034,7 @@ impl<'p> Cg<'p> {
             unreachable!("a check")
         };
         let failure = &self.ir.failures[*id as usize];
+        self.cover_pre(check);
         let old = self.tag(What::Source, span);
         let c = self.arg(check, 0);
         self.cond(c, span)?;
@@ -1104,6 +1113,7 @@ impl<'p> Cg<'p> {
             }
             if self.is_root(at) {
                 self.reach(at);
+                self.cover_pre(at);
                 let r = self.root(at);
                 match r {
                     // An arm's condition that always stops: the later arms
@@ -1116,6 +1126,11 @@ impl<'p> Cg<'p> {
                     }
                     r => r?,
                 }
+            } else if self.cover.is_some() && matches!(self.op(at), Op::CovStmt(_) | Op::CovOn(..))
+            {
+                // A statement's or an `on` branch's probe (`cover.rs`).
+                self.reach(at);
+                self.cover_between(at);
             }
             at += 1;
         }
@@ -1270,7 +1285,7 @@ impl<'p> Cg<'p> {
             Op::JumpIfFalse(t) => {
                 let c = self.arg(at, 0);
                 if let Op::EachTest(items, counter) = *self.op(c) {
-                    return self.each_test(items, counter, t);
+                    return self.each_test(c, items, counter, t);
                 }
                 // An arm's condition, or a `return`'s guard.
                 let old = self.tag(What::Source, span);
@@ -1391,7 +1406,10 @@ impl<'p> Cg<'p> {
     /// rax, then a test and a jump; or, for a comparison of two single
     /// values, the compare's own flags (13.1a, rule 4).
     fn cond_jump(&mut self, c: X, span: Span, l: Label, when: bool) -> CR<()> {
-        self.f.fuse = Some((c, l, when));
+        // With coverage, the condition's flag is in rax for its probes.
+        if self.cover.is_none() {
+            self.f.fuse = Some((c, l, when));
+        }
         self.f.fused = false;
         let r = self.cond(c, span);
         self.f.fuse = None;
@@ -1598,11 +1616,12 @@ impl<'p> Cg<'p> {
     }
 
     /// R76: stop when the items run out (jump to `end`).
-    fn each_test(&mut self, items: u32, counter: u32, end: u32) -> CR<()> {
+    fn each_test(&mut self, test: X, items: u32, counter: u32, end: u32) -> CR<()> {
         let Var::Scalar(_, counter) = self.var(Slot::Local(counter))?.var else {
             unreachable!("a counter")
         };
         let end = self.label_at(end);
+        let counts = self.cover_each(test);
         match self.var(Slot::Local(items))?.var {
             Var::Coll(c) => {
                 let p = self.coll_slot(&c);
@@ -1611,17 +1630,33 @@ impl<'p> Cg<'p> {
                 self.a.load(W64, Rax, counter.mem(0));
                 self.a
                     .alu_rm(Alu::Cmp, W64, Rax, Mem::Base(Rcx, coll::COUNT));
-                self.a.jcc(Cond::Ge, end);
+                self.each_jump(end, counts);
             }
             Var::Array(arr) => {
                 self.a.load(W64, Rcx, counter.mem(0));
                 self.dim(Rdx, arr.dims[0]);
                 self.a.cmp_rr(W64, Rcx, Rdx);
-                self.a.jcc(Cond::Ge, end);
+                self.each_jump(end, counts);
             }
             _ => unreachable!("the items of a for-each"),
         }
         Ok(())
+    }
+
+    /// A for-each's jump out when its items are done (the flags of the
+    /// compare before it), counting both ways when `counts` (`cover.rs`):
+    /// "next item", then "no items left". Keeps every register.
+    fn each_jump(&mut self, end: Label, counts: Option<(Mem, Mem)>) {
+        let Some((next, none)) = counts else {
+            self.a.jcc(Cond::Ge, end);
+            return;
+        };
+        let more = self.a.new_label();
+        self.a.jcc(Cond::L, more);
+        self.a.add_mem_imm8(W64, none, 1);
+        self.a.jmp(end);
+        self.a.bind(more);
+        self.a.add_mem_imm8(W64, next, 1);
     }
 
     /// Bind the for-each's item at its counter's position.

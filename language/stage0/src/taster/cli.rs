@@ -8,7 +8,7 @@ use crate::diag::Severity;
 use crate::project;
 
 const USAGE: &str = "usage:
-  lane taste <file.lane> --main <procedure> [--report text|json|none] [--output <file>]
+  lane taste <file.lane> --main <procedure> [--native] [--report text|json|none] [--output <file>]
              [--save <file.taste>] [--load <file.taste>]... [--gaps] [--checks]
   lane taste <file.lane> --load <file.taste>... [options]     (report only, no run)
   lane taste merge <a.taste> <b.taste>... [--save <file.taste>] [options]
@@ -34,6 +34,8 @@ struct Options {
     load: Vec<String>,
     gaps: bool,
     checks: bool,
+    /// Run the native executable instead of the VM (LN-2390).
+    native: bool,
     /// Files named without an option (the program, or for `merge` the
     /// `.taste` files).
     files: Vec<String>,
@@ -49,6 +51,7 @@ fn parse(args: &[String]) -> Option<Options> {
         load: Vec::new(),
         gaps: false,
         checks: false,
+        native: false,
         files: Vec::new(),
         args: Vec::new(),
     };
@@ -79,6 +82,11 @@ fn parse(args: &[String]) -> Option<Options> {
             }
             "--checks" => {
                 o.checks = true;
+                k += 1;
+                continue;
+            }
+            "--native" => {
+                o.native = true;
                 k += 1;
                 continue;
             }
@@ -138,6 +146,10 @@ pub fn command(args: &[String]) -> ExitCode {
             _ => return usage(),
         }
     };
+    if o.native && o.start.is_none() {
+        eprintln!("`lane taste --native` runs the program natively: it needs `--main <procedure>`");
+        return ExitCode::from(crate::diag::exit::USAGE);
+    }
     if o.start.is_none() && o.load.is_empty() {
         eprintln!("lane taste needs `--main <procedure>` to run the program, or `--load <file.taste>` to report on earlier runs");
         return ExitCode::from(crate::diag::exit::USAGE);
@@ -190,7 +202,23 @@ pub fn command(args: &[String]) -> ExitCode {
     }
     let mut code = ExitCode::SUCCESS;
     // `--main check` names the bakery's start `check` (LN-1107).
-    if let Some(entry) = &o.start.as_deref().and_then(|e| loaded.entry(Some(e))) {
+    let entry = o.start.as_deref().and_then(|e| loaded.entry(Some(e)));
+    if let (true, Some(entry)) = (o.native, &entry) {
+        // The native executable, its probes compiled in (LN-2390): its
+        // output, errors and exit status are `lane run`'s.
+        match super::native::run(&loaded, &ir, &model, entry, &program) {
+            Ok(run) => {
+                hits.merge(&run.hits);
+                code = ExitCode::from(run.status);
+                if !run.stopped {
+                    for d in &loaded.diags {
+                        eprint!("{}", loaded.sources.render(d));
+                    }
+                }
+            }
+            Err(code) => return code,
+        }
+    } else if let Some(entry) = &entry {
         // Exactly as `lane run` runs it (main.rs), with the probes counting.
         let base = std::path::Path::new(&program)
             .parent()

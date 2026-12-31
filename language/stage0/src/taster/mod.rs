@@ -24,6 +24,7 @@
 
 mod cli;
 pub mod mcdc;
+mod native;
 pub mod report;
 pub mod store;
 

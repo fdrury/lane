@@ -703,6 +703,15 @@ impl Asm {
         self.seal();
     }
 
+    /// `add [mem], imm8` (sign-extended): a coverage counter's step
+    /// (`codegen/cover.rs`, emitted only for `lane taste --native`).
+    pub fn add_mem_imm8(&mut self, w: Width, mem: Mem, imm: i8) {
+        self.start();
+        self.op_rm(w.rex_w(), &[0x83], 0, mem, false);
+        self.u8(imm as u8);
+        self.seal();
+    }
+
     /// `mov byte [mem], src8` (the low byte of `src`).
     pub fn store8(&mut self, mem: Mem, src: Reg) {
         self.start();

@@ -91,6 +91,46 @@ impl Linux {
         a.ret();
     }
 
+    /// `dump()` for `lane taste --native` (`Runtime::emit_cov_dump`):
+    /// `openat(AT_FDCWD, path, O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC,
+    /// 0644)`, `write` until the block is written (or a write fails),
+    /// and `close`.
+    pub fn emit_cov_dump(&self, a: &mut Asm, path: Symbol, block: Symbol, size: u32) {
+        let (top, close, done) = (a.new_label(), a.new_label(), a.new_label());
+        a.push(Rbx);
+        a.mov_ri(W32, Rdi, AT_FDCWD);
+        a.lea(Rsi, Mem::Symbol(path, 0));
+        a.mov_ri(W32, Rdx, 0x80241);
+        a.mov_ri(W32, R10, 0o644);
+        a.mov_ri(W32, Rax, SYS_OPENAT);
+        syscall(a);
+        a.test_rr(W64, Rax, Rax);
+        a.jcc(Cond::S, done);
+        a.mov_rr(W64, Rbx, Rax);
+        a.lea(Rsi, Mem::Symbol(block, 0));
+        a.mov_ri(W32, Rdx, size as i32);
+        a.bind(top);
+        a.test_rr(W64, Rdx, Rdx);
+        a.jcc(Cond::E, close);
+        a.mov_rr(W64, Rdi, Rbx);
+        a.mov_ri(W32, Rax, SYS_WRITE);
+        syscall(a);
+        a.cmp_ri(W64, Rax, -EINTR);
+        a.jcc(Cond::E, top);
+        a.test_rr(W64, Rax, Rax);
+        a.jcc(Cond::Le, close);
+        a.alu_rr(Alu::Add, W64, Rsi, Rax);
+        a.alu_rr(Alu::Sub, W64, Rdx, Rax);
+        a.jmp(top);
+        a.bind(close);
+        a.mov_rr(W64, Rdi, Rbx);
+        a.mov_ri(W32, Rax, SYS_CLOSE);
+        syscall(a);
+        a.bind(done);
+        a.pop(Rbx);
+        a.ret();
+    }
+
     /// Exit with the status in rcx; never returns.
     pub fn emit_exit(&self, a: &mut Asm) {
         a.mov_rr(W32, Rdi, Rcx);

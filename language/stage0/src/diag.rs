@@ -3763,6 +3763,26 @@ pub const EXPLANATIONS: &[(&str, &str, &str)] = &[
         "A job runs inside one window of its partition (LN-2249, LN-2252); an event task's job waits for a window with room for its budget.\n      Fix: make a window of the partition at least as long as the task's budget, or shorten the budget.",
     ),
     (
+        "L1455",
+        "A decision too large for native coverage",
+        "`lane taste --native` (LN-2390) counts each decision's condition vectors in a table \
+      of `2 * 3^n` counters for its `n` conditions (each condition true, false, or not \
+      evaluated, and the outcome), so it takes decisions of at most 10 conditions, and \
+      counters of at most 256 MiB in all. The VM records vectors of any decision.\n\
+      Fix: measure the program on the VM, `lane taste` without `--native`, or split the \
+      decision into named flags of fewer conditions each.",
+    ),
+    (
+        "L1456",
+        "A native coverage run left no counts",
+        "`lane taste --native` (LN-2390) runs the program's executable, which writes its \
+      coverage counters to a file as it ends: at the end of the main procedure, with an \
+      exit status, or when a run-time check stops it. An executable stopped from outside \
+      (a debugger, Ctrl+C, a closed pipe that ends it while it writes) writes none, and so \
+      does one whose temporary folder can't be written.\n\
+      Fix: run it again, or measure it on the VM, `lane taste` without `--native`.",
+    ),
+    (
         "L1080",
         "More publications wait for their deadlines than Oven keeps (run time)",
         "Under logical execution time (LN-503) what a job publishes is seen at its deadline, so \

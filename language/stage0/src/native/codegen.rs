@@ -44,6 +44,7 @@ use std::collections::HashMap;
 use std::rc::Rc;
 
 mod coll;
+mod cover;
 mod floats;
 mod holes;
 mod io;
@@ -53,6 +54,7 @@ mod views;
 mod wide;
 
 use coll::{Source, CAPACITY, COUNT};
+pub use cover::CoverSpec;
 
 use super::format_runtime::FormatRuntime;
 use super::io_runtime::IoRuntime;
@@ -880,6 +882,9 @@ struct Cg<'p> {
     /// those of the routines compiled inside it, which moved before it),
     /// and how many routines when it began.
     routine_marks: Vec<(usize, usize, usize)>,
+    /// `lane taste --native` (`cover.rs`): the probes' counters. `None`
+    /// in every other build, whose code is then the same as without it.
+    cover: Option<cover::Cover>,
 }
 
 /// A compiled program.
@@ -898,6 +903,9 @@ pub struct Output {
     /// The separate debug file `--debug-info` writes beside the executable
     /// (LN-1610): a PDB on Windows, a `.debug` file on Linux.
     pub debug_file: Option<Vec<u8>>,
+    /// For `lane taste --native`: where the executable's coverage
+    /// counters are in the file it writes (`cover.rs`).
+    pub cover: Option<cover::Layout>,
 }
 
 /// What `lane build --debug-info` needs beyond the program (LN-1586).
@@ -1019,7 +1027,23 @@ pub fn build_ir_debug(
     target: Target,
     debug: Option<&DebugOptions>,
 ) -> Result<Output, Diagnostic> {
-    build_ir_with(ir, start, entry, files, target, debug, None)
+    build_ir_with(ir, start, entry, files, target, debug, None, None)
+}
+
+/// Compile the IR `ir`, lowered with Taster's probes (`ir::lower_covered`),
+/// into an executable that counts them and writes the counts to
+/// `spec.counts_path` as it ends (`lane taste --native`, LN-2390): the
+/// program's output and exit status are those of the program without
+/// them. The output's `cover` says how to read the counts back.
+pub fn build_covered(
+    ir: &Ir,
+    start: Result<(String, Option<Vec<u8>>), Diagnostic>,
+    entry: &str,
+    files: Vec<(String, String)>,
+    target: Target,
+    spec: &CoverSpec,
+) -> Result<Output, Diagnostic> {
+    build_ir_with(ir, start, entry, files, target, None, None, Some(spec))
 }
 
 /// Compile a test program whose scenario `entry` drives `system`, a
@@ -1064,6 +1088,7 @@ pub fn build_tasks_with(
         target,
         debug,
         Some((system, real_time)),
+        None,
     )
 }
 
@@ -1076,6 +1101,7 @@ fn build_ir_with<'p>(
     target: Target,
     debug: Option<&DebugOptions>,
     system: Option<(&'p crate::tasks::System, bool)>,
+    cover: Option<&CoverSpec>,
 ) -> Result<Output, Diagnostic> {
     // LN-511: a job's built-ins need the kernel, which only a test
     // program's build has (`build_tasks`).
@@ -1109,7 +1135,14 @@ fn build_ir_with<'p>(
         what: What::Inserted(Ins::Runtime),
         span: Span::default(),
     }));
-    let rt = Runtime::emit(&mut a, &mut img, target);
+    let cover = match cover {
+        Some(spec) => Some(cover::Cover::new(ir, spec, &mut a, &mut img)?),
+        None => None,
+    };
+    let rt = match &cover {
+        Some(c) => Runtime::emit_covered(&mut a, &mut img, target, Some(c.hook())),
+        None => Runtime::emit(&mut a, &mut img, target),
+    };
     rt.name_labels(&mut a);
     let io = IoRuntime::new(&mut a);
     let fmt = FormatRuntime::new(&mut a);
@@ -1158,6 +1191,7 @@ fn build_ir_with<'p>(
         literals: literal_globals(ir),
         dbg: debuginfo::Record::default(),
         routine_marks: Vec::new(),
+        cover,
     };
     for (k, s) in ir.sites.iter().enumerate() {
         cg.sites.entry(s.at).or_insert(k);
@@ -1303,6 +1337,7 @@ fn build_ir_with<'p>(
         cg.regex.name_labels(&mut cg.a);
         cg.regex.emit(&mut cg.a, &mut cg.img);
     }
+    cg.cover_emit_dump();
     let lane_stack = init_stack.max(entry_stack) + 0x30;
     let stack = (lane_stack + STACK_BYTES + OS_STACK_BYTES).div_ceil(0x1_0000) * 0x1_0000;
     cg.section = cg.tracer.section("entry point".into());
@@ -1326,6 +1361,7 @@ fn build_ir_with<'p>(
         },
         "a routine's code is in the middle of another's"
     );
+    let cover = cg.cover_layout();
     let functions = cg.funcs.iter().filter(|f| f.status == Status::Done).count()
         + cg.kernel.as_ref().map_or(0, |k| k.partner_functions());
     let code = std::mem::take(&mut cg.a).finish().map_err(|e| {
@@ -1482,6 +1518,7 @@ fn build_ir_with<'p>(
         listing,
         statements,
         debug_file,
+        cover,
     })
 }
 
@@ -1897,6 +1934,10 @@ impl<'p> Cg<'p> {
     /// or a single value held in a variable. With its type, as `expr`
     /// gives it.
     fn leaf(&mut self, x: X) -> CR<Option<(Leaf, Val)>> {
+        // A flag a coverage probe reads is computed into rax (`cover.rs`).
+        if self.cover.as_ref().is_some_and(|c| c.read_after(x)) {
+            return Ok(None);
+        }
         let span = self.sp(x);
         Ok(match *self.op(x) {
             Op::Const(k) => match &self.ir.consts[k as usize] {
@@ -2149,6 +2190,7 @@ impl<'p> Cg<'p> {
         }
         let s = self.img.rdata(&bytes, 1);
         self.records.insert(bytes, s);
+        self.cover_record(s, d.code);
         s
     }
 
@@ -3035,6 +3077,7 @@ impl<'p> Cg<'p> {
 
     /// Evaluate an array expression to a reference.
     pub(super) fn arr(&mut self, e: X) -> CR<ArrRef> {
+        self.cover_pre(e);
         if let Shape::Obj(s) = self.shape(e)? {
             if let Some(n) = self.text_len(s) {
                 // Text kept as one value: its characters in use.
@@ -3295,6 +3338,7 @@ impl<'p> Cg<'p> {
 
     /// Evaluate a record or nullable expression to where its value is.
     pub(super) fn obj(&mut self, e: X) -> CR<ObjRef> {
+        self.cover_pre(e);
         let span = self.sp(e);
         let not = || unsupported(span, "a record or nullable value is needed here");
         // A 128-bit value computed here (LN-1403).
@@ -4258,6 +4302,18 @@ impl<'p> Cg<'p> {
 
     /// Evaluate a scalar expression into rax.
     pub(super) fn expr(&mut self, e: X) -> CR<Val> {
+        if self.cover.is_none() {
+            return self.expr_node(e);
+        }
+        // With coverage (`cover.rs`): the probes of the check `e` carries
+        // first, then the ones reading the flag it gives.
+        self.cover_pre(e);
+        let v = self.expr_node(e)?;
+        self.cover_post(e, v.sc);
+        Ok(v)
+    }
+
+    fn expr_node(&mut self, e: X) -> CR<Val> {
         let span = self.sp(e);
         // A 128-bit number where a 64-bit one is wanted: narrowed, where its
         // range is checked or proved (LN-1403).

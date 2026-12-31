@@ -504,7 +504,7 @@ COMMANDS
       after a signature is checked against it (L0914); a proven build
       needs one on every public routine of a module (L0916).
 
-  taste <file.lane> --main <procedure> [--report text|json|none]
+  taste <file.lane> --main <procedure> [--native] [--report text|json|none]
         [--output <file>] [--save <file.taste>] [--load <file.taste>]...
         [--gaps] [--checks]
   taste merge <a.taste> <b.taste>... [--save <file.taste>] [options]
@@ -535,8 +535,14 @@ COMMANDS
       works: `--save run1.taste` keeps a run's counts, `--load` adds
       earlier ones (without `--main`, it only reports), and
       `taste merge a.taste b.taste` combines files. A .taste file is
-      refused if the program has changed since. The rules it measures
-      are in language/docs/certification.md (sections 1 and 7).
+      refused if the program has changed since. `--native` measures the
+      same on the native executable (`lane build`'s, for this machine)
+      instead of the VM: each probe is compiled into counting code, the
+      executable runs beside the program and writes its counts as it
+      ends, and they read back into the same .taste format, so VM and
+      native runs merge. It takes decisions of at most 10 conditions
+      (L1455). The rules it measures are in
+      language/docs/certification.md (sections 1 and 7).
 
   explain <CODE>
       Full explanation of an error code, with how to fix it (`L0311`;

@@ -1,0 +1,590 @@
+//! Coverage in native code: `lane taste --native` (LN-2390).
+//!
+//! The program is lowered with Taster's probes (`ir::lower_covered`), and
+//! each probe becomes a few instructions that count into a block of
+//! static memory, the **counts block**, which the executable writes to a
+//! file `lane taste` names when it builds it, as the process ends: at the
+//! end of the main procedure (with or without an exit status) and when a
+//! run-time check stops it (`Runtime::emit_covered`). `lane taste` reads
+//! the block back into a `Hits` (`Layout::hits`), exactly what the VM
+//! counts for the same run (`vm/probes.rs`), so `.taste` files from either
+//! engine merge.
+//!
+//! Where a probe's code goes. The IR is stack code, and native code is
+//! generated a tree at a time, so a probe (an instruction with no
+//! operands and no result) is placed by what it reads:
+//! - a statement's, an entry's and an `on` branch's probes stand between
+//!   trees, where the walk over the instructions meets them;
+//! - a condition's and a decision's probes read the flag on top of the
+//!   stack: they run right after the tree that gives that flag, whose
+//!   value is then in rax (`expr`); such a tree is never a leaf read in
+//!   place, and a condition is not fused into a compare and jump, so its
+//!   value is always in rax once;
+//! - a for-each's probe counts its test's two ways (`each_test`);
+//! - an inserted check's probe runs as the tree of the instruction that
+//!   carries the check starts (`expr`, `arr`, `obj`, `coll`, a root).
+//!
+//! The counters: one word per statement, entry, branch-point outcome and
+//! inserted check (executed); the last inserted check executed (its
+//! number plus 1); the failure record `fail` was given (0 if the program
+//! didn't stop); and per decision a dense table of `2 * 3^n` pairs of words, one
+//! per vector: each condition's value (0 not evaluated, 1 false, 2 true,
+//! as `mcdc`) is kept in a byte while the decision is evaluated, and the
+//! decision's probe adds `outcome + 2 * sum(value_k * 3^k)` as the index
+//! of the vector to count, and clears the bytes; each vector's first
+//! sight is numbered too, so the vectors read back in the order the VM
+//! saw them. No hashing, and a fixed number of instructions per probe. A decision of more than
+//! `MAX_CONDITIONS` conditions is refused (L1455): measure it on the VM.
+
+use std::collections::{HashMap, HashSet};
+
+use super::super::pe::StaticPlace;
+use super::super::runtime::CovHook;
+use super::*;
+use crate::ast::OnLabel;
+use crate::taster::{mcdc, Hits, Model};
+
+/// The most conditions a decision may have for `lane taste --native` to
+/// record its vectors: its table is `2 * 3^n` pairs of words (1.8 MiB at
+/// 10).
+pub const MAX_CONDITIONS: usize = 10;
+
+/// The largest counts block a build may have.
+const MAX_BLOCK: u64 = 0x1000_0000;
+
+/// "LANECOV1", the counts block's first word.
+const MAGIC: i64 = 0x3156_4f43_454e_414c;
+
+/// The counts block's header: the magic word, the address of `anchor`
+/// (so a record's address can be read as an offset from it), the
+/// failure record's address, the last inserted check executed, and how
+/// many distinct vectors have been seen (each vector's first sight is
+/// numbered, so they read back in the order the VM lists them).
+const W_ANCHOR: i32 = 8;
+const W_RECORD: i32 = 16;
+const W_LAST: i32 = 24;
+const W_SEEN: i32 = 32;
+const HEADER: u32 = 40;
+
+/// What `lane taste --native` asks of a build: the coverage model of the
+/// program lowered with probes, and where the executable writes its
+/// counts (a path the executable's system can open).
+pub struct CoverSpec<'m> {
+    pub model: &'m Model,
+    pub counts_path: String,
+}
+
+/// Where each counter is in the counts block, to read it back.
+#[derive(Clone, Debug, Default)]
+pub struct Layout {
+    pub size: u32,
+    statements: u32,
+    entries: u32,
+    outcomes: Vec<u32>,
+    checks: u32,
+    tables: Vec<u32>,
+    conds: Vec<u32>,
+    /// Each failure record, by its offset from the anchor, with its code.
+    records: Vec<(i64, &'static str)>,
+    /// The probes of the routines compiled that no code counts (an
+    /// instruction after one that always stops, never run): their
+    /// instructions in the IR.
+    pub unplaced: Vec<u32>,
+}
+
+/// What a native run counted.
+pub struct NativeRun {
+    pub hits: Hits,
+    /// The run stopped at a failed run-time check: its error code, if the
+    /// record is known.
+    pub stopped: Option<Option<&'static str>>,
+}
+
+impl Layout {
+    fn new(model: &Model, ir: &Ir) -> Result<Layout, Diagnostic> {
+        let mut off = u64::from(HEADER);
+        let mut take = |words: u64| {
+            let at = off;
+            off += 8 * words;
+            at as u32
+        };
+        let statements = take(model.statements.len() as u64);
+        let entries = take(model.entries.len() as u64);
+        let outcomes = model
+            .branch_points
+            .iter()
+            .map(|b| take(b.outcomes.len() as u64))
+            .collect();
+        let checks = take(model.checks.len() as u64);
+        let mut tables = Vec::new();
+        let mut conds = Vec::new();
+        for d in &model.decisions {
+            let n = d.conds.len();
+            if n > MAX_CONDITIONS {
+                return Err(Diagnostic::error(
+                    "L1455",
+                    d.span,
+                    format!(
+                        "this decision has {n} conditions, and `lane taste --native` records the vectors of decisions of at most {MAX_CONDITIONS}"
+                    ),
+                )
+                .with_help("measure this program on the VM: `lane taste` without `--native`"));
+            }
+            conds.push(n as u32);
+            tables.push(take(4 * 3u64.pow(n as u32)));
+        }
+        if off > MAX_BLOCK {
+            let span = ir.spans.first().copied().unwrap_or_default();
+            return Err(Diagnostic::error(
+                "L1455",
+                span,
+                format!(
+                    "the coverage counters of this program take {} MiB, more than `lane taste --native` gives them ({} MiB)",
+                    off.div_ceil(1 << 20),
+                    MAX_BLOCK >> 20
+                ),
+            )
+            .with_help("measure this program on the VM: `lane taste` without `--native`"));
+        }
+        Ok(Layout {
+            size: off as u32,
+            statements,
+            entries,
+            outcomes,
+            checks,
+            tables,
+            conds,
+            records: Vec::new(),
+            unplaced: Vec::new(),
+        })
+    }
+
+    /// The counts an executable wrote (`bytes`), as Taster's hits for one
+    /// run of the program `model` describes.
+    pub fn hits(&self, model: &Model, bytes: &[u8]) -> Result<NativeRun, String> {
+        if bytes.len() != self.size as usize {
+            return Err(format!(
+                "the counts file has {} bytes, and this build writes {}",
+                bytes.len(),
+                self.size
+            ));
+        }
+        let word = |at: u32| {
+            let at = at as usize;
+            u64::from_le_bytes(bytes[at..at + 8].try_into().expect("8 bytes"))
+        };
+        if word(0) != MAGIC as u64 {
+            return Err("the counts file doesn't start as this build writes it".into());
+        }
+        let words = |at: u32, n: usize| (0..n).map(|k| word(at + 8 * k as u32)).collect::<Vec<_>>();
+        let mut hits = Hits::new(model);
+        hits.runs = 1;
+        hits.statements = words(self.statements, model.statements.len());
+        hits.entries = words(self.entries, model.entries.len());
+        for (k, b) in model.branch_points.iter().enumerate() {
+            hits.outcomes[k] = words(self.outcomes[k], b.outcomes.len());
+        }
+        for (k, c) in words(self.checks, model.checks.len())
+            .into_iter()
+            .enumerate()
+        {
+            hits.checks[k][0] = c;
+        }
+        for (d, (&at, &n)) in self.tables.iter().zip(&self.conds).enumerate() {
+            let len = 2 * 3usize.pow(n);
+            let mut seen = Vec::new();
+            for index in 0..len {
+                let count = word(at + 16 * index as u32);
+                if count == 0 {
+                    continue;
+                }
+                let first = word(at + 16 * index as u32 + 8);
+                let mut rest = index >> 1;
+                let values: Vec<u8> = (0..n)
+                    .map(|_| {
+                        let v = (rest % 3) as u8;
+                        rest /= 3;
+                        v
+                    })
+                    .collect();
+                let key = mcdc::key(&values, index & 1 == 1);
+                seen.push((first, key, count));
+            }
+            seen.sort_unstable();
+            hits.vectors[d] = seen.into_iter().map(|(_, k, c)| (k, c)).collect();
+        }
+        let record = word(W_RECORD as u32);
+        let stopped = (record != 0).then(|| {
+            let offset = record.wrapping_sub(word(W_ANCHOR as u32)) as i64;
+            self.records
+                .iter()
+                .find(|(o, _)| *o == offset)
+                .map(|(_, code)| *code)
+        });
+        // As `Hits::stopped`: the check that ran last failed, if the error
+        // is one of its kind's.
+        let last = word(W_LAST as u32);
+        if let (Some(Some(code)), Some(id)) = (stopped, last.checked_sub(1)) {
+            let id = id as usize;
+            if model.checks[id].kind.codes().contains(&code) {
+                hits.checks[id][1] += 1;
+            }
+        }
+        Ok(NativeRun { hits, stopped })
+    }
+}
+
+/// The coverage state of a build.
+pub(super) struct Cover {
+    block: Symbol,
+    /// The conditions' value bytes, then three words to save registers in.
+    scratch: Symbol,
+    save: i32,
+    anchor: Symbol,
+    path: Symbol,
+    dump: Label,
+    layout: Layout,
+    cond_base: Vec<u32>,
+    on_probes: Vec<(u32, u32)>,
+    /// The probes that run as each instruction's tree starts, and those
+    /// that read the value it gives, by instruction.
+    pre: HashMap<u32, Vec<u32>>,
+    post: HashMap<u32, Vec<u32>>,
+    /// The probes compiled into code.
+    fired: HashSet<u32>,
+    records: Vec<(Symbol, &'static str)>,
+}
+
+impl Cover {
+    pub(super) fn new(
+        ir: &Ir,
+        spec: &CoverSpec,
+        a: &mut Asm,
+        img: &mut Image,
+    ) -> Result<Cover, Diagnostic> {
+        let model = spec.model;
+        let layout = Layout::new(model, ir)?;
+        let block = img.bss(layout.size, 16);
+        let save = model.cond_total.next_multiple_of(8) as i32;
+        let scratch = img.bss(save as u32 + 24, 16);
+        let anchor = img.rdata(&[0; 8], 8);
+        let mut path = spec.counts_path.as_bytes().to_vec();
+        path.push(0);
+        let path = img.rdata(&path, 1);
+        let (pre, post) = attach(ir);
+        Ok(Cover {
+            block,
+            scratch,
+            save,
+            anchor,
+            path,
+            dump: a.new_label(),
+            layout,
+            cond_base: model.cond_base.clone(),
+            on_probes: model.on_probes.clone(),
+            pre,
+            post,
+            fired: HashSet::new(),
+            records: Vec::new(),
+        })
+    }
+
+    pub(super) fn hook(&self) -> CovHook {
+        CovHook {
+            dump: self.dump,
+            record: Mem::Symbol(self.block, W_RECORD),
+        }
+    }
+
+    /// Is `x` read by a probe after it (it is never a leaf read in place)?
+    pub(super) fn read_after(&self, x: X) -> bool {
+        self.post.contains_key(&x)
+    }
+}
+
+/// Where each probe's code goes (see the top of this file): the probes
+/// that run as an instruction's tree starts, and the ones that read the
+/// value an instruction gives, by instruction. The statement, entry and
+/// `on` probes are met by the walk over the instructions.
+fn attach(ir: &Ir) -> (HashMap<u32, Vec<u32>>, HashMap<u32, Vec<u32>>) {
+    let mut pre: HashMap<u32, Vec<u32>> = HashMap::new();
+    let mut post: HashMap<u32, Vec<u32>> = HashMap::new();
+    let mut ranges = vec![(ir.init_entry, ir.init_end)];
+    ranges.extend(ir.funcs.iter().map(|f| (f.entry, f.end)));
+    // A range check the ranges proved and `--audit-checks` audits isn't
+    // compiled natively (`Cg::peel`): its operand's tree stands for it.
+    let mut first_operand: HashMap<u32, u32> = HashMap::new();
+    let peel = |mut x: u32, first: &HashMap<u32, u32>| {
+        while let Op::RangeCheck(id) = ir.code[x as usize] {
+            match first.get(&x) {
+                Some(&o) if ir.ranges[id as usize].3.is_some() => x = o,
+                _ => break,
+            }
+        }
+        x
+    };
+    let mut sites = Vec::new();
+    for (start, end) in ranges {
+        let mut stack: Vec<u32> = Vec::new();
+        for at in start..end {
+            let op = &ir.code[at as usize];
+            if op.is_probe() {
+                match op {
+                    Op::CovCond(_) | Op::CovDecide(_) | Op::CovForEach(_) => {
+                        if let Some(&top) = stack.last() {
+                            post.entry(top).or_default().push(at);
+                        }
+                    }
+                    Op::CovSite(_) => {
+                        if let Some(x) = (at + 1..end).find(|&k| !ir.code[k as usize].is_probe()) {
+                            sites.push((at, x));
+                        }
+                    }
+                    _ => {}
+                }
+                continue;
+            }
+            let (pops, pushes) = ir.effect(at);
+            let from = stack.len().saturating_sub(pops);
+            let operands = stack.split_off(from);
+            if let Some(&o) = operands.first() {
+                first_operand.insert(at, o);
+            }
+            if pushes {
+                stack.push(at);
+            }
+        }
+    }
+    for (at, x) in sites {
+        pre.entry(peel(x, &first_operand)).or_default().push(at);
+    }
+    let post = post
+        .into_iter()
+        .map(|(x, probes)| (peel(x, &first_operand), probes))
+        .collect();
+    (pre, post)
+}
+
+impl Cg<'_> {
+    /// The probes that run as instruction `x`'s tree starts.
+    pub(super) fn cover_pre(&mut self, x: X) {
+        let Some(c) = &self.cover else { return };
+        if let Some(probes) = c.pre.get(&x).cloned() {
+            for p in probes {
+                self.cover_probe(p);
+            }
+        }
+    }
+
+    /// The probes that read the value instruction `x` gave, now in rax as
+    /// a `sc`.
+    pub(super) fn cover_post(&mut self, x: X, sc: Sc) {
+        let Some(c) = &self.cover else { return };
+        if sc != Sc::Bool {
+            return;
+        }
+        if let Some(probes) = c.post.get(&x).cloned() {
+            for p in probes {
+                self.cover_probe(p);
+            }
+        }
+    }
+
+    /// A probe the walk over the instructions meets: a statement's, an
+    /// entry's, an `on` branch's.
+    pub(super) fn cover_between(&mut self, at: X) {
+        if self.cover.is_some()
+            && matches!(
+                self.op(at),
+                Op::CovStmt(_) | Op::CovEntry(_) | Op::CovOn(..)
+            )
+        {
+            self.cover_probe(at);
+        }
+    }
+
+    /// The for-each probe reading the test `x` (`EachTest`), if there is
+    /// one: its counters for "next item" and "no items left".
+    pub(super) fn cover_each(&mut self, x: X) -> Option<(Mem, Mem)> {
+        let c = self.cover.as_mut()?;
+        let p = *c.post.get(&x)?.first()?;
+        let Op::CovForEach(bp) = self.ir.code[p as usize] else {
+            return None;
+        };
+        c.fired.insert(p);
+        let at = c.layout.outcomes[bp as usize] as i32;
+        Some((Mem::Symbol(c.block, at), Mem::Symbol(c.block, at + 8)))
+    }
+
+    /// A failure record made: its code, for reading the counts back.
+    pub(super) fn cover_record(&mut self, s: Symbol, code: &'static str) {
+        if let Some(c) = &mut self.cover {
+            c.records.push((s, code));
+        }
+    }
+
+    /// The code of probe `p`, once.
+    fn cover_probe(&mut self, p: u32) {
+        let c = self.cover.as_mut().expect("coverage");
+        if !c.fired.insert(p) {
+            return;
+        }
+        let (block, scratch, save) = (c.block, c.scratch, c.save);
+        let counter = |at: u32, k: u32| Mem::Symbol(block, (at + 8 * k) as i32);
+        match self.ir.code[p as usize] {
+            Op::CovStmt(id) => {
+                let at = c.layout.statements;
+                self.a.add_mem_imm8(W64, counter(at, id), 1);
+            }
+            Op::CovEntry(id) => {
+                let at = c.layout.entries;
+                self.a.add_mem_imm8(W64, counter(at, id), 1);
+            }
+            Op::CovSite(id) => {
+                let at = c.layout.checks;
+                self.a.add_mem_imm8(W64, counter(at, id), 1);
+                self.a
+                    .store_imm(W64, Mem::Symbol(block, W_LAST), id as i32 + 1);
+            }
+            Op::CovCond(flat) => {
+                // The condition's byte: 2 if the flag in al is true, else 1.
+                self.a.store(W64, Mem::Symbol(scratch, save), Rcx);
+                self.a.test_ri(W32, Rax, 0xFF);
+                self.a.setcc(Cond::Ne, Rcx);
+                self.a.alu_ri(Alu::Add, W32, Rcx, 1);
+                self.a.store8(Mem::Symbol(scratch, flat as i32), Rcx);
+                self.a.load(W64, Rcx, Mem::Symbol(scratch, save));
+            }
+            Op::CovDecide(d) => {
+                let base = c.cond_base[d as usize] as i32;
+                let n = c.layout.conds[d as usize];
+                let table = c.layout.tables[d as usize] as i32;
+                let s = |k: i32| Mem::Symbol(scratch, save + 8 * k);
+                self.a.store(W64, s(0), Rcx);
+                self.a.store(W64, s(1), Rdx);
+                self.a.store(W64, s(2), R8);
+                // rcx = the outcome, then plus 2 * value_k * 3^k for each
+                // condition, whose byte is cleared for the next evaluation.
+                self.a.test_ri(W32, Rax, 0xFF);
+                self.a.setcc(Cond::Ne, Rcx);
+                self.a.movzx_r8(W32, Rcx, Rcx);
+                for k in 0..n as i32 {
+                    let byte = Mem::Symbol(scratch, base + k);
+                    self.a.load_u8(Rdx, byte);
+                    self.a.imul_rri(W32, Rdx, Rdx, 2 * 3i32.pow(k as u32));
+                    self.a.alu_rr(Alu::Add, W32, Rcx, Rdx);
+                    self.a.alu_rr(Alu::Xor, W32, Rdx, Rdx);
+                    self.a.store8(byte, Rdx);
+                }
+                // The vector's pair of words: its count, and when it was
+                // first seen.
+                self.a.lea(Rdx, Mem::Symbol(block, table));
+                self.a.alu_rr(Alu::Add, W64, Rcx, Rcx);
+                self.a.load(W64, R8, Mem::Index(Rdx, Rcx, 8, 0));
+                let seen = self.a.new_label();
+                self.a.test_rr(W64, R8, R8);
+                self.a.jcc(Cond::Ne, seen);
+                self.a.load(W64, R8, Mem::Symbol(block, W_SEEN));
+                self.a.alu_ri(Alu::Add, W64, R8, 1);
+                self.a.store(W64, Mem::Symbol(block, W_SEEN), R8);
+                self.a.store(W64, Mem::Index(Rdx, Rcx, 8, 8), R8);
+                self.a.alu_rr(Alu::Xor, W32, R8, R8);
+                self.a.bind(seen);
+                self.a.alu_ri(Alu::Add, W64, R8, 1);
+                self.a.store(W64, Mem::Index(Rdx, Rcx, 8, 0), R8);
+                self.a.load(W64, R8, s(2));
+                self.a.load(W64, Rdx, s(1));
+                self.a.load(W64, Rcx, s(0));
+            }
+            Op::CovOn(probe, set, slot) => {
+                // Which label of the branch the value matched, compared as
+                // `OnTest` compares (the first that matches counts).
+                let (bp, first) = c.on_probes[probe as usize];
+                let at = c.layout.outcomes[bp as usize];
+                let Some(VarInfo {
+                    var: Var::Scalar(_, t),
+                    ..
+                }) = self.var_of(Slot::Local(slot)).cloned()
+                else {
+                    return;
+                };
+                let done = self.a.new_label();
+                self.a.load(W64, Rax, t.mem(0));
+                for (j, label) in self.ir.label_sets[set as usize].iter().enumerate() {
+                    let next = self.a.new_label();
+                    match label {
+                        OnLabel::Member(m) => {
+                            let k = self.members[&m.norm].1;
+                            self.a.cmp_ri(W64, Rax, k as i32);
+                            self.a.jcc(Cond::Ne, next);
+                        }
+                        OnLabel::Null(_) => {
+                            self.a.test_rr(W32, Rax, Rax);
+                            self.a.jcc(Cond::Ne, next);
+                        }
+                        OnLabel::NotNull(_) => {
+                            self.a.test_rr(W32, Rax, Rax);
+                            self.a.jcc(Cond::E, next);
+                        }
+                    }
+                    self.a.add_mem_imm8(W64, counter(at, first + j as u32), 1);
+                    self.a.jmp(done);
+                    self.a.bind(next);
+                }
+                self.a.bind(done);
+            }
+            Op::CovForEach(_) => {}
+            _ => unreachable!("a probe"),
+        }
+    }
+
+    /// The routine that writes the counts block out (`CovHook::dump`).
+    pub(super) fn cover_emit_dump(&mut self) {
+        let Some(c) = &self.cover else { return };
+        let (dump, block, anchor, path, size) = (c.dump, c.block, c.anchor, c.path, c.layout.size);
+        self.section = self.tracer.section("runtime routines (coverage)".into());
+        self.tag(What::Inserted(Ins::Runtime), Span::default());
+        let os = self.a.new_label();
+        self.a.bind(dump);
+        self.a.name_label(dump, "coverage_dump");
+        self.a.mov_ri64(Rax, MAGIC);
+        self.a.store(W64, Mem::Symbol(block, 0), Rax);
+        self.a.lea(Rax, Mem::Symbol(anchor, 0));
+        self.a.store(W64, Mem::Symbol(block, W_ANCHOR), Rax);
+        self.a.jmp(os);
+        self.rt.emit_cov_dump(&mut self.a, os, path, block, size);
+    }
+
+    /// Once the program is compiled: the layout `lane taste` reads the
+    /// counts by, with each record's place and the probes no code counts.
+    pub(super) fn cover_layout(&mut self) -> Option<Layout> {
+        let c = self.cover.take()?;
+        let mut layout = c.layout;
+        let place = |s: Symbol| match self.img.static_place(s) {
+            Some(StaticPlace::Rdata(o)) => Some(i64::from(o)),
+            _ => None,
+        };
+        if let Some(anchor) = place(c.anchor) {
+            layout.records = c
+                .records
+                .iter()
+                .filter_map(|&(s, code)| place(s).map(|o| (o - anchor, code)))
+                .collect();
+        }
+        let mut ranges = vec![(self.ir.init_entry, self.ir.init_end)];
+        ranges.extend(
+            self.funcs
+                .iter()
+                .filter(|f| f.status == Status::Done)
+                .map(|f| (f.info.entry, f.info.end)),
+        );
+        for (start, end) in ranges {
+            for at in start..end {
+                if self.ir.code[at as usize].is_probe() && !c.fired.contains(&at) {
+                    layout.unplaced.push(at);
+                }
+            }
+        }
+        Some(layout)
+    }
+}
