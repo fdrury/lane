@@ -78,6 +78,7 @@ use crate::types::{self, Operand, Type};
 use crate::value::{mask, Value};
 
 mod debuginfo;
+pub mod export;
 mod places;
 mod stmts;
 
@@ -1094,42 +1095,97 @@ pub fn build_tasks_with(
     )
 }
 
-/// `build_ir_debug`, with Oven for `system` when one is given.
-fn build_ir_with<'p>(
-    ir: &'p Ir,
-    start: Result<(String, Option<Vec<u8>>), Diagnostic>,
-    entry: &str,
-    files: Vec<(String, String)>,
-    target: Target,
-    debug: Option<&DebugOptions>,
-    system: Option<(&'p crate::tasks::System, bool)>,
-    cover: Option<&CoverSpec>,
-) -> Result<Output, Diagnostic> {
-    // LN-511: a job's built-ins need the kernel, which only a test
-    // program's build has (`build_tasks`).
-    for (at, op) in ir.code.iter().enumerate() {
-        if system.is_some() {
-            break;
-        }
-        let task = match op {
-            Op::CallBuiltin(ir::Builtin::Task(k), _) => {
-                Some(crate::builtins::TASK_BUILTINS[*k as usize])
+impl<'p> Cg<'p> {
+    /// The routines generated for the program's collections, and the
+    /// runtime routines that only some programs need, after its own.
+    fn emit_support(&mut self) {
+        self.section = self
+            .tracer
+            .section("generated routines (sets and maps)".into());
+        self.emit_routines();
+        if self.io.used {
+            self.section = self
+                .tracer
+                .section("runtime routines (process built-ins)".into());
+            self.tag(What::Inserted(Ins::IoRuntime), Span::default());
+            for (label, name) in [
+                (self.io.arg_count, "arg_count"),
+                (self.io.arg_copy, "arg_copy"),
+                (self.io.stdin, "stdin"),
+                (self.io.open, "open"),
+                (self.io.read, "read"),
+                (self.io.close, "close"),
+                (self.io.err_out, "err_out"),
+                (self.io.err_i64, "err_i64"),
+            ] {
+                self.a.name_label(label, name);
             }
-            Op::MethodAt(_, crate::builtins::Method::Dropped, _)
-            | Op::MethodTop(crate::builtins::Method::Dropped, _) => Some("dropped"),
-            _ => None,
-        };
-        if let Some(name) = task {
-            return Err(Diagnostic::error(
-                "L0701",
-                ir.spans[at],
-                format!("native code doesn't run `{name}` here: it belongs to a job of a program with tasks, which Oven, Lane's kernel, runs only from a test program that drives it (LN-511)"),
-            )
-            .with_help("build the test program instead (`program x_test { tests: x, main: ..., }` in the bakery, LN-1265): its executable runs the tasks in the scenario's logical time"));
+        }
+        self.io
+            .emit(&mut self.a, &mut self.img, &self.rt, self.target);
+        if self.fmt.used() {
+            self.section = self
+                .tracer
+                .section("runtime routines (named formats)".into());
+            self.tag(What::Inserted(Ins::Runtime), Span::default());
+            self.fmt.name_labels(&mut self.a);
+            self.fmt.emit(&mut self.a);
+        }
+        if self.wide.used() {
+            self.section = self
+                .tracer
+                .section("runtime routines (128-bit whole numbers)".into());
+            self.tag(What::Inserted(Ins::Runtime), Span::default());
+            self.wide.name_labels(&mut self.a);
+            self.wide.emit(&mut self.a);
+        }
+        if self.regex.used() {
+            self.section = self.tracer.section("runtime routines (patterns)".into());
+            self.tag(What::Inserted(Ins::Runtime), Span::default());
+            self.regex.name_labels(&mut self.a);
+            self.regex.emit(&mut self.a, &mut self.img);
         }
     }
-    let mut a = Asm::new();
-    let mut img = Image::new();
+}
+
+/// The code generator for `ir`, with the runtime routines emitted first:
+/// a program's (`library` none) or a library's (R54, `export.rs`).
+fn new_cg<'p>(
+    ir: &'p Ir,
+    files: Vec<(String, String)>,
+    target: Target,
+    library: Option<&super::runtime::LibraryHooks>,
+) -> Cg<'p> {
+    new_cg_with(ir, files, target, library, Asm::new(), Image::new())
+}
+
+/// `new_cg`, continuing the code in `a` and the static data in `img`.
+fn new_cg_with<'p>(
+    ir: &'p Ir,
+    files: Vec<(String, String)>,
+    target: Target,
+    library: Option<&super::runtime::LibraryHooks>,
+    a: Asm,
+    img: Image,
+) -> Cg<'p> {
+    match new_cg_covered(ir, files, target, library, a, img, None) {
+        Ok(cg) => cg,
+        // Only coverage's tables can fail to be made.
+        Err(d) => unreachable!("{}", d.message),
+    }
+}
+
+/// `new_cg_with`, counting Taster's probes when `cover` is given (`lane
+/// taste --native`, LN-2390): a program's build, never a library's.
+fn new_cg_covered<'p>(
+    ir: &'p Ir,
+    files: Vec<(String, String)>,
+    target: Target,
+    library: Option<&super::runtime::LibraryHooks>,
+    mut a: Asm,
+    mut img: Image,
+    cover: Option<&CoverSpec>,
+) -> Result<Cg<'p>, Diagnostic> {
     let mut tracer = Tracer::new();
     let runtime = tracer.section("runtime routines".into());
     a.set_tag(tracer.id(listing::Tag {
@@ -1143,14 +1199,13 @@ fn build_ir_with<'p>(
     };
     let rt = match &cover {
         Some(c) => Runtime::emit_covered(&mut a, &mut img, target, Some(c.hook())),
-        None => Runtime::emit(&mut a, &mut img, target),
+        None => Runtime::emit_with(&mut a, &mut img, target, library),
     };
     rt.name_labels(&mut a);
     let io = IoRuntime::new(&mut a);
     let fmt = FormatRuntime::new(&mut a);
     let wide = WideRuntime::new(&mut a);
     let regex = RegexRuntime::new(&mut a);
-    let listed_files = files.clone();
     let mut cg = Cg {
         entry: None,
         kernel: None,
@@ -1198,10 +1253,6 @@ fn build_ir_with<'p>(
     for (k, s) in ir.sites.iter().enumerate() {
         cg.sites.entry(s.at).or_insert(k);
     }
-    let unwrap_setup = |r: CR<()>| match r {
-        Ok(()) => Ok(()),
-        Err(CErr::Compile(d)) | Err(CErr::Trap(d)) => Err(d),
-    };
     for r in &ir.record_types {
         cg.record_decls.insert(r.name.norm.clone(), r);
     }
@@ -1234,6 +1285,49 @@ fn build_ir_with<'p>(
             strided: f.strided.clone(),
         });
     }
+    Ok(cg)
+}
+
+/// `build_ir_debug`, with Oven for `system` when one is given.
+fn build_ir_with<'p>(
+    ir: &'p Ir,
+    start: Result<(String, Option<Vec<u8>>), Diagnostic>,
+    entry: &str,
+    files: Vec<(String, String)>,
+    target: Target,
+    debug: Option<&DebugOptions>,
+    system: Option<(&'p crate::tasks::System, bool)>,
+    cover: Option<&CoverSpec>,
+) -> Result<Output, Diagnostic> {
+    // LN-511: a job's built-ins need the kernel, which only a test
+    // program's build has (`build_tasks`).
+    for (at, op) in ir.code.iter().enumerate() {
+        if system.is_some() {
+            break;
+        }
+        let task = match op {
+            Op::CallBuiltin(ir::Builtin::Task(k), _) => {
+                Some(crate::builtins::TASK_BUILTINS[*k as usize])
+            }
+            Op::MethodAt(_, crate::builtins::Method::Dropped, _)
+            | Op::MethodTop(crate::builtins::Method::Dropped, _) => Some("dropped"),
+            _ => None,
+        };
+        if let Some(name) = task {
+            return Err(Diagnostic::error(
+                "L0701",
+                ir.spans[at],
+                format!("native code doesn't run `{name}` here: it belongs to a job of a program with tasks, which Oven, Lane's kernel, runs only from a test program that drives it (LN-511)"),
+            )
+            .with_help("build the test program instead (`program x_test { tests: x, main: ..., }` in the bakery, LN-1265): its executable runs the tasks in the scenario's logical time"));
+        }
+    }
+    let listed_files = files.clone();
+    let mut cg = new_cg_covered(ir, files, target, None, Asm::new(), Image::new(), cover)?;
+    let unwrap_setup = |r: CR<()>| match r {
+        Ok(()) => Ok(()),
+        Err(CErr::Compile(d)) | Err(CErr::Trap(d)) => Err(d),
+    };
     // Where a program may start, as every engine checks it (R37).
     let (start_norm, exit_codes) = start?;
     let Some(&entry_index) = ir.func_index.get(&start_norm) else {
@@ -1296,49 +1390,7 @@ fn build_ir_with<'p>(
         }
         _ => entry_label,
     };
-    cg.section = cg
-        .tracer
-        .section("generated routines (sets and maps)".into());
-    cg.emit_routines();
-    if cg.io.used {
-        cg.section = cg
-            .tracer
-            .section("runtime routines (process built-ins)".into());
-        cg.tag(What::Inserted(Ins::IoRuntime), Span::default());
-        for (label, name) in [
-            (cg.io.arg_count, "arg_count"),
-            (cg.io.arg_copy, "arg_copy"),
-            (cg.io.stdin, "stdin"),
-            (cg.io.open, "open"),
-            (cg.io.read, "read"),
-            (cg.io.close, "close"),
-            (cg.io.err_out, "err_out"),
-            (cg.io.err_i64, "err_i64"),
-        ] {
-            cg.a.name_label(label, name);
-        }
-    }
-    cg.io.emit(&mut cg.a, &mut cg.img, &cg.rt, target);
-    if cg.fmt.used() {
-        cg.section = cg.tracer.section("runtime routines (named formats)".into());
-        cg.tag(What::Inserted(Ins::Runtime), Span::default());
-        cg.fmt.name_labels(&mut cg.a);
-        cg.fmt.emit(&mut cg.a);
-    }
-    if cg.wide.used() {
-        cg.section = cg
-            .tracer
-            .section("runtime routines (128-bit whole numbers)".into());
-        cg.tag(What::Inserted(Ins::Runtime), Span::default());
-        cg.wide.name_labels(&mut cg.a);
-        cg.wide.emit(&mut cg.a);
-    }
-    if cg.regex.used() {
-        cg.section = cg.tracer.section("runtime routines (patterns)".into());
-        cg.tag(What::Inserted(Ins::Runtime), Span::default());
-        cg.regex.name_labels(&mut cg.a);
-        cg.regex.emit(&mut cg.a, &mut cg.img);
-    }
+    cg.emit_support();
     let lane_stack = init_stack.max(entry_stack) + 0x30;
     let stack = (lane_stack + STACK_BYTES + OS_STACK_BYTES).div_ceil(0x1_0000) * 0x1_0000;
     cg.section = cg.tracer.section("entry point".into());

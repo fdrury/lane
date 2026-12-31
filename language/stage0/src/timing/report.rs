@@ -1,6 +1,7 @@
 //! `lane timing` (section 4.3 of the concurrency proposal): each step's
-//! WCET against its task's budget, and each task's priority and
-//! worst-case response time against its deadline.
+//! WCET against its task's budget, each task's priority and worst-case
+//! response time against its deadline, and each function's WCET against
+//! its budget in the target block (LN-1315).
 //!
 //! **Response times.** Fixed priorities, from deadlines (LN-506): every
 //! interrupt above every task, then the shorter deadline first. A job's
@@ -45,6 +46,9 @@ pub struct Model {
     pub costs: Costs,
     /// `cycles_per__<unit>`: (cycles, unit, where written).
     pub speed: Option<(u64, String, Span)>,
+    /// `budget_<function>: <time>,`: each function's budget on this
+    /// target (LN-1315), as written.
+    pub budgets: Vec<(crate::bakery::Written<String>, crate::bakery::Duration)>,
 }
 
 /// The model of the target named `target`, or, with none named, of the
@@ -73,7 +77,7 @@ pub fn model(bakery: Option<&Bakery>, target: Option<&str>) -> Result<Model, Str
         ),
         None => blocks
             .iter()
-            .find(|t| t.speed.is_some() || !t.costs.is_empty()),
+            .find(|t| t.speed.is_some() || !t.costs.is_empty() || !t.budgets.is_empty()),
     };
     let mut costs = Costs::defaults();
     let Some(b) = block else {
@@ -81,6 +85,7 @@ pub fn model(bakery: Option<&Bakery>, target: Option<&str>) -> Result<Model, Str
             name: "the abstract core".into(),
             costs,
             speed: None,
+            budgets: Vec::new(),
         });
     };
     for (op, n) in &b.costs {
@@ -90,6 +95,7 @@ pub fn model(bakery: Option<&Bakery>, target: Option<&str>) -> Result<Model, Str
         name: format!("target {}", b.name.value),
         costs,
         speed: b.speed.as_ref().map(|d| (d.count, d.unit.clone(), d.span)),
+        budgets: b.budgets.clone(),
     })
 }
 
@@ -148,7 +154,10 @@ struct Row {
 
 /// The whole report, and its diagnostics: L0873 (a deadline not shown
 /// met), L0874 (a WCET over its budget), L0875 (a step's WCET with no
-/// bound). Warnings, or errors in a proven build (R115).
+/// bound), L1436 (a function's WCET over its budget in the target block,
+/// or with no bound). Warnings, or errors in a proven build (R115). A
+/// function budget naming no function (L1437) or in a unit the core's
+/// speed doesn't convert (L1438) is an error.
 pub fn analyse(loaded: &Loaded, model: &Model, proven: bool) -> (String, Vec<Diagnostic>) {
     let mut out = String::new();
     let mut diags = Vec::new();
@@ -267,6 +276,9 @@ pub fn analyse(loaded: &Loaded, model: &Model, proven: bool) -> (String, Vec<Dia
         t.row(vec![name.clone(), cell, place(ir.funcs[*k as usize].span)]);
     }
     t.write(&mut out);
+    function_budgets(
+        loaded, model, &ir, &mut w, &shown, &place, &diag, &mut out, &mut diags,
+    );
     let mut used = w.used.clone();
     used.retain(|u| !u.name.starts_with('#'));
     if !used.is_empty() {
@@ -284,6 +296,150 @@ pub fn analyse(loaded: &Loaded, model: &Model, proven: bool) -> (String, Vec<Dia
         t.write(&mut out);
     }
     (out, diags)
+}
+
+/// Each function's WCET against its budget in the target block
+/// (LN-1315): `budget_filtered__rpm_i: 50__microseconds_i,` holds every
+/// function so named (by its name, or its last part after the module's)
+/// to 50 microseconds on this target's core. The budget becomes cycles
+/// by the core's speed, `cycles_per__<unit>`, or, with none, by the
+/// program's clock at one cycle per unit, as for steps; the WCET must be
+/// at most that many cycles (L1436). A name no function has is L1437,
+/// with the nearest; a unit that doesn't convert is L1438.
+#[allow(clippy::too_many_arguments)]
+fn function_budgets(
+    loaded: &Loaded,
+    model: &Model,
+    ir: &crate::ir::Program,
+    w: &mut Wcet,
+    shown: &[(String, u32)],
+    place: &dyn Fn(Span) -> String,
+    diag: &dyn Fn(&'static str, Span, String, String) -> Diagnostic,
+    out: &mut String,
+    diags: &mut Vec<Diagnostic>,
+) {
+    if model.budgets.is_empty() {
+        return;
+    }
+    let file = loaded.bakery.as_ref().map(|(_, f)| f.clone());
+    let in_bakery = |mut d: Diagnostic| {
+        d.file = file.clone();
+        d
+    };
+    let short = |name: &str| name.rsplit(':').next().unwrap_or(name).to_string();
+    // The core's speed: cycles in one unit, and the unit; or one cycle
+    // per unit of the program's clock.
+    let speed: Option<(u64, String)> = match (&model.speed, loaded.system.as_ref()) {
+        (Some((count, unit, _)), _) => Some((*count, unit.clone())),
+        (None, Some(s)) => Some((1, s.base.clone())),
+        (None, None) => None,
+    };
+    let scales = crate::units::Scales::new(&loaded.program);
+    let _ = writeln!(out, "\nfunction budgets ({}, LN-1315)", model.name);
+    let mut t = Table::new(&[
+        "function",
+        "WCET cycles",
+        "budget",
+        "budget cycles",
+        "verdict",
+    ]);
+    for (name, budget) in &model.budgets {
+        let matched: Vec<&(String, u32)> = shown
+            .iter()
+            .filter(|(n, _)| *n == name.value || short(n) == name.value)
+            .collect();
+        if matched.is_empty() {
+            let mut names: Vec<String> = shown.iter().map(|(n, _)| short(n)).collect();
+            names.sort();
+            names.dedup();
+            let help = match crate::bakery::nearest(&name.value, names.iter().map(String::as_str)) {
+                Some(n) => format!("did you mean `budget_{n}`? (`lane timing` lists every function)"),
+                None => "a budget names a function of the program, as `lane timing`'s table of functions writes it: `budget_filtered__rpm_i: 50__microseconds_i,`".to_string(),
+            };
+            diags.push(in_bakery(
+                Diagnostic::error(
+                    "L1437",
+                    name.span,
+                    format!("`budget_{}` names no function of the program", name.value),
+                )
+                .with_help(help),
+            ));
+            continue;
+        }
+        // The budget in cycles, as a fraction: count * num / den units
+        // of the speed, each `per` cycles.
+        let cycles = speed.as_ref().and_then(|(per, unit)| {
+            let (num, add, den) = scales.conversion(&budget.unit, unit)?;
+            (add == 0 && num > 0 && den > 0).then(|| {
+                (
+                    u128::from(budget.count) * num as u128 * u128::from(*per),
+                    den as u128,
+                )
+            })
+        });
+        let Some((top, den)) = cycles else {
+            let help = match &speed {
+                Some((_, unit)) => format!("a function's budget is a time in a unit the recipes declare that converts to the core's `{unit}`: `budget_{}: 50__{unit}_i,` (LN-1315)", name.value),
+                None => "a time becomes cycles by the core's speed: give the target `cycles_per__microseconds: 100,` (LN-510)".to_string(),
+            };
+            let message = match &speed {
+                Some((_, unit)) => format!(
+                    "`budget_{}`: `{}` is not a unit of time that converts to `{unit}`",
+                    name.value, budget.unit
+                ),
+                None => format!(
+                    "`budget_{}` is a time, and {} gives no speed to turn it into cycles",
+                    name.value, model.name
+                ),
+            };
+            diags.push(in_bakery(
+                Diagnostic::error("L1438", budget.span, message).with_help(help),
+            ));
+            continue;
+        };
+        // Rounded down: a WCET within the budget's whole cycles.
+        let allowed = top / den.max(1);
+        for (n, k) in matched {
+            let shown_budget = format!("{} {}", budget.count, budget.unit);
+            let (cell, verdict) = match w.of(*k) {
+                Ok(c) if c <= allowed => (c.to_string(), "covered".to_string()),
+                Ok(c) => {
+                    diags.push(in_bakery(diag(
+                        "L1436",
+                        budget.span,
+                        format!(
+                            "the function `{}` may run {c} cycles, more than its budget of {shown_budget} ({allowed} cycles on {})",
+                            short(n),
+                            model.name
+                        ),
+                        format!("its WCET is the longest path through it ({}): give it a larger budget in the target block, or make it do less on its longest path (`lane timing` lists its loops)", place(ir.funcs[*k as usize].span)),
+                    )));
+                    (c.to_string(), "OVER BUDGET".to_string())
+                }
+                Err(why) => {
+                    diags.push(in_bakery(diag(
+                        "L1436",
+                        budget.span,
+                        format!(
+                            "the function `{}` has a budget of {shown_budget}, and its WCET has no bound: {}",
+                            short(n),
+                            why.message
+                        ),
+                        format!("every loop it runs needs a bound from the source ({}): a for-each, `.restarts() < N`, a counter, or a `-- decreases` line (section 4.1 of the concurrency proposal)", place(why.span)),
+                    )));
+                    ("-".to_string(), "UNBOUNDED".to_string())
+                }
+            };
+            t.row(vec![
+                n.clone(),
+                cell,
+                shown_budget,
+                allowed.to_string(),
+                verdict,
+            ]);
+        }
+    }
+    t.write(out);
 }
 
 /// L0875: the WCET of the step `shown` of the task `task` has no bound,
@@ -515,7 +671,153 @@ fn tasks(
         "\nthe budgets use {:.2} of the processor; a job's own blocking is one `send` on a channel with several senders ({lock} {})",
         load, s.base
     );
+    if let Some(table) = &s.schedule {
+        windows(s, table, &in_bakery, diag, out, diags);
+    }
     coupling(s, b, ir, place, out);
+}
+
+/// Under a time table (LN-505, LN-2249), each window against the
+/// budgets of every job it may have to hold (LN-2252 (b), L1432): the
+/// periodic jobs of its partition released in it, in the frame where
+/// they are most (over the frames until the releases repeat, or, past
+/// 10,000 frames, as many as its length holds); the event jobs of its
+/// partition that may wait for it, arriving since its partition's last
+/// window closed, at most what their channel holds plus what arrives in
+/// the window; and interrupts and the health step, which belong to no
+/// partition and run above every one (LN-2251 (a)), released in it.
+/// The tasks' response times above are from priorities alone; an event
+/// task's wait for its window isn't in them yet (LN-2253).
+fn windows(
+    s: &System,
+    table: &crate::tasks::schedule::Schedule,
+    in_bakery: &dyn Fn(Diagnostic) -> Diagnostic,
+    diag: &dyn Fn(&'static str, Span, String, String) -> Diagnostic,
+    out: &mut String,
+    diags: &mut Vec<Diagnostic>,
+) {
+    let frame = table.major_frame.max(1);
+    // The frames until every periodic release repeats.
+    let mut frames: Option<i64> = Some(1);
+    for t in &s.tasks {
+        if let (Some(n), Some((period, _))) = (frames, t.every) {
+            let whole = n.checked_mul(frame);
+            frames = whole
+                .and_then(|w| {
+                    let g = gcd(w, period.max(1));
+                    (w / g).checked_mul(period.max(1))
+                })
+                .map(|l| l / frame)
+                .filter(|&n| n <= 10_000);
+        }
+    }
+    // Releases of a task every `period` from `offset` in [a, b).
+    let released = |period: i64, offset: i64, a: i64, b: i64| -> i64 {
+        let period = period.max(1);
+        let a = a.max(offset);
+        if b <= a {
+            return 0;
+        }
+        ceil_div(b - offset, period) - ceil_div(a - offset, period)
+    };
+    let _ = writeln!(
+        out,
+        "\nwindows of the time table `{}` (a {frame} {} frame), against the budgets of the jobs each may hold",
+        table.name, s.base
+    );
+    let mut tw = Table::new(&["window", "partition", "start", "end", "budgets", "verdict"]);
+    for (k, &(p, start, end)) in table.windows.iter().enumerate() {
+        let length = end - start;
+        // Since the partition's window before this one closed.
+        let since = table
+            .windows
+            .iter()
+            .filter(|&&(q, _, _)| q == p)
+            .map(|&(_, _, e)| if e <= start { e } else { e - frame })
+            .filter(|&e| e <= start)
+            .max()
+            .unwrap_or(end - frame);
+        let mut most: i64 = 0;
+        let periodic = |n: i64| -> i64 {
+            let base = n * frame;
+            s.tasks
+                .iter()
+                .filter(|t| t.partition == Some(p) || t.partition.is_none())
+                .filter_map(|t| {
+                    let (period, offset) = t.every?;
+                    let jobs = match frames {
+                        Some(_) => released(period, offset, base + start, base + end),
+                        None => ceil_div(length, period.max(1)),
+                    };
+                    Some(jobs.saturating_mul(t.budget))
+                })
+                .fold(0i64, |a, b| a.saturating_add(b))
+        };
+        for n in 0..frames.unwrap_or(1) {
+            most = most.max(periodic(n));
+        }
+        for t in s.tasks.iter().filter(|t| t.every.is_none()) {
+            let separation = t.separation.max(1);
+            let jobs = if t.partition == Some(p) {
+                let waiting = ceil_div(end - since, separation);
+                let held =
+                    t.on.and_then(|c| s.conns.get(c))
+                        .map_or(i64::MAX, |c| i64::try_from(c.capacity).unwrap_or(i64::MAX));
+                waiting.min(held.saturating_add(ceil_div(length, separation)))
+            } else if t.partition.is_none() {
+                ceil_div(length, separation)
+            } else {
+                0
+            };
+            most = most.saturating_add(jobs.saturating_mul(t.budget));
+        }
+        let (name, span) = table
+            .names
+            .get(k)
+            .cloned()
+            .unwrap_or_else(|| (format!("window {k}"), Span::default()));
+        let partition = table.partitions.get(p).cloned().unwrap_or_default();
+        let verdict = if most <= length {
+            "fits".to_string()
+        } else {
+            diags.push(in_bakery(diag(
+                "L1432",
+                span,
+                format!(
+                    "the window `{name}` of `{partition}` is {length} {}, and the jobs it may hold have budgets of {most} {}",
+                    s.base, s.base
+                ),
+                "the jobs of one window share it (LN-2252): its partition's periodic jobs released in it, its event jobs that may wait for it, and interrupts and the health step, which run above every partition, are counted; give the partition a longer window or another, or its tasks smaller budgets or longer periods".to_string(),
+            )));
+            "MAY OVERRUN".to_string()
+        };
+        tw.row(vec![
+            name,
+            partition,
+            start.to_string(),
+            end.to_string(),
+            most.to_string(),
+            verdict,
+        ]);
+    }
+    tw.write(out);
+    let _ = writeln!(
+        out,
+        "response times above count priorities alone; an event task's wait for its partition's window isn't in them yet (LN-2253)"
+    );
+}
+
+/// `a / b` rounded up, for `a` at least 0 and `b` above 0.
+fn ceil_div(a: i64, b: i64) -> i64 {
+    a / b + i64::from(a % b != 0)
+}
+
+fn gcd(a: i64, b: i64) -> i64 {
+    if b == 0 {
+        a.abs().max(1)
+    } else {
+        gcd(b, a % b)
+    }
 }
 
 /// Data and control coupling between tasks (section 5.3): each
@@ -641,6 +943,7 @@ fn coupling(
         r.row(vec![task.name.clone(), by, above]);
     }
     r.write(out);
+    sooner_on_a_target(s, out);
     // The steps, and the procedures they call, that read the clock.
     let mut readers: Vec<String> = Vec::new();
     for task in &s.tasks {
@@ -665,6 +968,56 @@ fn coupling(
     }
     for r in readers {
         let _ = writeln!(out, "{r}");
+    }
+}
+
+/// The channels a target may deliver sooner than the VM (LN-1266,
+/// LN-2353): on the VM every job runs to its end at its release, in no
+/// time, so a job never sees an item sent after it started; on a target
+/// a job of a task above the receiver may preempt a running receiver's
+/// job and send, and that job's next `received` takes the item. Only a
+/// receiver that takes items with `received` can (an event task's item is
+/// its parameter, taken at its release), and only from a sender above it.
+fn sooner_on_a_target(s: &System, out: &mut String) {
+    let mut notes: Vec<String> = Vec::new();
+    for (c, conn) in s.conns.iter().enumerate() {
+        if conn.kind != crate::names::ConnKind::Channel || Some(c) == s.health {
+            continue;
+        }
+        for &r in &s.readers[c] {
+            let receiver = &s.tasks[r];
+            if receiver.on == Some(c) {
+                continue;
+            }
+            let above: Vec<&str> = s.writers[c]
+                .iter()
+                .filter(|&&j| s.tasks[j].priority < receiver.priority)
+                .map(|&j| s.tasks[j].name.as_str())
+                .collect();
+            if above.is_empty() {
+                continue;
+            }
+            notes.push(format!(
+                "  {}: on a target, {} may send while a job of `{}` runs, and that job's `received` may take the item; on the VM it never does",
+                conn.name,
+                above
+                    .iter()
+                    .map(|n| format!("`{n}`"))
+                    .collect::<Vec<_>>()
+                    .join(", "),
+                receiver.name
+            ));
+        }
+    }
+    if notes.is_empty() {
+        return;
+    }
+    let _ = writeln!(
+        out,
+        "\nchannels a target may deliver sooner than the VM (LN-1266): every job runs in no time on the VM"
+    );
+    for n in notes {
+        let _ = writeln!(out, "{n}");
     }
 }
 

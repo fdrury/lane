@@ -3300,7 +3300,8 @@ pub const EXPLANATIONS: &[(&str, &str, &str)] = &[
       (`base`, `places`, `rounding`, `grouped`, `separator`, `width`, `align`, `sign`, \
       `digits`, `unit`; \
       L0340 gives each one's values and default), `target` (`system`, `memory__mebibytes`, `stack__kibibytes`, \
-      and `chip`, its chip's target file, L1263), `program` \
+      `chip`, its chip's target file, L1263, and the timing model: `cycles_per__<unit>`, \
+      `cost_<opcode>`, and `budget_<function>`, a function's time on this chip, LN-1315), `program` \
       (named by its file's path with `::`, `program tools::compare_routes`, its `main`, and \
       the `target` it runs on), \
       `limits` (`nesting`, `operators`, `dimensions`), `lints` (`cyclomatic`, \
@@ -3761,6 +3762,128 @@ pub const EXPLANATIONS: &[(&str, &str, &str)] = &[
         "L1409",
         "An event task's budget longer than every window",
         "A job runs inside one window of its partition (LN-2249, LN-2252); an event task's job waits for a window with room for its budget.\n      Fix: make a window of the partition at least as long as the task's budget, or shorten the budget.",
+    ),
+    (
+        "L1420",
+        "A library C calls is built from a package that lists routines",
+        "`lane build x.lane --library` (and `lane header x.lane`) builds a library a C program \
+      calls (R54, design notes 13.4): the routines C may call are the ones the package's \
+      `.liner` lists, so the file must be a package's body with its `.liner` beside it, and \
+      the `.liner` must list at least one function or procedure.\n\
+      Fix: write `x.liner` beside `x.lane` with the signatures C may call, as the body writes \
+      them, then build again.",
+    ),
+    (
+        "L1421",
+        "A routine whose parameters or result can't cross to C",
+        "Every value that crosses to C has a layout both sides agree on and is checked as it \
+      comes in (R54): whole numbers (`_i`, with their ranges) as `int64_t`, floats as `double` \
+      or `float`, flags as `uint8_t` (0 or 1), characters as `char` (0 to 127), bit patterns \
+      and bytes as `uint8_t` to `uint64_t`, members of a choice as `int32_t`, records of those \
+      (and of text kept in a record) as a C struct with Lane's layout, and arrays and text of \
+      scalars as a pointer and lengths, nullable values as a pointer (null for null), and \
+      array and text results as a buffer C gives (and a place for the length, when it is \
+      known only when running), and fixed-point numbers (`_q`) as `int64_t`, their steps of \
+      the delta. Collections, 128-bit numbers, arrays of records or texts, named text types \
+      (LN-2328), and fixed-point numbers whose range isn't written in numbers (LN-2327) \
+      don't cross yet. The message names the parameter or result.\n\
+      Fix: give C a routine that takes and gives values that cross, and call the rest from \
+      it; or leave the routine out of the `.liner`.",
+    ),
+    (
+        "L1422",
+        "A library C calls can't use the process built-ins",
+        "In a library the process belongs to the C program: its arguments, standard input, \
+      files and exit status (13.10), as do tasks, connections and device registers, which \
+      belong to a program with tasks. A library's routines may write to standard output and \
+      standard error, which it writes after each call.\n\
+      Fix: pass what the routine reads as parameters and give back what it finds; the C side \
+      reads the files and the arguments.",
+    ),
+    (
+        "L1423",
+        "A library C calls for a target not built yet",
+        "Libraries C calls are built for x86-64 Windows (a COFF `.obj`) and x86-64 Linux (an ELF \
+      `.o`) so far (LN-2330); the Cortex-M4 and WebAssembly back ends build programs only.\n\
+      Fix: build with `--target windows-x86-64` or `--target linux-x86-64`.",
+    ),
+    (
+        "L1424",
+        "A proven library whose entry point has a precondition",
+        "A proven build (`--checks none`, R115) lowers no check of a `requires` line: each is \
+      proved at every call instead (LN-150), and the body's other checks are left out on its \
+      strength. A call from C is proved nowhere, so in a proven library an entry point's \
+      precondition would go unchecked, and so might the checks that rely on it (LN-2337).\n\
+      Fix: build the library with `--checks needed`, which checks each precondition when C \
+      calls (a failed one is a stop, STOPPED); or give C a routine with no precondition that \
+      checks the condition itself and calls this one.",
+    ),
+    (
+        "L1430",
+        "A test program the Cortex-M4 kernel doesn't run yet",
+        "`lane build --target cortex-m4` on a test program (LN-1265) compiles its scenario and \
+      the program with tasks it drives into one image, with Oven running the tasks on SysTick \
+      (LN-2005). It runs periodic, event and interrupt tasks, the health step, shared values \
+      and channels of single values (not characters) and records of them, device registers \
+      and a time table of partitions; not yet programs joined by links, or a connection that \
+      holds an array, text, character or nullable value (LN-2343). The message names what \
+      it doesn't run.\n\
+      Fix: run the test program on the VM, `lane run`, or build it for x86-64.",
+    ),
+    (
+        "L1431",
+        "The Cortex-M4 kernel needs a clock counting a known unit of time",
+        "Oven on the Cortex-M4 sets SysTick in the core's cycles (LN-2341), so it must know how \
+      long one unit of the program's clock is: the clock counts seconds, milliseconds, \
+      microseconds or nanoseconds, by those names, as `--real-time` asks on a host (L1401).\n\
+      Fix: `unit release_microseconds is reading of microseconds;` as the clock.",
+    ),
+    (
+        "L1432",
+        "A window of the time table may not hold the jobs it has to",
+        "Under a time table of partitions (LN-505, LN-2249) the jobs of one window share it \
+      (LN-2252). `lane timing` adds up the budgets of every job a window may have to hold: \
+      its partition's periodic jobs released in it, in the frame where they are most; its \
+      partition's event jobs that may wait for it, arriving since the partition's last window \
+      closed (at most what their channel holds plus what arrives in the window); and the \
+      interrupts and health step released in it, which belong to no partition and run above \
+      every one (LN-2251). More than the window's length is this, a warning, and an error \
+      with `--checks none` (R115), as L0873 is for a deadline: a job may then still be \
+      running when the window closes.\n\
+      Fix: give the partition a longer window, or another one, or give its tasks smaller \
+      budgets or longer periods.",
+    ),
+    (
+        "L1436",
+        "A function's WCET is longer than its budget in the target block",
+        "A target block may hold a function to a time on its chip (LN-510, LN-1315): \
+      `budget_filtered__rpm_i: 50__microseconds_i,`. `lane timing` turns the budget into the \
+      core's cycles (`cycles_per__microseconds: 100,`, or one cycle per unit of the clock \
+      with no speed), rounded down, and checks the function's worst-case execution time, its \
+      longest path, against it: a WCET over it, or one with no bound, is this, a warning, and \
+      an error with `--checks none` (R115), as L0874 is for a step against its task's budget.\n\
+      Fix: give the function a larger budget in the target block, or make it do less on its \
+      longest path (`lane timing` lists its loops and their bounds).",
+    ),
+    (
+        "L1437",
+        "A function budget names no function",
+        "`budget_<function>:` in a target block names a function of the program, as \
+      `lane timing`'s table of functions writes it, or its last part after the module's \
+      (LN-1315). The name is checked when the program is known, by `lane timing`, which \
+      gives the nearest name.\n\
+      Fix: correct the name, or remove the budget.",
+    ),
+    (
+        "L1438",
+        "A function budget that can't become cycles",
+        "A function's budget is a time (LN-1315), `budget_filtered__rpm_i: \
+      50__microseconds_i,`, which `lane timing` turns into cycles by the target's \
+      `cycles_per__<unit>`, or, with none, by the program's clock at one cycle per unit. \
+      Its unit must be a unit of time the recipes declare that converts to that one; and a \
+      program without tasks has no clock, so its target needs a speed.\n\
+      Fix: write the budget in a unit that converts (`50__microseconds_i`), or give the \
+      target `cycles_per__microseconds: 100,`.",
     ),
     (
         "L1455",

@@ -878,6 +878,16 @@ impl Image {
             Place::Import { .. } => None,
         }
     }
+
+    /// The function an import slot names (`GetStdHandle`), for an object
+    /// file, where the slot is the linker's `__imp_GetStdHandle`
+    /// (`object.rs`); `None` for any other symbol.
+    pub fn import_name(&self, symbol: Symbol) -> Option<&str> {
+        match self.symbols.get(symbol.0 as usize)? {
+            Place::Import { dll, function } => Some(&self.dlls[*dll].functions[*function]),
+            _ => None,
+        }
+    }
 }
 
 #[cfg(test)]

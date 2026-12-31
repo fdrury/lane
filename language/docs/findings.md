@@ -74,7 +74,7 @@ sits in the section where it was registered, whatever its ID):
 | Fixed point | 920-1346 | 9 | 0 | 0 | 5 | 0 | 0 | 0 | 14 |
 | Advent of Code starter kit | 1100-1415 | 3 | 5 | 0 | 7 | 0 | 0 | 0 | 15 |
 | Stage 1 | 1120-1417 | 14 | 1 | 1 | 9 | 0 | 0 | 0 | 25 |
-| Concurrency build | 1260-2172 | 15 | 18 | 7 | 9 | 0 | 0 | 0 | 49 |
+| Concurrency build | 1260-2172 | 14 | 18 | 7 | 10 | 0 | 0 | 0 | 49 |
 | Text type build | 1200-1210 | 6 | 0 | 2 | 3 | 0 | 0 | 0 | 11 |
 | Help audit, 2026-11-30 | 1450-1538 | 6 | 5 | 1 | 51 | 0 | 0 | 0 | 63 |
 | Advent of Code 2026 feedback | 1514-1951 | 15 | 9 | 9 | 53 | 1 | 0 | 1 | 88 |
@@ -88,16 +88,18 @@ sits in the section where it was registered, whatever its ID):
 | FPGA phase 2 build | 2050-2063 | 2 | 9 | 0 | 2 | 0 | 0 | 1 | 14 |
 | Declared commands, part 2 | 2140-2159 | 6 | 8 | 0 | 6 | 0 | 0 | 0 | 20 |
 | Decided features build, 2026-12-30 | 2200-2211 | 2 | 9 | 0 | 1 | 0 | 0 | 0 | 12 |
-| Thumb-2 target build | 2000-2009 | 5 | 5 | 0 | 0 | 0 | 0 | 0 | 10 |
-| WebAssembly target build | 2030-2310 | 4 | 8 | 0 | 2 | 0 | 0 | 0 | 14 |
+| Thumb-2 target build | 2000-2009 | 3 | 5 | 0 | 2 | 0 | 0 | 0 | 10 |
+| WebAssembly target build | 2030-2310 | 3 | 8 | 0 | 3 | 0 | 0 | 0 | 14 |
 | Stage 1 parser build | 2090-2102 | 9 | 1 | 0 | 3 | 0 | 0 | 0 | 13 |
 | Prover phase 3, part 2 | 2270-2274 | 2 | 0 | 0 | 2 | 0 | 0 | 1 | 5 |
-| Native kernel build | 2240-2253 | 1 | 11 | 0 | 2 | 0 | 0 | 0 | 14 |
+| Native kernel build | 2240-2253 | 0 | 11 | 0 | 3 | 0 | 0 | 0 | 14 |
 | Test and fuzz hygiene build, 2026-12-30 | 2300-2308 | 1 | 0 | 0 | 7 | 1 | 0 | 0 | 9 |
+| Kernel round 3 build, 2026-12-31 | 2340-2355 | 1 | 8 | 0 | 3 | 0 | 0 | 1 | 13 |
+| C interoperability build, 2026-12-31 | 2320-2339 | 8 | 11 | 0 | 0 | 0 | 0 | 1 | 20 |
 | Taster round 2 build, 2026-12-31 | 2380-2394 | 4 | 3 | 0 | 5 | 0 | 0 | 0 | 12 |
-| **Total** | | **384** | **166** | **107** | **576** | **10** | **1** | **8** | **1252** |
+| **Total** | | **388** | **185** | **107** | **584** | **10** | **1** | **10** | **1285** |
 
-Duplicates: LN-626 is a duplicate of LN-960, LN-1319 of LN-470, LN-1581, LN-1839 and LN-1888 of LN-1693, LN-1951 of LN-1944, LN-2063 of LN-2171, and LN-2274 of LN-1580. The register's counts are
+Duplicates: LN-626 is a duplicate of LN-960, LN-1319 of LN-470, LN-1581, LN-1839 and LN-1888 of LN-1693, LN-1951 of LN-1944, LN-2063 of LN-2171, LN-2274 of LN-1580, and LN-2339 and LN-2347 of LN-2310. The register's counts are
 re-run whenever entries change status in bulk; if the table and the entries
 disagree, the entries are right.
 
@@ -344,13 +346,16 @@ exists; 2015 day 5 went from 141 to 108 lines. L0210 (a comment on an
 `else` that only exits) is still an error, not a lint.
 
 #### LN-023: C interoperability
-- Status: decided (R54; R35 deferred)
+- Status: decided (R54; R35 deferred); C calls Lane built in stage 0 for x86-64 Windows and Linux (`lane build --library`, design notes 13.4); its open choices are LN-2320 to LN-2338
 - Source: review 11-18 #8; safety scorecard 8; notes OQ 24
 - Rules: R35, R54
 
 AUTOSAR calls the application from C, and test harnesses need C. C
-calling Lane is decided (R54) and planned; its details (OQ 24) and the
-build are still to come. Lane calling C is deferred.
+calling Lane is decided (R54) and built: a package's `.liner` routines
+become C entry points in an object file with a generated header,
+checked at the boundary, with an initialization entry point and stops
+returned as statuses (13.4). The Cortex-M4 (LN-2330) and AUTOSAR ARXML
+are still to come. Lane calling C is deferred.
 
 #### LN-024: Calibration parameters
 - Status: decided (owner, 2026-11-26): one hardware and calibration proposal (with LN-026 and LN-071); the proposal is written; its decisions are LN-560 to LN-573
@@ -1086,7 +1091,7 @@ branch is live validation at a boundary (R100); `lane timing` still
 reports when the rates show room.
 
 #### LN-505: Scheduling
-- Status: fixed in part (bfaa10a; native kernel build 2026-12-30): decided (owner, 2026-11-26), the ARINC 653 way: fixed priorities first; then a time table of partitions with priorities inside each; same step code under both. Built: fixed priorities on the VM and under Oven, in logical time; a time table of partitions (`schedule` and `window` blocks, `partition:` in a task, LN-2249 to LN-2252), on the VM and under Oven, checked against each other; still to build: windows on a target's timer, per-window budgets in `lane timing`, and multicore
+- Status: fixed in part (bfaa10a, 7a985f1; native kernel build 2026-12-30): decided (owner, 2026-11-26), the ARINC 653 way: fixed priorities first; then a time table of partitions with priorities inside each; same step code under both. Built: fixed priorities on the VM and under Oven, in logical time; a time table of partitions (`schedule` and `window` blocks, `partition:` in a task, LN-2249 to LN-2252), on the VM and under Oven, checked against each other, and on the Cortex-M4 under Oven on SysTick, a window's tasks released only inside it (LN-2344); still to build: a window's end enforced by the timer (a job still running when its window closes), per-window budgets in `lane timing`, and multicore
 - Source: [proposal](proposals/concurrency-and-timing.md) 3.8, 3.9
 - Rules: R5, R53
 
@@ -1119,7 +1124,7 @@ the runtime (AUTOSAR category 1) that only touch registers. Recommended:
 (a): one kind of handler, always analysed.
 
 #### LN-508: A job that overruns its budget
-- Status: fixed in part (79cc311, a9391c1): decided (owner, 2026-11-26): (a) an overrunning job is stopped, its old state kept, and a health step told. Built: a `health` block declares the health step (LN-1300), told of each fault as a `Task_Fault` (LN-1301); on the VM a script's `overrun` line stops a job at its end, its task keeping its old state and its publications never seen, and the fault is reported when its budget runs out (LN-1302); `lane timing` checks each step's WCET against its budget (L0874); still to build: the kernel's budget timer on a target (LN-511)
+- Status: fixed in part (79cc311, a9391c1, 1b42e0a, 76813b0): decided (owner, 2026-11-26): (a) an overrunning job is stopped, its old state kept, and a health step told. Built: a `health` block declares the health step (LN-1300), told of each fault as a `Task_Fault` (LN-1301); on the VM a script's `overrun` line stops a job at its end, its task keeping its old state and its publications never seen, and the fault is reported when its budget runs out (LN-1302); `lane timing` checks each step's WCET against its budget (L0874); Oven's real-time mode on a host stops a job measured past its budget at its end, with the VM's response (LN-2352); on the Cortex-M4 the kernel's SysTick budget timer interrupts a job the moment its budget runs out and stops it there, with the same response (LN-2342); still to build: the timer on other targets
 - Source: [proposal](proposals/concurrency-and-timing.md) 4.4
 - Rules: R38, R53
 
@@ -1141,7 +1146,7 @@ clock. The bakery names the time unit, a reading from the recipe.
 Recommended: (b).
 
 #### LN-510: Timing budgets in source
-- Status: fixed in part (7ad1d00, a9391c1): decided (owner, 2026-11-26), no absolute times in `.lane` source (no `within`); task budgets in the bakery, optional per-function budgets in a target block; source holds only chip-independent bounds. Built: budgets per task in the bakery, at most the deadline (L0863), and no `within`; the timing model in a target block, `cycles_per__<unit>` and `cost_<opcode>` (LN-1306); `lane timing` with every function's WCET and each step's against its budget (L0874); still to build: enforcing budgets (the kernel, LN-511), and per-function budgets in a target block (LN-1315)
+- Status: fixed in part (7ad1d00, a9391c1, 1b42e0a, 84c162c, 76813b0): decided (owner, 2026-11-26), no absolute times in `.lane` source (no `within`); task budgets in the bakery, optional per-function budgets in a target block; source holds only chip-independent bounds. Built: budgets per task in the bakery, at most the deadline (L0863), and no `within`; the timing model in a target block, `cycles_per__<unit>` and `cost_<opcode>` (LN-1306); `lane timing` with every function's WCET and each step's against its budget (L0874); per-function budgets in a target block, `budget_<function>: 50__microseconds_i,`, checked by `lane timing` (L1436 to L1438, LN-1315, LN-2354); budgets enforced on the VM (a scenario's `overrun`) and by Oven on a host in real time, a job measured past its budget stopped at its end with the VM's response (LN-2352), and by the Cortex-M4 kernel's SysTick timer, which interrupts the job when its budget runs out (LN-2342); still to build: per-function budgets enforced while running (they are checked by `lane timing` only)
 - Source: [proposal](proposals/concurrency-and-timing.md) 4.3
 - Rules: R93, R115; related LN-206
 
@@ -1151,7 +1156,7 @@ WCET reported by `lane timing`; (b) also a proof line on a function,
 (a) now; (b) later, for libraries.
 
 #### LN-511: The runtime
-- Status: fixed in part (bfaa10a; Oven, native kernel build 2026-12-30): decided (owner, 2026-11-26), (c). Built: Oven, Lane's own kernel, phase 1: `lane build` on a test program compiles its scenario and the program with tasks it drives into one x86-64 executable (PE and ELF) whose kernel runs the tasks in logical time as the VM does (releases, priorities, deadlines, budgets and overruns, logical execution time, channels that drop their oldest item, interrupts the scenario raises, the health step), its tables generated from the bakery as data and its loop as native code (LN-2240, LN-2244), checked byte for byte against the VM for every scenario the tests run and the idle speed example; two programs run together and joined by links (LN-2247), checked against the brake-by-wire example; device registers simulated as the VM does; a program with tasks alone still has no main to build (L0701). Still to build: what Oven refuses (L1400, LN-2243: watching some kinds of value, arrays and text on connections), a real-time mode (LN-2242), a target's kernel (Thumb-2 with SysTick), then AUTOSAR Classic
+- Status: fixed in part (bfaa10a, 76813b0, 7a985f1; Oven, native kernel build 2026-12-30): decided (owner, 2026-11-26), (c). Built: Oven, Lane's own kernel, phase 1: `lane build` on a test program compiles its scenario and the program with tasks it drives into one x86-64 executable (PE and ELF) whose kernel runs the tasks in logical time as the VM does (releases, priorities, deadlines, budgets and overruns, logical execution time, channels that drop their oldest item, interrupts the scenario raises, the health step), its tables generated from the bakery as data and its loop as native code (LN-2240, LN-2244), checked byte for byte against the VM for every scenario the tests run and the idle speed example; two programs run together and joined by links (LN-2247), checked against the brake-by-wire example; device registers simulated as the VM does; a program with tasks alone still has no main to build (L0701). Still to build: what Oven refuses (L1400, LN-2243: watching some kinds of value, arrays and text on connections), links on the Cortex-M4 (LN-2343), then AUTOSAR Classic. A target's kernel is built: Oven on the Cortex-M4 with SysTick (LN-2005), one job at a time (LN-2340), its budget timer stopping a job the moment its budget runs out (LN-2342), time tables (LN-2344), checked against the VM in the emulator. Real-time mode on a host is built (LN-2242, LN-2248), and enforces budgets (1b42e0a): a job measured past its budget is stopped at its end, its state and publications dropped and the health step told, as the VM does (LN-2352)
 - Source: [proposal](proposals/concurrency-and-timing.md) 7
 - Rules: R15, R52
 
@@ -11333,7 +11338,7 @@ checks its types, units, ranges, and names, which the script reader
 checked only in part). The order at one instant changed too (LN-1362).
 
 #### LN-1266: On the VM every job takes no logical time
-- Status: decided (owner, 2026-11-30): as built (bfaa10a), every job takes no logical time on the VM; a mode where jobs take their budget comes later
+- Status: decided (owner, 2026-11-30): as built (bfaa10a), every job takes no logical time on the VM; a mode where jobs take their budget comes later (not built: LN-2353, which explains why); `lane timing` names each channel a target may deliver sooner than the VM (84c162c)
 - Source: concurrency build, 2026-11-29; proposal 3.5, 7.2
 - Rules: R110; LN-503, LN-509
 
@@ -11669,7 +11674,7 @@ ranges don't bound the length. Expected: the list to show such a
 function's WCET per item of the length.
 
 #### LN-1315: Budgets on functions in a target block are not built
-- Status: open
+- Status: fixed (84c162c): `budget_<function>: 50__microseconds_i,` in a target block, a named number as any time (LN-2354); `lane timing` checks the function's WCET against it in the core's cycles (L1436, a warning, an error with `--checks none`), an unknown name is L1437 with the nearest, and a unit that doesn't convert is L1438
 - Source: concurrency build, 2026-11-29; LN-510's status ("optional per-function budgets in a target block")
 - Rules: LN-510
 
@@ -16526,7 +16531,7 @@ with (a). Recommended: (a) with (c) when the M7 is a target: no hidden
 software floating point in a safety build.
 
 #### LN-2005: Tasks don't run on the Cortex-M target
-- Status: open
+- Status: fixed in part (76813b0, 7a985f1): Oven on SysTick, one job at a time (LN-2340): periodic, event and interrupt tasks, priorities, deadlines, logical execution time, channels, the health step, budgets the kernel's timer enforces (LN-2342), `release_time()` and `clock_time()` from SysTick (LN-2341), time tables (LN-2344), all compared with the VM in the emulator for every task and device scenario the tests run; still to build: preemption by priority (LN-2340 (b)), links (LN-2343), vectors raised by hardware rather than a scenario
 - Source: building LN-1879, 2026-12-30
 - Rules: R53; LN-511
 
@@ -16536,7 +16541,7 @@ when compiling, deadlines checked, as the VM's simulated scheduler runs
 them; then the device registers they own (LN-2006) and interrupts.
 
 #### LN-2006: Register accesses are built for Thumb-2 and reached by no program
-- Status: open (the instruction selection built, 5fc31c6)
+- Status: fixed (76813b0): a test program's tasks reach the register accesses: `read_device` and `write_device` in a job are one load or store of the register's width at its address, the scenario's `write_device` is the device's, each register starting at its reset value (LN-2345), compared with the VM in the emulator's simulated peripheral memory
 - Source: building LN-1879, 2026-12-30
 - Rules: R100; LN-561, LN-1879
 
@@ -17283,7 +17288,7 @@ Recommended: (a) as the default, and (c) when the real-time mode is
 built, since only (a) can be compared with the VM.
 
 #### LN-2242: A real-time mode on the host
-- Status: decision needed (built in part as (1)(a), (2)(a), (3)(a): LN-2248)
+- Status: decision needed (built in part as (1)(a), (2)(a), (3)(a): LN-2248; (2) now stops a job measured past its budget at its end, its results dropped, LN-2352, 1b42e0a)
 - Source: native kernel build, 2026-12-30; LN-511, LN-508
 - Rules: LN-508, LN-509
 
@@ -17429,7 +17434,7 @@ the partner's code is reported without its source line: the partner's
 source files aren't passed to the build. That part is open.
 
 #### LN-2248: Real-time mode on a host: how long one unit of the clock is
-- Status: decision needed (built as (a))
+- Status: decision needed (built as (a)); a job past its budget no longer keeps its results (LN-2352, 1b42e0a)
 - Source: native kernel build, 2026-12-30; LN-2242
 - Rules: R25, R101, LN-508, LN-2241
 
@@ -17532,7 +17537,7 @@ them. A tiny example: an interrupt raised at 12 ms in a frame whose
 `control` window is 0 to 10 ms runs at 12 ms under (a), at 20 ms under
 (b). Built: (a): an interrupt block takes no `partition` key, and a
 fault is handled at once; its time comes out of the running window's,
-which `lane timing` should count against each partition (not built).
+which `lane timing` counts against each window (L1432, LN-2348).
 
 #### LN-2252: How much of a window a job may take
 - Status: decision needed (built as (a))
@@ -17548,11 +17553,11 @@ the kernel stops a job when its window closes. A tiny example: two
 tasks of `control`, each with a 6 ms budget, released at 0 in a 10 ms
 window: (a) accepts them, (b) refuses them (12 ms in 10 ms), (c) stops
 the second at 10 ms. Built: (a), which needs no response-time analysis;
-(b) is the bound `lane timing` should check per window, with the
-partition's priorities (not built).
+(b) is now also checked by `lane timing`, per window, as a warning
+(L1432, LN-2348), while the kernel and the checker run (a).
 
 #### LN-2253: `lane timing` and `lane fpga` don't know the time table
-- Status: open
+- Status: fixed in part (242f27e): `lane timing` checks each window against the budgets of the jobs it may hold (L1432, LN-2348); still to do: an event task's wait for its window in the response times, and `lane fpga`
 - Source: native kernel build, 2026-12-30
 - Rules: LN-505, LN-2249, LN-2252
 
@@ -17705,6 +17710,667 @@ folder first and `disassemble` removes it after, so when the two ran
 at once one failed writing its code ("The system cannot find the path
 specified"). Both passed alone. Fixed: each call of `scratch` gets a
 folder of its own.
+
+## Kernel round 3 build, 2026-12-31
+
+Oven, round 3: tasks under a SysTick kernel on the Cortex-M4 (LN-2005),
+the device registers they own (LN-2006), budgets the kernel enforces
+(LN-508, LN-510, LN-511), and per-function budgets in a target block
+(LN-1315).
+
+#### LN-2340: On the Cortex-M4, one job at a time or preemption by priority
+- Status: decision needed (built as (a))
+- Source: kernel round 3 build, 2026-12-31; LN-2005, LN-505, LN-506
+- Rules: LN-503, LN-505, LN-506; proposal 7.1
+
+Oven on the Cortex-M4 runs each job in thread mode with interrupts on,
+SysTick as its one timer. Options: (a) one job at a time: at each
+instant the jobs released now run to their ends, highest priority
+first, and a release that comes while a job runs waits for it (a
+cyclic, non-preemptive executive, with priorities ordering each
+instant); (b) preemption by priority on the NVIC: each task's job is the
+handler of an unused interrupt line at its priority, pended by the
+kernel, so a higher job released by SysTick interrupts a lower one on
+the one stack, as RTIC and the stack resource policy do on Cortex-M; (c)
+threads with a stack each and PendSV switching between them, as FreeRTOS
+and Ada's Ravenscar runtimes do. A tiny example: a 1 ms task and a 10 ms
+task whose job takes 3 ms. Under (a) the 1 ms task's release at 1 ms
+waits until 3 ms, late; under (b) and (c) it runs at 1 ms. Built: (a):
+a job reads every shared value as it was at its release with no copies
+(publications become visible only between jobs), no two jobs ever share
+the CPU's registers, and the order of every instant is the VM's, so its
+output is the VM's byte for byte. Its cost is blocking: the response
+time of a task is its own time plus the longest job of any lower task,
+which `lane timing` doesn't add yet (it assumes preemption, L0873).
+Recommended: (b) next, with per-job copies of the shared values a step
+reads (the LET index switch of proposal 3.5), since (a) can miss a
+short deadline behind a long job; (c) costs a stack per task, which a
+step that runs to its end doesn't need.
+
+#### LN-2341: How fast the Cortex-M4 counts when the bakery names no speed
+- Status: decision needed (built as (a))
+- Source: kernel round 3 build, 2026-12-31; LN-2248, LN-1306, LN-1307
+- Rules: LN-509, LN-1306, LN-2248
+
+SysTick counts the core's cycles, so the kernel needs the cycles in one
+unit of the clock. It takes the unit's length by its name, as
+`--real-time` does on a host (LN-2248 (a), L1431 for any other unit).
+Options for the core's speed: (a) 168 MHz, the top speed of the commonest
+Cortex-M4 parts, when nothing names one; (b) the target block's
+`cycles_per__<unit>` (LN-1306), which `lane timing` already reads, and
+refuse a build without it; (c) the chip file's clock. A tiny example:
+a clock counting microseconds at 168 MHz gives 168 cycles a unit, so a
+budget of 500 microseconds is 84,000 cycles of SysTick. Built: (a), with
+the emulator counting one cycle per instruction. Recommended: (b) as
+soon as a test can name a target block, falling back to (a) only for
+`--target cortex-m4` alone, as LN-2001 does for memory.
+
+#### LN-2342: How the Cortex-M4 kernel measures and stops a job past its budget
+- Status: decision needed (built as (a))
+- Source: kernel round 3 build, 2026-12-31; LN-508 (decided (a)), LN-510, LN-511
+- Rules: LN-508, LN-510
+
+LN-508 decided what happens to a job past its budget (stopped, its task's
+old state kept, its publications dropped, the health step told). On the
+Cortex-M4 the kernel does it: before the step is called, SysTick is set
+to the end of the budget; still running then, the SysTick handler builds
+an exception frame at the stack pointer the kernel saved before the
+call and returns through it to the kernel's path for a stopped job.
+Options for what is measured: (a) the time from the job's start, which
+with one job at a time (LN-2340) is the job's own time; (b) the time
+from its release, so a job delayed by others has less; (c) the job's
+execution time only, paused while a higher job runs, as AUTOSAR OS
+timing protection and `Ada.Execution_Time` measure, needed once jobs
+preempt. Options for the fault's time: (d) its release plus its budget,
+as the VM writes it; (e) when the timer fired. A tiny example: a job
+released at 10,000 microseconds with a budget of 200, made to run on by
+`overrun`, is stopped when SysTick fires 33,600 cycles after it started,
+and the fault reads "10200 microseconds: fault: `worker` overran its
+budget and was stopped". Built: (a) and (d), so the output is the VM's
+for every scenario with `overrun`. A scenario's `overrun(PART)` makes
+the job wait at its end, after its step returns, for the timer, so the
+kernel's own enforcement stops it. A kernel service a job calls
+(`publish`, `send`, `received`, and the fault reports a full channel
+makes) runs with interrupts off and SysTick stopped, so it can't be
+stopped half done and isn't the job's time; the clock doesn't count it
+either, which a target with a free-running cycle counter (DWT) would
+fix. (c) comes with LN-2340 (b).
+
+#### LN-2343: What the Cortex-M4 kernel doesn't run yet
+- Status: open
+- Source: kernel round 3 build, 2026-12-31
+- Rules: LN-511, LN-2243
+
+A test program the Cortex-M4 kernel can't run is refused with L1430,
+which names why, and the tests print it as a note. Not built: programs
+joined by links (`with:`, LN-2164); a connection that holds an array,
+text, a character or a nullable value (a task's state may hold any
+value); `watch` of a fixed-point value shows its stored
+whole number, as on the VM and x86-64 (LN-2243). The kernel's text
+buffers hold 2,040 bytes each between flushes (what doesn't fit is
+dropped), and its publication queue 64 (L1080).
+
+#### LN-2344: The time table of partitions on the Cortex-M4
+- Status: fixed (7a985f1)
+- Source: kernel round 3 build, 2026-12-31; LN-505, LN-2249
+- Rules: LN-505, LN-2249 to LN-2252
+
+The VM and Oven on x86-64 run a `schedule` with its windows (LN-2249);
+the Cortex-M4 kernel now does too, from the same tables. With one job at
+a time it is small: periodic releases need nothing, since L1408 puts
+each in a window of its partition with room for its budget; an event
+task is ready only when the time's place in the major frame is in one
+of its windows' starts (`TaskRow::windows`), and the next-event search
+takes the first such start after it is waiting, as `tasks/run.rs` does.
+Interrupts and the health step stay above every partition (LN-2251).
+The windows aren't on SysTick as windows: the kernel never runs a job
+outside one, but nothing stops a job at its window's end beyond its own
+budget (LN-2252 (a) makes the budget fit).
+
+#### LN-2345: A device register's reset value in a Cortex-M4 test image
+- Status: decision needed (built as (a))
+- Source: kernel round 3 build, 2026-12-31; LN-2006, LN-561
+- Rules: LN-561, LN-1262
+
+On the VM and x86-64 a register is a word of memory starting at its
+reset value. On the Cortex-M4 a register access is a load or store at
+its address (LN-2006), and the emulator's peripheral memory reads 0
+until written. Options: (a) the kernel of a test program's image writes
+each register's reset value before the scenario starts, as the device
+would hold it after reset; (b) the test passes the reset values to the
+emulator (`--device ADDR=VALUE`), so the image writes nothing the program
+doesn't; (c) the emulator reads them from the chip file. A tiny example:
+a timer's control register at `0x4000_0000` with reset `0x0004` reads
+`0x04` in the first job under (a), (b) and (c), and under (a) the image
+also stores `0x0004` there once at start. Built: (a), which needs no
+emulator option and is right only in a test program's image (a scenario
+is a test bench); (c) is what a board's own image would need, which
+writes nothing at start.
+
+#### LN-2346: A step within its budget on the VM can overrun it on the Cortex-M4
+- Status: fixed (7f20f11)
+- Source: kernel round 3 build, 2026-12-31
+- Rules: LN-508, LN-2342; L0874
+
+The tests compare every scenario's output on the Cortex-M4 with the
+VM's. The VM runs in logical time: a job takes no time, and only a
+scenario's `overrun` stops one. The M4 kernel's budget timer measures
+each job in cycles, so a step that really takes longer than its budget
+at 168 MHz is stopped there, and the outputs differ though both are
+right. The full suite found one: `binner` in the FPGA block RAM test
+has a 50 microsecond budget (8,400 cycles at 168 MHz) and its step
+took more in the emulator, so every job was stopped and the health
+step told. Fixed in the tests: where the M4 writes more overrun faults
+than the VM, the run is noted and built again at a clock a hundred
+times faster, where every budget is large enough and the comparison
+checks the kernel's logic, not the chip's speed. On a real build,
+`lane timing` with the chip's target block is the check that each
+step's worst case fits its budget (L0874); the emulator counts one
+cycle an instruction, so it is no measure of a real chip's time.
+
+#### LN-2347: Fuzz seed 34 builds an invalid WebAssembly module
+- Status: duplicate of LN-2310 (fixed in 9dd0b93)
+- Source: kernel round 3 build, 2026-12-31 (the full suite)
+- Rules: LN-2030, LN-2009
+
+`wasm::tests::fuzz_seeds_agree_with_the_vm` failed in this branch's
+full suite: seed 34 builds a module the runtime refuses ("type
+mismatch: expected i64, found i32" in `main`), where the VM stops with
+L1002, division by zero, at `(a4__count_i / a3__count_i).round_nearest_even()`.
+This branch changes neither the WebAssembly back end nor the fuzzer;
+the fuzzer's changes merged before it (6672f2a) generate new programs
+for the same seeds, so the seed is new rather than the bug. Left for
+the WebAssembly work (LN-2009), not looked into here: the module's
+`main` leaves an i32 where an i64 is expected.
+
+#### LN-2348: `lane timing` checks each window of a time table
+- Status: fixed (242f27e)
+- Source: kernel round 3 build, 2026-12-31; LN-2252 (b), LN-2253
+- Rules: LN-505, LN-2251, LN-2252; L1432
+
+`lane timing` now writes a table of the time table's windows, each
+against the budgets of every job it may have to hold: its partition's
+periodic jobs released in it, in the frame where they are most (over
+the frames until the releases repeat, or, past 10,000 frames, as many
+as its length holds); its partition's event jobs that may wait for it,
+arriving since the partition's last window closed, at most what their
+channel holds plus what arrives in the window; and the interrupts and
+health step released in it, which run above every partition (LN-2251
+(a)). More than the window's length is L1432, a warning, and an error
+with `--checks none`, as L0873 is. A tiny example: `logging` has one
+10 ms window in a 20 ms frame; its logger, 3 ms a job, at most one job
+every 5 ms, may find four jobs waiting, 12 ms, and the monitor adds
+1 ms: "the window `logging_window` of `logging` is 10000 microseconds,
+and the jobs it may hold have budgets of 13000 microseconds"
+(`lane_timing_checks_each_window_against_its_jobs_budgets`). The kernel
+and the bakery's checks still run option (a) of LN-2252 (each job fits
+between its release and its window's end); this adds (b) as a warning,
+so the owner's choice there decides whether it stays a warning. Not
+done: the response times still come from priorities alone (LN-2253).
+
+#### LN-2352: What the kernel does with a job past its budget, on every engine
+- Status: decision needed (built as (a), 1b42e0a)
+- Source: kernel round 3 build, 2026-12-31; LN-508, LN-2242 (2), LN-2248
+- Rules: R38, R53; LN-508, LN-1302, LN-1303
+
+LN-508 decided that a job past its budget is stopped, its task keeps
+its old state, nothing it published is seen, and the health step is
+told. The VM did that for a job a scenario overruns (LN-1302); real-time
+mode on a host measured each job and wrote a late fault but kept the
+job's results (LN-2242 (2)(a)). Built: a job measured on the host past
+its budget is now stopped at its end, exactly as the VM stops one: its
+state is dropped (the task keeps the old one), its publications are
+dropped (under logical execution time they were still waiting for the
+deadline), what it sent stays sent, the fault is reported at its release
+plus its budget, and the health step is told. That is the latest a
+budget timer could stop it, so every engine gives one coded response,
+and the real-time run of a scenario writes what the VM writes for the
+same scenario with `overrun` for those jobs, but for the time each ran:
+"10001 microseconds: fault: `worker` overran its budget and was stopped,
+after 3130000 ns on the host against 1 microseconds
+(OVERRUN__TASK_FAULT_KIND, WORKER__TASK_PART)"
+(`real_time_mode_paces_the_instants_and_stops_a_job_past_its_budget`).
+
+The choice still to make is what follows a stop. Options: (a) the job
+is stopped and the health step told; the task is released again at its
+next period as usual, and anything more is the health step's to do
+(built); (b) the kernel stops the task for good after N overruns, a
+count in its block (`overruns: 3,`), and tells the health step; (c) the
+kernel stops the whole system at the first overrun and runs a safe-state
+routine. A tiny example: `worker` runs every 40 ms and overruns at 10,
+50 and 90 ms. With (a) each of those jobs is stopped, the health step
+hears three times, and `worker` runs again at 130 ms; with (b) and
+`overruns: 2,` it never runs after 50 ms; with (c) nothing runs after
+10 ms. How others do it: ARINC 653's health monitor looks the error up
+in tables configured when integrating and gives a process-level error
+to the partition's error handler, a process the application writes,
+which may stop the process, restart the partition, or carry on; OSEK and
+AUTOSAR OS timing protection call a ProtectionHook the integrator
+writes, whose answer is to terminate the task, terminate or restart its
+application, or shut the system down; Ada's
+`Ada.Execution_Time.Timers` call a handler the program gives when a
+task's processor time reaches a limit, but the Ravenscar profile
+excludes that package (it keeps `Ada.Execution_Time`, to read a task's
+time), so a Ravenscar program detects an overrun itself, at the job's
+end, as Lane's host does. Every one of these first stops the job and
+then asks code the system's builder wrote; none fixes (b) or (c) in the
+kernel. Recommended: (a), with (b) and (c) as the health step's own
+choices once it can make them: two built-ins only the health step may
+call, `stop_task(PART)` and `stop_system()`, are not built (LN-2355 is
+the case where the health step itself overruns).
+
+#### LN-2353: A VM mode where every job takes its budget: not built
+- Status: decision needed (not built; recommended (b), built in 84c162c)
+- Source: kernel round 3 build, 2026-12-31; LN-1266, LN-1302 (c)
+- Rules: R110; LN-503, LN-1266
+
+LN-1266 left for later a VM mode where each job takes its budget as
+logical time. Not built here, because it is neither cheap nor, alone,
+useful. Under logical execution time a shared value's reads and
+publications depend only on release times and deadlines, so a job's
+length changes nothing there; it changes only what a channel delivers,
+when a job above a receiver preempts the receiver's running job and
+sends, and that job's next `received` takes the item. To show that the
+VM must stop a job in the middle and resume it after the higher job:
+the interpreter would keep a stack per job and switch between them, and
+map executed instructions to time by the timing model's cycles; Oven
+would need the same to stay byte for byte equal. And a job taking
+exactly its budget (or its WCET) is still one timing among many: where
+in the job the `received` falls decides what it sees. A rough estimate:
+an agent day and a few million tokens for both engines, for a result a
+test can't rely on. Options: (a) nothing now; (b) `lane timing` names
+each channel where a target may deliver sooner than the VM: a receiver
+that takes items with `received` (not an event task, whose item is its
+parameter) and a sender above it; (c) the preemptive VM mode, each job
+its budget or its WCET as logical time. A tiny example of (b):
+`sender` (deadline 500 microseconds) sends on `samples__count_i_channel`
+and `poller` (deadline 1 ms) takes from it with `received`; the report
+writes "samples__count_i_channel: on a target, `sender` may send while
+a job of `poller` runs, and that job's `received` may take the item; on
+the VM it never does". Recommended and built: (b), which costs one
+table walk and names the coupling a reviewer must think about;
+(c) when a test needs a target's interleavings, together with Taster's
+coverage of the coupling (5.3).
+
+#### LN-2354: A function's budget is a named number, not a unit in its key
+- Status: decision needed (built as (a), 84c162c)
+- Source: kernel round 3 build, 2026-12-31; LN-1315 ("`budget_<function>__<unit>: N,`"), LN-1260
+- Rules: LN-510, LN-1260
+
+LN-1315 wrote a function's budget with its unit in the key, as a core's
+speed is (`cycles_per__microseconds: 100,`). Options: (a) a named
+number, as every other time in the bakery: `budget_filtered__rpm_i:
+50__microseconds_i,`; (b) the unit in the key: `budget_filtered__rpm_i__microseconds:
+50,`; (c) a block per function, `budget filtered__rpm_i { target: ecu,
+time: 50__microseconds_i, }`. Built: (a). LN-1260 made every time a
+named number and refuses a time's unit in its key (`every__milliseconds`
+is L0314); `cycles_per__` keeps its unit in the key only because a speed
+is cycles in a unit, not a time. And a function's own name holds `__`
+(`filtered__rpm_i`), so (b) puts two in one key and must split at the
+last. (b) as written is L0314, whose help gives the (a) form. (c) would
+let a budget name its function with its module's path, but splits one
+chip's timing model over several blocks.
+
+#### LN-2355: A health step that overruns is told of its own overrun
+- Status: decision needed (built as (b), 8f84bd6)
+- Source: kernel round 3 build, 2026-12-31; LN-2352
+- Rules: LN-508, LN-1300
+
+The health step is an event task with a budget like any other. Stopped
+at its budget (measured past it in real time, or by a scenario's
+`overrun(MONITOR__TASK_PART)` on the VM), its fault goes on its own
+fault channel, which releases it again after its separation; a health
+step that always overruns then ran once per separation forever, each
+time stopped, telling itself. Options: (a) it is told like any task, as
+it was; (b) its own overrun is written to the run's output (and on a
+target counted) but not told to it; (c) its overrun is the safe state
+(LN-2352 (c)). A tiny example: with a 5 ms separation, (a) gives a fault
+every 5 ms until the run ends, (b) one line, (c) a stop. ARINC 653
+raises an error in a partition's error handler to the partition level
+(the module's tables decide, often a restart), never to the handler
+again. Built: (b), on the VM and in Oven alike
+(`the_health_step_is_not_told_of_its_own_overrun`); (c) once a safe
+state exists. A target's kernel is to give the same response.
+
+## C interoperability build, 2026-12-31
+
+#### LN-2320: A project asks for a library with `lane build <package.lane> --library`
+- Status: decision needed (built as (a))
+- Source: C interoperability build, 2026-12-31 (R54, LN-023)
+- Rules: R54, R34, R43
+
+C calls Lane (R54) is built for x86-64 Windows and Linux (design notes
+13.4). A library is asked for on the command line: `lane build
+thermostat.lane --library` checks the package's body with its `.liner`
+and writes `thermostat.o` (Linux) or `thermostat.obj` (Windows) and
+`thermostat.h`; `lane header thermostat.lane` writes the header alone.
+The routines C may call are exactly the ones the `.liner` lists, in
+its order. Options: (a) as built, a flag on a package's body, with the
+`.liner` as the one list of what is public; (b) a bakery block,
+`library thermostat { package: thermostat, target: ..., }`, so `lane
+build` with no file builds it, as a `program` block builds a program;
+(c) both. For example, with (a) a Makefile runs `lane build
+thermostat.lane --library --target linux-x86-64`; with (b) it runs
+`lane build thermostat`. Compared: GNAT builds a library from a library
+project file, Rust from `crate-type = ["staticlib"]` in `Cargo.toml`,
+Zig from `zig build-lib` or a `build.zig` step. Recommended: (a) now,
+(b) when the bakery's `program` blocks gain targets for libraries.
+
+#### LN-2321: Every entry point returns a status and gives its result through a pointer
+- Status: decision needed (built as (a))
+- Source: C interoperability build, 2026-12-31
+- Rules: R54, R38
+
+`thermostat_gap__tenths_celsius_i(const thermostat_room_state *now,
+int64_t *result)` returns `thermostat__status` (`int32_t`: OK,
+NOT_INITIALISED, BAD_ARGUMENT, STOPPED, BUSY, HALTED, OUTPUT_FAILED) and
+writes the routine's result through the pointer it takes last, only
+when the status is OK; `thermostat__detail()` says more (an argument's
+position, a stop's code). Options: (a) as built, a status always, so a
+C caller can't use a result that wasn't given; (b) return the result
+itself, as the Lane routine does, and leave the status to a second call
+(`thermostat__status_of_last_call()`), as `errno` is; (c) (a) for
+routines that can fail and (b) for those the compiler proves can't
+(no argument to check, no run-time check left). For example, with (b)
+`int64_t gap = thermostat_gap__tenths_celsius_i(&room);` reads well but
+gives 0 when the call was refused, and nothing makes the caller look.
+Recommended: (a).
+
+#### LN-2322: A run-time stop inside a library returns STOPPED and halts the library until it is set up again
+- Status: decision needed (built as (a))
+- Source: C interoperability build, 2026-12-31
+- Rules: R54, R37
+
+A failed run-time check (L10xx) in a call writes its message to
+standard error, as a program's does, and the call returns
+`THERMOSTAT__STOPPED`, the stop's code in `thermostat__detail()` (1001
+for L1001). The library is then halted: every call returns
+`THERMOSTAT__HALTED` without running until `thermostat__init()` sets its
+static data up again, since the stop may have left them half changed.
+The stop returns to the entry point by restoring its stack pointer (as
+`longjmp` does), so nothing of the stopped call runs after it. Options:
+(a) as built; (b) a handler the C side may supply (a weak symbol,
+`void thermostat__on_stop(int64_t code)`), called before the status is
+returned, for a system that must log or go to a safe state at once;
+(c) end the process, as a Lane program does (exit status 70). For
+example, with (b) an engine controller's handler commands limp-home
+mode before the call even returns. Recommended: (a), with (b) added
+when a project needs it; the message on standard error could become
+optional with it.
+
+#### LN-2323: An argument outside its type or range is refused with BAD_ARGUMENT, not stopped
+- Status: decision needed (built as (a))
+- Source: C interoperability build, 2026-12-31
+- Rules: R54, R22
+
+Every argument is checked before any Lane code runs: its type (a flag
+0 or 1, a character 0 to 127, a member's position, a finite float), its
+declared range, each element of an array and field of a record, each
+pointer not null, each length not negative. The first that fails returns
+`THERMOSTAT__BAD_ARGUMENT` with the C argument's position (1 for the first), nothing
+runs, nothing is written to standard error, and the library stays
+ready. Options: (a) as built, an outcome the caller handles; (b) a
+coded run-time stop, as a failed range check inside Lane is (a message,
+STOPPED, the library halted). For example, `thermostat_warmer(205, 101,
+&warmer)` (the step's range is 0 to 100) returns BAD_ARGUMENT with detail
+2 under (a), and halts the library under (b). (a) is safe because nothing
+has changed; (b) treats a caller's bug as seriously as Lane's own.
+Recommended: (a).
+
+#### LN-2324: An array argument is read in place for the call, not copied
+- Status: decision needed (built as (a))
+- Source: C interoperability build, 2026-12-31
+- Rules: R54
+
+A record argument is copied onto Lane's stack (field by field over
+zeroes, so C's padding never reaches Lane, which compares records by
+their bytes) and checked there, so what is checked is what Lane reads.
+An array or text argument is checked element by element,
+then read where C keeps it, for the call only: Lane has no pointers, so
+it can't keep one after the call. If another thread of the C program
+changes the array during the call, Lane may read a value that was never
+checked. Options: (a) as built, no copy, and the header says "read in
+place for the call only"; (b) copy every array into Lane's stack, which
+needs a declared largest length (`samples__tenths_celsius_i[] capacity
+1_000`); (c) (a), and the header asks the caller not to change it during
+the call. Recommended: (a) with (c)'s sentence, since the library also
+refuses a second call while one runs (LN-2332).
+
+#### LN-2325: Whole numbers cross as `int64_t` whatever their range
+- Status: decision needed (built as (a))
+- Source: C interoperability build, 2026-12-31
+- Rules: R54, R86
+
+A whole number is 64 bits in Lane (LN-350), and crosses as `int64_t`,
+its declared range in a comment and checked on the way in. Options: (a)
+as built; (b) the smallest C type that holds the range, `int16_t` for
+`range -400 .. 600`. For example, under (b) a C caller passing a `long`
+of 70_000 to an `int16_t` parameter has it cut to 4_464 by C before the
+boundary sees it, a value in range; under (a) the boundary sees 70_000
+and refuses it. Records keep Lane's layout either way. Recommended: (a).
+
+#### LN-2326: C names keep Lane's `__`, which C++ reserves
+- Status: decision needed (built as (a))
+- Source: C interoperability build, 2026-12-31
+- Rules: R54, R1
+
+An entry point is `thermostat_gap__tenths_celsius_i`: the package, `_`,
+and the routine's Lane name, unit included; the library's own names put
+`__` after the package (`thermostat__init`, `THERMOSTAT__OK`), which no
+Lane name can spell. A `__` inside a name is legal C (C reserves names
+that start with `__` or `_` and a capital), but C++ reserves every name
+holding `__`, so a C++ caller using the header (it has `extern "C"`) is
+formally outside the standard, though every compiler accepts it.
+Options: (a) as built; (b) `__` written `_u_` in C (`thermostat_gap_u_tenths_celsius_i`),
+so the header is strict C++ too, at the cost of the unit standing out
+less. Recommended: (a) while callers are C.
+
+#### LN-2327: A fixed-point number whose range names a constant doesn't cross
+- Status: open
+- Source: C interoperability build, 2026-12-31
+- Rules: R54, LN-108
+
+A fixed-point number (`_q`), as a parameter, a result or a record field,
+crosses as its stored whole number of steps of its delta, an `int64_t`:
+`length__metres_q range -10.0__metres_q .. 10.0__metres_q delta 0.01` is
+-1000 to 1000 in C, checked there, and the header says "steps of 0.01
+(-1_000 .. 1_000 steps: -10.00 .. 10.00)". The IR keeps neither a
+fixed-point value's delta nor its range in steps, so the library command
+reads them from the declarations, and only when written in numbers: a
+range that names a constant (`range 0.0 .. LIMIT__METRES_Q delta 0.5`)
+is refused (L1421). To build: keep each fixed-point slot's delta and
+range in steps in the IR where it is lowered (constants folded), which
+`--ir` builds need too.
+
+#### LN-2328: Arrays of records and named text types don't cross yet
+- Status: open
+- Source: C interoperability build, 2026-12-31
+- Rules: R54
+
+The boundary takes whole numbers, floats, flags, characters, bit
+patterns, bytes, members of a choice, records of those (with text kept
+in a record), arrays and text of scalars, nullable values and records (a
+pointer, null for null; a nullable result is the value and a presence
+flag), and array and text results: C gives a buffer of the lengths the
+header's `#define`s state (`P_SPREAD__COUNT_I_RESULT_LENGTH_1`), or, for
+text and an array whose `return`s differ in length (LN-452), of its
+capacity (`P_LABEL__TEXT_RESULT_CAPACITY`) and a place for the length.
+A routine which takes or gives a collection, a 128-bit number, an array
+of records or texts, or a named text type is refused (L1421). An array
+of records needs a copy on Lane's stack whose size is known only when
+running (the records' padding must be zero for Lane's comparisons); a
+named text type would cross as the text struct records already use.
+
+#### LN-2329: The library runs on its own stack; a stop's return conflicts with hardware shadow stacks
+- Status: open
+- Source: C interoperability build, 2026-12-31
+- Rules: R54, R5
+
+Each call moves to a static stack sized from the call graph, as an
+executable's (the header states its size), so it never depends on the
+caller's; on Windows the thread's stack base and limit in its TEB
+(`gs:[8]`, `gs:[0x10]`) move with it and back, as fibre libraries do. A
+stop returns to the entry point by restoring the stack pointer, skipping
+the returns of the frames between, as `longjmp` does. A process with
+hardware shadow stacks (Intel CET) checks every return against its
+shadow copy: on Windows when the C program is linked `/CETCOMPAT`, on
+Linux only when every object is marked for it (Lane's object isn't, so
+the program runs without them). There a stop would fault. To build: pop
+the shadow stack to the entry point's frame (`rdsspq`, `incsspq`) before
+returning, and mark the ELF object for shadow stacks, or document that a
+C program linking Lane opts out. The example linked `/CETCOMPAT` passes
+on this build's machine, whose processor has no shadow stacks, so the
+fault is unverified here: the fix needs a processor that has them to
+test on.
+
+#### LN-2330: The Cortex-M4 builds no library yet
+- Status: open
+- Source: C interoperability build, 2026-12-31
+- Rules: R54, LN-1879, LN-2007
+
+`lane build x.lane --library --target cortex-m4` is refused (L1423). The
+Thumb-2 back end passes every whole number as a 64-bit register pair and
+records by address (LN-2007, LN-2008), so its entry points need wrappers
+of their own: AAPCS arguments in r0 to r3 and the stack, an ELF32
+relocatable object (its `.o` writer is not written), and a stop that
+returns to the entry point. A C program for a board is where this
+matters most; it is the next target to build.
+
+#### LN-2331: A library is a relocatable object, not an archive or a shared library
+- Status: decision needed (built as (a))
+- Source: C interoperability build, 2026-12-31
+- Rules: R54, R15
+
+The build writes one object (`.o`, `.obj`), which the C program's linker
+joins (`gcc main.c thermostat.o`, `cl main.c thermostat.obj`). Options:
+(a) as built; (b) also an archive (`libthermostat.a`, `thermostat.lib`),
+which build systems expect of a library, written by Lane itself (an
+`ar` archive is a few headers); (c) also a shared library (`.so`,
+`.dll`), which needs position-independent code (Lane's already is) and
+an export table. For safety-critical systems static linking is the
+norm. Recommended: (a), with (b) when a project's build asks for it.
+
+#### LN-2332: A library runs one call at a time, and refuses a second with BUSY
+- Status: decision needed (built as (a))
+- Source: C interoperability build, 2026-12-31
+- Rules: R54, R53
+
+Each entry point moves the library from ready to busy with one atomic
+compare-and-exchange (`lock cmpxchg`), and back when it returns. A call
+made while another runs, from a signal handler or a second thread,
+returns `THERMOSTAT__BUSY` and runs nothing. Options: (a) as built, refuse;
+(b) wait for the running call to end (a lock), which can't work from a
+signal handler and can deadlock; (c) one library state per thread,
+which Lane's static data (one stack, one output buffer) doesn't allow.
+Recommended: (a).
+
+#### LN-2333: The library's prefix is the package's file name
+- Status: decision needed (built as (a))
+- Source: C interoperability build, 2026-12-31
+- Rules: R54, R43
+
+`flight/control/pid.lane` gives `pid_...` names in C. Two packages with
+the same file name in different folders, linked into one C program,
+would clash. Options: (a) as built, the file name; (b) the module path
+from the project root, `flight_control_pid_update`; (c) a name the
+command or the bakery gives (`--prefix fcs_pid`). Recommended: (a), with
+(c) when two such packages meet.
+
+#### LN-2334: A record named `reading` is reported as not declared
+- Status: open
+- Source: C interoperability build, 2026-12-31 (writing the c-interop example)
+- Rules: R93, LN-096
+
+`record reading { ... }` in a `.liner`, with a parameter `now__reading`,
+gives L0409 at every use, "no record, choice, outcome, or text type
+`reading` is declared", and no error at the declaration: `reading` is a
+keyword everywhere (`reading of`, LN-096), so the declaration is
+dropped. The error should be at the declaration and say that `reading`
+is a keyword (as L0410 says a name is taken). The example names its
+record `room_state`.
+
+#### LN-2335: A library takes no listing or debug information yet
+- Status: open
+- Source: C interoperability build, 2026-12-31
+- Rules: R54, R115
+
+`--library` takes `--checks needed|all|none` as an executable's build
+does: `none` builds only if every run-time check the entry points reach
+is proven (L0853), and the boundary's own checks of what C passes are
+kept in every build, as the checks a proof of the body relies on (an
+entry point with a precondition is refused proven, LN-2337). It
+doesn't take `--listing` or `--debug-info` yet: the trace for a listing
+is recorded (a proven build reads it), but no listing is written, and
+the object has no DWARF or CodeView for a C debugger to step into Lane.
+
+#### LN-2336: A C run that can't happen is skipped with only a note
+- Status: open
+- Source: C interoperability build, 2026-12-31 (testing)
+- Rules: R54
+
+The two Linux tests that build a C program against the library with gcc
+(`a_c_program_calls_the_library_on_linux` and
+`every_kind_of_boundary_value_crosses_and_is_checked_on_linux`) run it in
+WSL, and the two Windows ones with the Microsoft C compiler. All four
+pass (gcc with `-Wall -Wextra -Werror`, cl with `/W4 /WX`). When the
+compiler isn't there, the test passes with a note on its output instead:
+during this build WSL hung for hours and the Linux runs were skipped
+unseen in the suite's summary, while LLVM's linker (`rust-lld`) still
+linked the ELF object (`a_linker_takes_the_elf_object`). A skipped run
+should be counted in the summary (an ignored test, or a line the suite's
+runner collects), so a build that ran no C program on a system says so.
+
+#### LN-2337: A proven library would leave an entry point's precondition unchecked
+- Status: decision needed (built as (a))
+- Source: C interoperability build, 2026-12-31 (a review of the boundary)
+- Rules: R54, R115, LN-150
+
+A proven build (`--checks none`) lowers no check of a `requires` line:
+each is proved at every call instead, and the body's other checks are
+left out on its strength. A call from C is proved nowhere. For example,
+`function get__count_i(xs__count_i[], at__count_i) -- requires at__count_i
+< xs__count_i.length();` built proven would read `xs__count_i[1000]`
+without a stop when C passes 1000. Options: (a) as built, a proven
+library whose entry point has a `requires` is refused (L1424), and
+`--checks needed` checks it when C calls; (b) a proven library keeps
+each entry point's `requires` as a check on entry (a failed one a stop,
+STOPPED), as it keeps the boundary's checks of what C passes, while
+calls inside Lane stay proved; (c) the precondition becomes a boundary
+check, a refusal (BAD_ARGUMENT) before anything runs. Recommended: (c),
+since a precondition is a statement about the arguments, the same kind
+of thing as a range; (a) until then.
+
+#### LN-2338: A fault inside a library call can't be caught by the C program
+- Status: open
+- Source: C interoperability build, 2026-12-31 (a review of the boundary)
+- Rules: R54
+
+The COFF object has no unwind information (`.pdata`, `.xdata`) for its
+entry points, Lane's code or its runtime, and the ELF object no
+`.eh_frame`. A hardware fault during a call (C passes an array pointer
+that isn't valid for its length, which the boundary can't check) can't be
+unwound through Lane's frames to the C program's handler (`__try` on
+Windows, a signal handler that unwinds on Linux), so the process ends.
+Lane's own stops never fault: they return STOPPED. To build: the unwind
+tables an executable's `--debug-info` already writes (LN-1586), for the
+object's code, and the stack switch described in them.
+
+#### LN-2339: WebAssembly fuzz seed 34 gives an invalid module
+- Status: duplicate of LN-2310
+- Source: C interoperability build, 2026-12-31 (the full test suite)
+- Rules: R31
+
+`wasm::tests::fuzz_seeds_agree_with_the_vm` fails at seed 34 (of the
+default 286 built): the module doesn't validate, "type mismatch:
+expected i64, found i32" in `main`, where the VM stops with L1002 at
+`variable n8__count_i_n range -10__count_i .. 10__count_i := (a4__count_i
+/ a3__count_i).round_nearest_even();`, a nullable variable given the
+rounded quotient of two whole numbers. The WebAssembly back end, the IR
+and the fuzzer are untouched by this build, so it comes from main; to
+reproduce, `LANE_WASM_FUZZ_START=34 LANE_WASM_FUZZ_SEEDS=1 cargo test
+--release fuzz_seeds_agree_with_the_vm`. Likely the value stored into
+the nullable slot is the 32-bit result of a rounding helper where the
+slot holds an `i64`.
 
 ## Taster round 2 build, 2026-12-31
 

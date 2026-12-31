@@ -41,6 +41,8 @@ pub struct Linux {
     pub argc: Symbol,
     /// The address of the argument pointers (`argv`).
     pub argv: Symbol,
+    /// In a library (R54), where every exit goes instead (`windows.rs`).
+    pub exit_hook: Option<Label>,
 }
 
 impl Linux {
@@ -48,6 +50,7 @@ impl Linux {
         Linux {
             argc: img.bss(8, 8),
             argv: img.bss(8, 8),
+            exit_hook: None,
         }
     }
 
@@ -136,6 +139,10 @@ impl Linux {
 
     /// Exit with the status in rcx; never returns.
     pub fn emit_exit(&self, a: &mut Asm) {
+        if let Some(hook) = self.exit_hook {
+            a.jmp(hook);
+            return;
+        }
         a.mov_rr(W32, Rdi, Rcx);
         a.mov_ri(W32, Rax, SYS_EXIT_GROUP);
         syscall(a);

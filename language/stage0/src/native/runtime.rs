@@ -320,6 +320,15 @@ pub fn placeholder(kind: char, arg: u8) -> String {
     format!("\u{1}{kind}{arg}\u{1}")
 }
 
+/// What a library's runtime (R54) needs of its glue (`codegen/export.rs`):
+/// where an exit goes, with the status in rcx (70 after a failure record
+/// is written, 1 when standard output can't be written), and where `fail`
+/// keeps the address of the record it reports.
+pub struct LibraryHooks {
+    pub exit: Label,
+    pub record: Symbol,
+}
+
 /// Labels of the runtime routines, for generated code to call.
 pub struct Runtime {
     /// `out(rcx = pointer, rdx = length)`: append bytes to standard output.
@@ -363,7 +372,7 @@ pub struct Runtime {
     /// on the VM)`: an optional sign (`-` or `+`) and the digits that
     /// follow it.
     pub parse_integer: Label,
-    flush: Label,
+    pub(super) flush: Label,
     /// `write(rcx = handle, rdx = pointer, r8 = length)`, unbuffered.
     pub(super) write: Label,
     /// `fmt_i64(rcx = value, rdx = end of buffer) -> rax = first digit`.
@@ -446,22 +455,51 @@ impl Runtime {
     }
 
     /// Emit every runtime routine into `a`, and their data into `img`.
-    pub fn emit(a: &mut Asm, img: &mut Image, target: Target) -> Runtime {
-        Runtime::emit_covered(a, img, target, None)
+    /// For a library C calls (R54), when `library` is given, every exit
+    /// jumps to its stop instead of ending the process, and `fail` keeps
+    /// its failure record's address there, for the stop's code.
+    pub fn emit_with(
+        a: &mut Asm,
+        img: &mut Image,
+        target: Target,
+        library: Option<&LibraryHooks>,
+    ) -> Runtime {
+        Runtime::emit_full(a, img, target, library, None)
     }
 
-    /// `emit`, with the coverage hook of `lane taste --native` when one is
-    /// given: `fail` keeps its record's address, and `fail` and the end of
-    /// the entry point call `dump` before the process exits.
+    /// `emit_with` for a program, with the coverage hook of `lane taste
+    /// --native` when one is given: `fail` keeps its record's address, and
+    /// `fail` and the end of the entry point call `dump` before the
+    /// process exits.
     pub fn emit_covered(
         a: &mut Asm,
         img: &mut Image,
         target: Target,
         cov: Option<CovHook>,
     ) -> Runtime {
+        Runtime::emit_full(a, img, target, None, cov)
+    }
+
+    /// `emit_with` and `emit_covered` together.
+    fn emit_full(
+        a: &mut Asm,
+        img: &mut Image,
+        target: Target,
+        library: Option<&LibraryHooks>,
+        cov: Option<CovHook>,
+    ) -> Runtime {
+        let hook = library.map(|l| l.exit);
         let os = match target {
-            Target::WindowsX64 => Os::Windows(Kernel32::import(img)),
-            Target::LinuxX64 => Os::Linux(Linux::new(img)),
+            Target::WindowsX64 => {
+                let mut k = Kernel32::import(img);
+                k.exit_hook = hook;
+                Os::Windows(k)
+            }
+            Target::LinuxX64 => {
+                let mut l = Linux::new(img);
+                l.exit_hook = hook;
+                Os::Linux(l)
+            }
         };
 
         let stdout = img.bss(8, 8);
@@ -790,6 +828,9 @@ impl Runtime {
         if let Some(h) = rt.cov {
             a.store(W64, h.record, Rcx);
         }
+        if let Some(l) = library {
+            a.store(W64, Mem::Symbol(l.record, 0), Rcx);
+        }
         a.push(Rbx);
         a.push(Rsi);
         a.sub_rsp_imm32(0x88);
@@ -1085,6 +1126,19 @@ impl Runtime {
             (self.parse_integer, "parse_integer"),
         ] {
             a.name_label(label, name);
+        }
+    }
+
+    /// A library's part of the entry point (R54): look up the standard
+    /// handles. Called with rsp 16-byte aligned and 32 bytes of shadow
+    /// space above it, as any runtime routine is.
+    pub fn emit_library_handles(&self, a: &mut Asm) {
+        match &self.os {
+            Os::Windows(k) => k.emit_handles(a, self.stdout, self.stderr),
+            Os::Linux(_) => {
+                a.store_imm(W64, Mem::Symbol(self.stdout, 0), 1);
+                a.store_imm(W64, Mem::Symbol(self.stderr, 0), 2);
+            }
         }
     }
 
