@@ -3769,10 +3769,10 @@ pub const EXPLANATIONS: &[(&str, &str, &str)] = &[
         "`lane build --target cortex-m4` on a test program (LN-1265) compiles its scenario and \
       the program with tasks it drives into one image, with Oven running the tasks on SysTick \
       (LN-2005). It runs periodic, event and interrupt tasks, the health step, shared values \
-      and channels of single values (not characters) and records of them, and device \
-      registers; not yet programs joined by links, a time table of partitions, or a \
-      connection or state that holds an array, text or nullable value (LN-2343). The message \
-      names what it doesn't run.\n\
+      and channels of single values (not characters) and records of them, device registers \
+      and a time table of partitions; not yet programs joined by links, or a connection that \
+      holds an array, text, character or nullable value (LN-2343). The message names what \
+      it doesn't run.\n\
       Fix: run the test program on the VM, `lane run`, or build it for x86-64.",
     ),
     (

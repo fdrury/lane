@@ -17,10 +17,10 @@
 //! | `layout.rs` | Flash and RAM from the chip's target file, or the default |
 //! | `elf32.rs` | The ELF32 writer |
 //! | `device.rs` | A register access: one load or store of its width (LN-2006) |
+//! | `kernel.rs` | Oven on SysTick: a test program's tasks, their budgets, the health step (LN-2005) |
 //! | `tests.rs` | The encoder against Capstone, and programs against the VM in the Unicorn emulator |
 
-// The encoder has forms, and the image fields, that only the tests and
-// the register accesses use until tasks run (LN-2005, LN-2006).
+// The encoder has forms, and the image fields, that only the tests use.
 #[allow(dead_code)]
 pub mod asm;
 pub mod data;
@@ -538,9 +538,57 @@ pub fn build_command(args: &[String]) -> ExitCode {
             return ExitCode::from(e.exit_code());
         }
     };
+    // A test program: its scenario and the program with tasks it drives,
+    // with Oven on SysTick (LN-2005).
+    if let (Some(_), Some(system)) = (&loaded.tests, &loaded.system) {
+        crate::native::report(&loaded.sources, &loaded.diags, false);
+        if loaded
+            .diags
+            .iter()
+            .any(|d| d.severity == crate::diag::Severity::Error)
+        {
+            return ExitCode::from(crate::diag::exit::COMPILE);
+        }
+        let Some(entry) = loaded.entry(entry.as_deref()) else {
+            eprintln!("{}", crate::no_main_of(&loaded, "lane build"));
+            return ExitCode::from(crate::diag::exit::USAGE);
+        };
+        let output = output.unwrap_or_else(|| path.with_extension("elf"));
+        let built = match build_tasks(
+            &loaded.program,
+            system,
+            &entry,
+            loaded.sources.file_table(),
+            &layout,
+            gen::kernel::DEFAULT_MHZ,
+        ) {
+            Ok(b) => b,
+            Err(d) => {
+                crate::native::report(&loaded.sources, &[d], false);
+                return ExitCode::from(crate::diag::exit::COMPILE);
+            }
+        };
+        if let Err(e) = std::fs::write(&output, &built.elf) {
+            eprintln!("error: cannot write {}: {e}", output.display());
+            return ExitCode::from(crate::diag::exit::CANT_CREATE);
+        }
+        eprintln!(
+            "built {} for {} with Oven on SysTick at {} MHz ({} bytes: {} bytes of code, {} function(s); flash {} bytes, RAM {} bytes with {} of stack)",
+            output.display(),
+            layout.name,
+            gen::kernel::DEFAULT_MHZ,
+            built.elf.len(),
+            built.code_bytes,
+            built.functions,
+            built.flash_bytes,
+            built.ram_bytes,
+            built.stack_bytes
+        );
+        return ExitCode::SUCCESS;
+    }
     if loaded.has_tasks && entry.is_none() {
         crate::native::report(&loaded.sources, &loaded.diags, false);
-        eprintln!("error[L1300]: the cortex-m4 back end doesn't build a program with tasks yet: its scheduler isn't built (LN-2005)");
+        eprintln!("error[L1300]: a program with tasks has no main of its own: build the test program that drives it, whose image runs its tasks with Oven on SysTick (LN-2005)");
         return ExitCode::from(crate::diag::exit::COMPILE);
     }
     let Some(entry) = loaded.entry(entry.as_deref()) else {

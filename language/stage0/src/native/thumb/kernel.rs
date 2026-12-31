@@ -63,7 +63,7 @@ pub fn refuse(span: Span, what: impl Into<String>) -> Diagnostic {
             what.into()
         ),
     )
-    .with_help("`lane run` runs it on the VM, and `lane build` for an x86-64 target with Oven; the Cortex-M4 kernel runs periodic, event and interrupt tasks, shared values and channels of single values and records, device registers and the health step (LN-2005, LN-2343)")
+    .with_help("`lane run` runs it on the VM, and `lane build` for an x86-64 target with Oven; the Cortex-M4 kernel runs periodic, event and interrupt tasks, shared values and channels of single values and records, device registers, the health step and time tables (LN-2005, LN-2343)")
 }
 
 /// The default core clock when the bakery names no speed: 168 MHz, the
@@ -112,6 +112,8 @@ const STOP_PC: i64 = 80;
 const PEND_N: i64 = 88;
 const FIRST: i64 = 92;
 const STOPREQ: i64 = 96;
+/// How deep the kernel's services called from a job are (`k_svc_enter`).
+const SVC: i64 = 100;
 const G_BYTES: u32 = 128;
 
 // Per task (`Kern::tw`), a row of `TW` bytes.
@@ -134,6 +136,9 @@ const CW_WATCHED: i64 = 16;
 const SYST_CSR: u32 = 0xE000_E010;
 /// The largest count SysTick holds, plus one.
 const SYST_SPAN: u32 = 1 << 24;
+/// The interrupt control and state register: bit 25 clears a pending
+/// SysTick.
+const ICSR: u32 = 0xE000_ED04;
 
 /// The kernel's state and labels, set up before any function is compiled
 /// (the built-ins name them) and emitted after.
@@ -176,6 +181,8 @@ pub struct Kern {
     clock: Label,
     program: Label,
     idle: Label,
+    svc_enter: Label,
+    svc_leave: Label,
     pub tick: Label,
     pub main: Label,
     /// The scenario's routine, and each task's step.
@@ -206,8 +213,12 @@ impl<'a> Gen<'a> {
         if !system.partners.is_empty() || !system.routes.is_empty() {
             return Err(refuse(span, "programs joined by links"));
         }
-        if system.schedule.is_some() {
-            return Err(refuse(span, "a time table of partitions (LN-2344)"));
+        if system
+            .schedule
+            .as_ref()
+            .is_some_and(|s| s.major_frame >= 1 << 31)
+        {
+            return Err(refuse(span, "a major frame of 2^31 units of the clock or more"));
         }
         let tables = Tables::of(system);
         let ir = self.ir;
@@ -265,8 +276,9 @@ impl<'a> Gen<'a> {
             if tables.conns[i].kind == ConnKind::Channel {
                 r += size * tables.conns[i].capacity;
             }
+            // Room for a nullable item: its value, then its presence.
             item_off.push(it as u32);
-            it += size;
+            it += size + 8;
         }
         let mut steps = Vec::new();
         let mut state_lay = Vec::new();
@@ -332,6 +344,8 @@ impl<'a> Gen<'a> {
             clock: a.new_label(),
             program: a.new_label(),
             idle: a.new_label(),
+            svc_enter: a.new_label(),
+            svc_leave: a.new_label(),
             tick: a.new_label(),
             main: a.new_label(),
             scenario,
@@ -756,6 +770,8 @@ impl<'a> Gen<'a> {
     fn k_stop(&mut self, code: &str, msg: &str) {
         let state = self.rt.state;
         self.k_redirect(None);
+        // What the program wrote so far goes to its output first.
+        self.a.bl(self.rt.flush);
         self.a.data_address(R12, state, 0);
         self.a.ldr(R0, R12, runtime::STDERR_HANDLE);
         self.a.str(R0, R12, runtime::HANDLE_AT);
@@ -799,6 +815,7 @@ impl<'a> Gen<'a> {
         let part = k.tables.conns[i].part.unwrap_or(0);
         let is_health = k.tables.health == Some(i);
         let (show, publish, send, take) = (k.show[i], k.publish[i], k.send[i], k.take[i]);
+        let (svc_enter, svc_leave) = (k.svc_enter, k.svc_leave);
         let bufs = k.bufs;
         let choice = self.k_choice_of(i);
 
@@ -814,6 +831,9 @@ impl<'a> Gen<'a> {
         self.a.bind(publish);
         self.a.push(&[R3, R4, R5, R6, R7, R8, R9, R10, R11, LR]);
         self.a.mov(R4, R0);
+        self.a.mov(R8, R1);
+        self.a.bl(svc_enter);
+        self.a.mov(R1, R8);
         self.a.data_address(R5, g, 0);
         let (outside, done, room) = (self.a.new_label(), self.a.new_label(), self.a.new_label());
         self.a.ldr(R0, R5, IN_JOB);
@@ -866,6 +886,7 @@ impl<'a> Gen<'a> {
         self.a.mov32(R2, size as u32);
         self.a.bl(self.rt.copy);
         self.a.bind(done);
+        self.a.bl(svc_leave);
         self.a.pop(&[R3, R4, R5, R6, R7, R8, R9, R10, R11, PC]);
 
         // send(r0): delivered at once; a full channel drops its oldest
@@ -873,6 +894,9 @@ impl<'a> Gen<'a> {
         self.a.bind(send);
         self.a.push(&[R3, R4, R5, R6, R7, R8, R9, R10, R11, LR]);
         self.a.mov(R4, R0);
+        self.a.mov(R8, R1);
+        self.a.bl(svc_enter);
+        self.a.mov(R1, R8);
         self.a.data_address(R5, g, 0);
         self.a.data_address(R6, cw, CW * i as i64);
         if self.kern().tables.conns[i].kind == ConnKind::Channel {
@@ -942,6 +966,7 @@ impl<'a> Gen<'a> {
             self.a.addw(R7, R7, 1);
             self.a.str(R7, R6, CW_COUNT);
         }
+        self.a.bl(svc_leave);
         self.a.pop(&[R3, R4, R5, R6, R7, R8, R9, R10, R11, PC]);
 
         // take(r0 = a nullable value's address, r1 = 1 for the value
@@ -949,6 +974,9 @@ impl<'a> Gen<'a> {
         self.a.bind(take);
         self.a.push(&[R3, R4, R5, R6, R7, R8, R9, R10, R11, LR]);
         self.a.mov(R4, R0);
+        self.a.mov(R8, R1);
+        self.a.bl(svc_enter);
+        self.a.mov(R1, R8);
         self.a.mov(R8, R1);
         self.a.data_address(R6, cw, CW * i as i64);
         let presence = match &lay {
@@ -1005,6 +1033,7 @@ impl<'a> Gen<'a> {
         }
         self.a.bind(empty);
         self.a.bind(end);
+        self.a.bl(svc_leave);
         self.a.pop(&[R3, R4, R5, R6, R7, R8, R9, R10, R11, PC]);
         Ok(())
     }
@@ -1071,6 +1100,98 @@ impl<'a> Gen<'a> {
         self.a.name_label(wake, "oven_wake");
         self.a.nop();
         self.a.cpsid_i();
+        self.a.bx(LR);
+
+        // svc_enter(): a kernel service called from a running job (one
+        // with its budget timer set) is not the job's time and can't be
+        // stopped half done: interrupts off and the clock stopped, the
+        // cycles so far counted (a wrap SysTick had not yet told, by
+        // COUNTFLAG, too, its pending exception cleared). Nested calls
+        // count their depth. Keeps every register but r0 to r3 and r12.
+        let (enter, leave) = (self.kern().svc_enter, self.kern().svc_leave);
+        self.a.bind(enter);
+        self.a.name_label(enter, "oven_svc_enter");
+        let (outer, done_e) = (self.a.new_label(), self.a.new_label());
+        self.a.data_address(R12, g, 0);
+        self.a.ldr(R0, R12, JOB_ACTIVE);
+        self.a.cmp_imm(R0, 0);
+        self.a.bcond(Cond::Eq, done_e);
+        self.a.cpsid_i();
+        self.a.ldr(R0, R12, SVC);
+        self.a.addw(R1, R0, 1);
+        self.a.str(R1, R12, SVC);
+        self.a.cmp_imm(R0, 0);
+        self.a.bcond(Cond::Eq, outer);
+        self.a.bx(LR);
+        self.a.bind(outer);
+        let (running, nowrap) = (self.a.new_label(), self.a.new_label());
+        self.a.mov32(R3, SYST_CSR);
+        self.a.ldr(R2, R3, 0);
+        self.a.alu_imm(Alu::And, true, R0, R2, 1);
+        self.a.bcond(Cond::Ne, running);
+        self.a.bx(LR);
+        self.a.bind(running);
+        // BASE += PERIOD - 1 - VAL, and PERIOD more if it wrapped.
+        self.a.ldr(R1, R3, 8);
+        self.a.ldr(R0, R12, PERIOD);
+        self.a.alu(Alu::Sub, false, R1, R0, R1);
+        self.a.alu_imm(Alu::Sub, false, R1, R1, 1);
+        self.a.mov32(R0, 1 << 16);
+        self.a.tst(R2, R0);
+        self.a.bcond(Cond::Eq, nowrap);
+        self.a.ldr(R0, R12, PERIOD);
+        self.a.alu(Alu::Add, false, R1, R1, R0);
+        self.a.bind(nowrap);
+        self.a.ldr(R0, R12, BASE);
+        self.a.ldr(R2, R12, BASE + 4);
+        self.a.alu(Alu::Add, true, R0, R0, R1);
+        self.a.alu_imm(Alu::Adc, false, R2, R2, 0);
+        self.a.str(R0, R12, BASE);
+        self.a.str(R2, R12, BASE + 4);
+        self.a.movw(R0, 0);
+        self.a.str(R0, R3, 0);
+        self.a.mov32(R3, ICSR);
+        self.a.mov32(R0, 1 << 25);
+        self.a.str(R0, R3, 0);
+        self.a.bind(done_e);
+        self.a.bx(LR);
+
+        // svc_leave(): the outermost service done: SysTick set to what is
+        // left of the budget, interrupts on.
+        self.a.bind(leave);
+        self.a.name_label(leave, "oven_svc_leave");
+        let (last, done_l, left) = (self.a.new_label(), self.a.new_label(), self.a.new_label());
+        self.a.data_address(R12, g, 0);
+        self.a.ldr(R0, R12, SVC);
+        self.a.cmp_imm(R0, 0);
+        self.a.bcond(Cond::Eq, done_l);
+        self.a.subw(R0, R0, 1);
+        self.a.str(R0, R12, SVC);
+        self.a.cmp_imm(R0, 0);
+        self.a.bcond(Cond::Eq, last);
+        self.a.bx(LR);
+        self.a.bind(last);
+        self.a.ldr(R0, R12, BUDGET_END);
+        self.a.ldr(R1, R12, BUDGET_END + 4);
+        self.a.ldr(R2, R12, BASE);
+        self.a.ldr(R3, R12, BASE + 4);
+        self.a.alu(Alu::Sub, true, R0, R0, R2);
+        self.a.alu(Alu::Sbc, true, R1, R1, R3);
+        // Nothing left (it ran out inside the service): fire at once.
+        self.a.bcond(Cond::Ge, left);
+        self.a.movw(R0, 2);
+        self.a.movw(R1, 0);
+        self.a.bind(left);
+        let fits = self.a.new_label();
+        self.a.cmp_imm(R1, 0);
+        self.a.bcond(Cond::Eq, fits);
+        self.a.mov32(R0, SYST_SPAN);
+        self.a.bind(fits);
+        self.a.push(&[R4, LR]);
+        self.a.bl(program);
+        self.a.pop(&[R4, LR]);
+        self.a.cpsie_i();
+        self.a.bind(done_l);
         self.a.bx(LR);
     }
 
@@ -1256,6 +1377,15 @@ impl<'a> Gen<'a> {
         self.a.data_address(R5, g, 0);
         self.a.str(R0, R5, UNTIL);
         self.a.str(R1, R5, UNTIL + 4);
+        // A time before now is L0291, as on the VM.
+        let later = self.a.new_label();
+        self.a.ldr(R2, R5, T);
+        self.a.ldr(R3, R5, T + 4);
+        self.a.cmp(R0, R2);
+        self.a.alu(Alu::Sbc, true, R12, R1, R3);
+        self.a.bcond(Cond::Ge, later);
+        self.k_stop("L0291", "`run_until` to a time before now");
+        self.a.bind(later);
         let (top, end) = (self.a.new_label(), self.a.new_label());
         self.a.bind(top);
         self.a.data_address(R5, g, 0);
@@ -1509,6 +1639,29 @@ impl<'a> Gen<'a> {
                     self.a.cmp(R0, R2);
                     self.a.alu(Alu::Sbc, true, R12, R1, R3);
                     self.a.bcond(Cond::Lt, not);
+                    // Under a time table, in a window of its partition with
+                    // room for its budget (LN-2249, LN-2344).
+                    if let Some(ws) = t.windows.clone() {
+                        let frame = self.kern().tables.frame;
+                        self.a.data_address(R5, g, 0);
+                        self.a.ldr(R0, R5, NOW);
+                        self.a.ldr(R1, R5, NOW + 4);
+                        self.k_imm64(R2, R3, frame);
+                        self.a.bl(self.rt.udivmod64);
+                        let open = self.a.new_label();
+                        for (f, l) in ws {
+                            let other = self.a.new_label();
+                            self.a.mov32(R0, f as u32);
+                            self.a.cmp(R2, R0);
+                            self.a.bcond(Cond::Cc, other);
+                            self.a.mov32(R0, l as u32);
+                            self.a.cmp(R2, R0);
+                            self.a.bcond(Cond::Ls, open);
+                            self.a.bind(other);
+                        }
+                        self.a.b(not);
+                        self.a.bind(open);
+                    }
                 }
             }
             self.k_job(k)?;
@@ -1816,7 +1969,45 @@ impl<'a> Gen<'a> {
                 self.a.mov(R0, R2);
                 self.a.mov(R1, R3);
                 self.a.bind(later);
-                consider(self);
+                match t.windows.clone() {
+                    // Under a time table, the first start in a window of
+                    // its partition with room for its budget (LN-2249).
+                    Some(ws) if !ws.is_empty() => {
+                        let frame = self.kern().tables.frame;
+                        self.a.mov(R6, R0);
+                        self.a.mov(R7, R1);
+                        self.k_imm64(R2, R3, frame);
+                        self.a.bl(self.rt.udivmod64);
+                        self.a.mov(R10, R2);
+                        self.a.alu(Alu::Sub, true, R4, R6, R10);
+                        self.a.movw(R12, 0);
+                        self.a.alu(Alu::Sbc, false, R11, R7, R12);
+                        for (f, l) in ws {
+                            let (later_w, done_w, keep) =
+                                (self.a.new_label(), self.a.new_label(), self.a.new_label());
+                            self.a.mov32(R2, l as u32);
+                            self.a.cmp(R10, R2);
+                            self.a.bcond(Cond::Hi, later_w);
+                            self.a.mov32(R2, f as u32);
+                            self.a.alu(Alu::Add, true, R0, R4, R2);
+                            self.a.alu_imm(Alu::Adc, false, R1, R11, 0);
+                            self.a.cmp(R0, R6);
+                            self.a.alu(Alu::Sbc, true, R12, R1, R7);
+                            self.a.bcond(Cond::Ge, keep);
+                            self.a.mov(R0, R6);
+                            self.a.mov(R1, R7);
+                            self.a.bind(keep);
+                            self.a.b(done_w);
+                            self.a.bind(later_w);
+                            self.a.mov32(R2, (frame + f) as u32);
+                            self.a.alu(Alu::Add, true, R0, R4, R2);
+                            self.a.alu_imm(Alu::Adc, false, R1, R11, 0);
+                            self.a.bind(done_w);
+                            consider(self);
+                        }
+                    }
+                    _ => consider(self),
+                }
                 self.a.bind(not);
             }
         }

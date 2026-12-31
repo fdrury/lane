@@ -1234,3 +1234,115 @@ procedure scenario(frames__frame_channel, notes__note_channel) {
     assert!(out.contains("f40__count_i := 1 }"), "{out}");
     assert!(out.contains("logger takes 1"), "{out}");
 }
+
+/// The Cortex-M4 kernel (LN-2005) runs the idle speed example in the
+/// emulator, SysTick and all, and writes what the VM writes: both
+/// scenarios, the second with jobs its `overrun` lines make the kernel's
+/// budget timer stop.
+#[test]
+fn the_cortex_m4_kernel_runs_the_idle_speed_example_as_the_vm_does() {
+    let l = load(&example("idle-speed/idle_speed_test.lane"));
+    for entry in ["idled", "faulted"] {
+        let system = l.system.as_ref().unwrap();
+        let built = crate::native::thumb::build_tasks(
+            &l.program,
+            system,
+            entry,
+            l.sources.file_table(),
+            &crate::native::thumb::Layout::default_map(),
+            crate::native::thumb::gen::kernel::DEFAULT_MHZ,
+        );
+        assert!(built.is_ok(), "{:?}", built.err().map(|d| d.message));
+        if let Some(m4) = on_cortex_m4(&l, entry) {
+            assert_eq!(m4, on_vm(&l, entry), "`{entry}` on the Cortex-M4");
+        }
+    }
+}
+
+/// A job that really runs past its budget on the Cortex-M4 is stopped by
+/// the kernel's SysTick budget timer (LN-508, LN-2342): its fault written
+/// at its release plus its budget, its publication never seen, its task
+/// keeping its old state; the VM, where a job takes no time, sees none.
+#[test]
+fn the_cortex_m4_kernel_stops_a_job_past_its_budget() {
+    let bakery = "program sys {
+    clock: release_microseconds,
+}
+
+program test {
+    tests: sys,
+    main: scenario,
+}
+
+shared level__count_i_shared {
+    program: sys,
+    initial: 0,
+}
+
+task spinner {
+    program: sys,
+    step: spun__count_i,
+    initial: 0,
+    every: 1__milliseconds_i,
+    deadline: 1__milliseconds_i,
+    budget: 5__microseconds_i,
+}
+
+task reader {
+    program: sys,
+    step: read,
+    every: 1__milliseconds_i,
+    offset: 500__microseconds_i,
+    deadline: 500__microseconds_i,
+    budget: 100__microseconds_i,
+}
+";
+    let source = "constant SPINS__COUNT_I := 5_000__count_i;
+constant MOST__COUNT_I := 1_000_000__count_i;
+
+procedure spun__count_i(old__count_i range 0 .. 1_000__count_i,
+        level__count_i_shared range 0 .. 1_000__count_i) range 0 .. 1_000__count_i {
+    variable sum__count_i range 0 .. 1_000_000__count_i := 0;
+    start loop_c {
+        sum__count_i := minimum(sum__count_i + 1__count_i, MOST__COUNT_I);
+        restart loop_c if loop_c.restarts() < SPINS__COUNT_I;
+        leave loop_c;
+    } end loop_c;
+    publish(level__count_i_shared, minimum(old__count_i + 1__count_i, 1_000__count_i));
+    return minimum(old__count_i + 1__count_i, 1_000__count_i);
+} end spun__count_i;
+
+procedure read(level__count_i_shared range 0 .. 1_000__count_i) {
+    constant LEVEL__COUNT_I := latest(level__count_i_shared);
+    constant NOW__RELEASE_MICROSECONDS_I := release_time();
+    write_output(\"{NOW__RELEASE_MICROSECONDS_I}: level {LEVEL__COUNT_I}\\n\");
+    return;
+} end read;
+";
+    let test = "constant END__RELEASE_MICROSECONDS_I := 3_000__release_microseconds_i;
+
+procedure scenario(level__count_i_shared range 0 .. 1_000__count_i) {
+    watch(level__count_i_shared);
+    run_until(END__RELEASE_MICROSECONDS_I);
+    return;
+} end scenario;
+";
+    let l = project("m4-budget", bakery, RECIPE, source, test);
+    let vm = on_vm(&l, "scenario");
+    assert!(vm.stdout.contains("500: level 0\n"), "{}", vm.stdout);
+    assert!(vm.stdout.contains("1500: level 1\n"), "{}", vm.stdout);
+    assert!(!vm.stdout.contains("fault"), "{}", vm.stdout);
+    let Some(m4) = on_cortex_m4(&l, "scenario") else {
+        return;
+    };
+    assert_eq!(m4.exit, 0, "{m4:?}");
+    assert!(
+        m4.stdout.contains(
+            "5 microseconds: fault: `spinner` overran its budget and was stopped (OVERRUN__TASK_FAULT_KIND, SPINNER__TASK_PART)\n"
+        ),
+        "{}",
+        m4.stdout
+    );
+    assert!(m4.stdout.contains("1500: level 0\n2500: level 0\n"), "{}", m4.stdout);
+    assert!(!m4.stdout.contains("level__count_i_shared := 1"), "{}", m4.stdout);
+}

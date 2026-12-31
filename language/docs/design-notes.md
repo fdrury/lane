@@ -4546,6 +4546,57 @@ listed at the end.
     activating tasks or setting events, with synchronisation to a global
     time; Lane's releases stay the tasks' own periods and offsets, and
     the table only says when each partition may run.
+- **On the Cortex-M4, under Oven on SysTick** (LN-2005, LN-2006, built
+  in part): `lane build idle_speed_test.lane --target cortex-m4` compiles
+  the test program's scenario and the program it drives into one
+  bare-metal image whose kernel runs the tasks on the core's own timer
+  (`native/thumb/kernel.rs`), from the same tables as on x86-64. Its
+  tests run the image in the Unicorn emulator, whose SysTick counts one
+  cycle per instruction and takes its exception as the core does, and
+  compare its output with the VM's for every scenario the task and
+  device tests run (`native/kernel/tests.rs`); the idle speed example
+  writes the same, byte for byte.
+  - **Time.** SysTick is set to the next thing that happens, an instant
+    or the end of the running job's budget (no tick, LN-2244); the kernel
+    counts the cycles in 64 bits, and `clock_time()` is that count over
+    the cycles in a unit of the clock, from the unit's name and the
+    core's speed (168 MHz unless named, L1431, LN-2341). While the
+    scenario acts, SysTick is stopped, as a test bench halts a target,
+    so `run_until(t)` runs every instant before `t` at its time and the
+    scenario acts at `t`, as on the VM.
+  - **One job at a time** (LN-2340): at each instant the jobs released
+    now run in thread mode, highest priority first, each to its end,
+    what is ready read again after each, as on the VM; a release that
+    comes during a job waits for it. A job therefore reads every shared
+    value as it was at its release with no copies; preemption on the
+    NVIC, each job an interrupt handler at its priority on the one
+    stack, is the next step, with the LET index switch of proposal 3.5.
+  - **Budgets, enforced** (LN-508, LN-2342): before a step is called,
+    SysTick is set to the end of its budget. A job still running then is
+    stopped by the SysTick handler, which returns through an exception
+    frame it builds at the stack pointer saved before the call to the
+    kernel's path for a stopped job: its new state and its publications
+    dropped, what it sent kept, the fault reported at its release plus
+    its budget and told to the health step (not the health step's own,
+    LN-2355). A scenario's `overrun` makes the job wait at its end for
+    the timer, so the kernel's own enforcement stops it. AUTOSAR OS
+    timing protection does the same with a per-task execution budget
+    and a ProtectionHook; Ada's `Ada.Execution_Time.Timers`, outside
+    Ravenscar, gives the handler to the program; ARINC 653's health
+    monitor decides per error level. Lane's response is fixed (LN-508,
+    LN-2352) and the health step decides what follows.
+  - **Device registers** (LN-2006, LN-561): `read_device` and
+    `write_device` are one load or store of the register's width at its
+    address; a test image first writes each register's reset value, as
+    the device holds it (LN-2345), and a scenario's `write_device` is the
+    device's write. The emulator maps the peripheral region as simulated
+    registers.
+  - **A time table of partitions** (LN-2344) runs as on the VM: an event
+    task waits for a window of its partition with room for its budget;
+    periodic releases already fall in theirs (L1408).
+  - Not run yet, refused with L1430 (LN-2343): programs joined by links,
+    and a connection holding an array, text, character or nullable
+    value.
 - **On an FPGA** (13.12), `lane fpga` with no `--top` builds a
   program's periodic and event tasks, interrupts and health step as one
   module:
@@ -4554,10 +4605,9 @@ listed at the end.
   logical execution time, channels as FIFOs, budgets as tick counters
   that stop an overrunning job; its tests match the VM's runs.
 
-Not built yet: budgets enforced on a target, by the kernel's budget
-timer interrupting the job (LN-508; on the VM and a host a job is
-stopped at its end, LN-2352); Taster's coverage of the coupling (5.3); Oven on a
-target, with a partition's windows on its timer; budgets per window in
+Not built yet: preemption by priority on a target (LN-2340), with each
+job's budget its execution time; Taster's coverage of the coupling
+(5.3); a window's end enforced by a target's timer; budgets per window in
 `lane timing` (LN-2252); and multicore (3.9),
 with data placed per core, cross-core communication only through
 deterministic channels, and interference analysis inputs for AMC 20-193

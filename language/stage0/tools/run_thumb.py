@@ -68,6 +68,7 @@ DEVICE_REGIONS = [(0x4000_0000, 0x2000_0000), (0xE000_0000, 0x10_0000)]
 SYST_CSR = 0xE000_E010
 SYST_RVR = 0xE000_E014
 SYST_CVR = 0xE000_E018
+SYST_ICSR = 0xE000_ED04
 
 
 class SysTick:
@@ -81,6 +82,7 @@ class SysTick:
         self.fire = None
         self.pending = False
         self.in_handler = False
+        self.countflag = False
 
     def period(self):
         return self.rvr + 1
@@ -105,6 +107,7 @@ class SysTick:
         if self.fire is not None and self.cycles >= self.fire:
             while self.fire <= self.cycles:
                 self.fire += self.period()
+            self.countflag = True
             if self.csr & 2:
                 self.pending = True
             return True
@@ -195,7 +198,9 @@ def run(path, devices, trace, limit):
         if address == SYST_CVR:
             words[address] = tick.value()
         elif address == SYST_CSR:
-            words[address] = tick.csr
+            tick.advance()
+            words[address] = tick.csr | (0x1_0000 if tick.countflag else 0)
+            tick.countflag = False
         v = words.get(address, 0) & ((1 << (8 * size)) - 1)
         uc_.mem_write(address, v.to_bytes(size, "little"))
         if trace:
@@ -214,7 +219,10 @@ def run(path, devices, trace, limit):
         elif address == SYST_RVR:
             tick.rvr = v & 0xFF_FFFF
         elif address == SYST_CVR:
+            tick.countflag = False
             tick.restart()
+        elif address == SYST_ICSR and v & (1 << 25):
+            tick.pending = False
         if trace:
             sys.stderr.write("device write 0x%08x %d 0x%x\n" % (address, size, v))
 
