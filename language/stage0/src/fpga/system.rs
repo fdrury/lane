@@ -75,9 +75,10 @@ pub struct Step {
     pub part: usize,
     /// An interrupt: released by `<task>__raise__flag`.
     pub interrupt: bool,
-    /// The state's starting value, when the step has one: the module's
-    /// first input, and its result.
-    pub state: Option<i128>,
+    /// The state's starting value, a value a field when it is a record
+    /// (empty when the step has none): the module's first inputs, and
+    /// its results.
+    pub state: Vec<i128>,
     /// The step takes its channel's item: the module's next input.
     pub item: bool,
 }
@@ -92,6 +93,20 @@ pub struct SystemDesign {
     pub steps: Vec<Step>,
     /// The health step's fault channel (LN-508).
     pub health: Option<usize>,
+    /// Each shared value that holds a record: a shared value a field,
+    /// the first at the record's own place in `conns`, the others after
+    /// the bakery's connections.
+    pub records: Vec<RecordConn>,
+}
+
+/// A shared value that holds a record of single values.
+pub struct RecordConn {
+    pub name: String,
+    /// The record type's name as declared, and its fields'.
+    pub ty: String,
+    pub fields: Vec<String>,
+    /// Each field's shared value, by its place in `conns`.
+    pub conns: Vec<usize>,
 }
 
 fn refuse(span: Span, message: String) -> Refusal {
@@ -128,6 +143,46 @@ fn initial_value(prog: &Program, v: &Initial, what: &str) -> Result<i128, Refusa
     }
 }
 
+/// A starting state as numbers: one, or a record constant's fields
+/// (each a single value) in their order.
+fn initial_fields(prog: &Program, v: &Initial, what: &str) -> Result<Vec<i128>, Refusal> {
+    if let Initial::Name(c) = v {
+        let mut sink = std::io::sink();
+        let mut vm = crate::vm::Vm::new(prog, std::path::PathBuf::new(), &mut sink);
+        let value = vm
+            .init_globals()
+            .ok()
+            .and_then(|_| vm.global(c).or_else(|| vm.global_ending(&format!(":{c}"))));
+        if let Some(crate::value::Value::Record(r)) = value {
+            return r
+                .fields
+                .iter()
+                .map(|f| match f {
+                    crate::value::Value::Int(n) => Ok(i128::from(*n)),
+                    crate::value::Value::Bool(b) => Ok(i128::from(*b)),
+                    crate::value::Value::Char(ch) => Ok(i128::from(*ch)),
+                    crate::value::Value::Choice { index, .. } => Ok(i128::from(*index)),
+                    _ => Err(refuse(
+                        Span::default(),
+                        format!("a field of the starting value `{c}` of {what} is not a single value the FPGA target holds"),
+                    )),
+                })
+                .collect();
+        }
+    }
+    Ok(vec![initial_value(prog, v, what)?])
+}
+
+/// A task's state register or its step's result: `<task>__state`, or
+/// `<task>__state_<j>` a field when the state is a record.
+pub(crate) fn state_name(task: &str, what: &str, j: usize, fields: usize) -> String {
+    if fields == 1 {
+        format!("{task}__{what}")
+    } else {
+        format!("{task}__{what}_{j}")
+    }
+}
+
 /// Synthesizes every task of `system` and the module that runs them.
 pub fn synthesize_system(
     ast: &crate::ast::Program,
@@ -143,6 +198,9 @@ pub fn synthesize_system(
         .iter()
         .map(|c| c.range.map(|(lo, hi)| Kind::Num(lo, hi)))
         .collect();
+    // A record a connection carries, as the first step that names it
+    // gives it.
+    let mut records_of: Vec<Option<Type>> = vec![None; system.conns.len()];
     for t in &system.tasks {
         let Some(&index) = prog.func_index.get(&t.step.to_ascii_lowercase()) else {
             continue;
@@ -153,10 +211,17 @@ pub fn synthesize_system(
             let slot = &func.locals[first + j];
             if let (None, Type::Connection(_, inner)) = (kinds[c], &slot.ty) {
                 kinds[c] = exec::kind_of(prog, inner, slot.range);
+                if matches!(**inner, Type::Record(_)) && records_of[c].is_none() {
+                    records_of[c] = Some((**inner).clone());
+                }
             }
         }
     }
     let mut conns = Vec::new();
+    // The fields of a record shared value but the first, after the
+    // bakery's connections; and each record shared value.
+    let mut extra: Vec<Conn> = Vec::new();
+    let mut records: Vec<(u32, RecordConn)> = Vec::new();
     for (k, c) in system.conns.iter().enumerate() {
         if c.kind == ConnKind::Device || c.device.is_some() {
             return Err(refuse(
@@ -188,6 +253,126 @@ pub fn synthesize_system(
         if system.health == Some(k) {
             kinds[k] = Some(fault[0]);
         }
+        // A channel whose item is a record of single values: a FIFO
+        // register a field, each item's fields sent and taken together.
+        if let (None, Some(ty), ConnKind::Channel, false, false) = (
+            kinds[k],
+            &records_of[k],
+            c.kind,
+            c.outside,
+            system.health == Some(k),
+        ) {
+            let info = PortInfo { ast, func: None };
+            let mut ports = Vec::new();
+            let mut arrays = Vec::new();
+            let name = c.name.replace('#', "");
+            let p = port_of(
+                prog,
+                &info,
+                &name,
+                ty,
+                None,
+                Span::default(),
+                &mut ports,
+                &mut arrays,
+                false,
+                0,
+            )?;
+            let single = |q: &exec::ParamIn| matches!(q, exec::ParamIn::Scalar(..));
+            if let exec::ParamIn::Record(_, fs) = &p {
+                if arrays.is_empty() && fs.len() > 1 && fs.iter().all(single) {
+                    let leaves: Vec<Kind> = ports.iter().map(|p| p.kind).collect();
+                    conns.push(Conn {
+                        name,
+                        kind: leaves[0],
+                        channel: true,
+                        capacity: c.capacity.max(1) as usize,
+                        outside: false,
+                        initial: 0,
+                        leaves,
+                        part: c.part,
+                    });
+                    continue;
+                }
+            }
+        }
+        // A shared value holding a record of single values: a shared value
+        // a field, each published and seen together.
+        if let (None, Some(ty), ConnKind::Shared, false) =
+            (kinds[k], &records_of[k], c.kind, c.outside)
+        {
+            let info = PortInfo { ast, func: None };
+            let mut ports = Vec::new();
+            let mut arrays = Vec::new();
+            let name = c.name.replace('#', "");
+            let p = port_of(
+                prog,
+                &info,
+                &name,
+                ty,
+                None,
+                Span::default(),
+                &mut ports,
+                &mut arrays,
+                false,
+                0,
+            )?;
+            let single = |q: &exec::ParamIn| matches!(q, exec::ParamIn::Scalar(..));
+            if let exec::ParamIn::Record(rt, fs) = &p {
+                if arrays.is_empty() && !fs.is_empty() && fs.iter().all(single) {
+                    let initial = match &c.initial {
+                        Some(v) => initial_fields(prog, v, &format!("`{}`", c.name))?,
+                        None => vec![0; ports.len()],
+                    };
+                    if initial.len() != ports.len() {
+                        return Err(refuse(
+                            Span::default(),
+                            format!(
+                                "`{}`'s starting value has {} value(s), its record {}",
+                                c.name,
+                                initial.len(),
+                                ports.len()
+                            ),
+                        ));
+                    }
+                    let Type::Record(r) = ty else { unreachable!() };
+                    let mut group = Vec::new();
+                    for (j, port) in ports.iter().enumerate() {
+                        let at = if j == 0 {
+                            k
+                        } else {
+                            system.conns.len() + extra.len()
+                        };
+                        group.push(at);
+                        let conn = Conn {
+                            name: port.name.clone(),
+                            kind: port.kind,
+                            channel: false,
+                            capacity: 1,
+                            outside: false,
+                            initial: initial[j],
+                            leaves: vec![port.kind],
+                            part: c.part,
+                        };
+                        if j == 0 {
+                            conns.push(conn);
+                        } else {
+                            extra.push(conn);
+                        }
+                    }
+                    records.push((
+                        *rt,
+                        RecordConn {
+                            name: name.clone(),
+                            ty: prog.record_types[*rt as usize].name.text.clone(),
+                            fields: info.fields(r).into_iter().map(|f| f.0).collect(),
+                            conns: group,
+                        },
+                    ));
+                    continue;
+                }
+            }
+        }
         let Some(kind) = kinds[k] else {
             return Err(refuse(
                 Span::default(),
@@ -217,13 +402,26 @@ pub fn synthesize_system(
             part: c.part,
         });
     }
-    let conn_ins: Vec<ConnIn> = conns
+    conns.extend(extra);
+    let mut conn_ins: Vec<ConnIn> = conns
         .iter()
         .map(|c| ConnIn {
             name: c.name.clone(),
             kind: c.kind,
+            fields: None,
+            item: (c.channel && c.leaves.len() > 1).then(|| c.leaves.clone()),
         })
         .collect();
+    for (rt, r) in &records {
+        conn_ins[r.conns[0]].fields = Some((*rt, r.conns.iter().map(|&i| i as u32).collect()));
+    }
+    // The bakery's connection a field's shared value belongs to.
+    let owner = |i: usize| -> usize {
+        records
+            .iter()
+            .find(|(_, r)| r.conns.contains(&i))
+            .map_or(i, |(_, r)| r.conns[0])
+    };
     let mut steps = Vec::new();
     for t in &system.tasks {
         if let Some((period, _)) = t.every {
@@ -239,11 +437,24 @@ pub fn synthesize_system(
         }
         let design = synthesize_step(ast, prog, t, &conn_ins, file, options)?;
         let state = match &t.initial {
-            Some(v) => Some(initial_value(prog, v, &format!("`{}`'s state", t.name))?),
-            None => None,
+            Some(v) => initial_fields(prog, v, &format!("`{}`'s state", t.name))?,
+            None => Vec::new(),
         };
+        if !state.is_empty() && state.len() != design.outputs.len() {
+            // The step's state and its starting value disagree; the
+            // checker refuses this first.
+            return Err(refuse(
+                Span::default(),
+                format!(
+                    "`{}`'s starting state has {} value(s), its step's state {}",
+                    t.name,
+                    state.len(),
+                    design.outputs.len()
+                ),
+            ));
+        }
         for e in &design.machine.events {
-            if !system.writers[e.conn as usize].contains(&steps.len()) {
+            if !system.writers[owner(e.conn as usize)].contains(&steps.len()) {
                 // The wiring knows every writer; this can't happen.
                 return Err(refuse(
                     Span::default(),
@@ -281,6 +492,7 @@ pub fn synthesize_system(
         conns,
         steps,
         health: system.health,
+        records: records.into_iter().map(|(_, r)| r).collect(),
     })
 }
 
@@ -336,19 +548,20 @@ fn synthesize_step(
             false,
             0,
         )?;
-        // A channel's item may be a record of single values (the health
-        // step's `task_fault`): an input a field.
+        // The state, and a channel's item, may be a record of single
+        // values (the health step's `task_fault`): an input a field.
         let item = task.on.is_some() && k == task.initial.is_some() as usize;
+        let state = task.initial.is_some() && k == 0;
         let single = |q: &exec::ParamIn| matches!(q, exec::ParamIn::Scalar(..));
         let fields = match &p {
-            exec::ParamIn::Record(_, fs) if item => fs.iter().all(single),
+            exec::ParamIn::Record(_, fs) if item || state => fs.iter().all(single),
             q => single(q),
         };
         if !fields {
             return Err(refuse(
                 slot.name.span,
                 format!(
-                    "`{}` of the step `{}` is not a single value, which the FPGA target doesn't build for a task yet",
+                    "`{}` of the step `{}` is not a single value (or, as the state or item, a record of them), which the FPGA target doesn't build for a task yet",
                     slot.name.text, func.name
                 ),
             ));
@@ -368,15 +581,6 @@ fn synthesize_step(
                 func.name
             ),
         });
-    }
-    if !machine.mems.is_empty() {
-        return Err(refuse(
-            func.span,
-            format!(
-                "`{}` holds a block RAM, which the FPGA target doesn't build in a task yet",
-                func.name
-            ),
-        ));
     }
     for (name, kind) in &machine.extra_inputs {
         inputs.push(Port {
@@ -399,11 +603,16 @@ fn synthesize_step(
             true,
             0,
         )?;
-        if outputs.len() != 1 || !matches!(p, exec::ParamIn::Scalar(..)) {
+        let single = |q: &exec::ParamIn| matches!(q, exec::ParamIn::Scalar(..));
+        let fields = match &p {
+            exec::ParamIn::Record(_, fs) => fs.iter().all(single),
+            q => single(q),
+        };
+        if !fields {
             return Err(refuse(
                 func.span,
                 format!(
-                    "the state `{}` gives is not a single value, which the FPGA target doesn't build for a task yet",
+                    "the state `{}` gives is not a single value or a record of them, which the FPGA target doesn't build for a task yet",
                     func.name
                 ),
             ));
@@ -419,7 +628,31 @@ fn synthesize_step(
         machine,
         ram_from: options.ram_from,
         conn_names: conns.iter().map(|c| c.name.clone()).collect(),
+        timing: Vec::new(),
     })
+}
+
+/// Each item a step sends on channel `k` in a cycle, in order: its
+/// events, a field each (one for a single value).
+pub(crate) fn sends_of(s: &Step, k: usize) -> Vec<Vec<usize>> {
+    let mut sends: Vec<(u32, u32, usize)> = s
+        .design
+        .machine
+        .events
+        .iter()
+        .enumerate()
+        .filter(|(_, e)| e.send && e.conn as usize == k)
+        .map(|(j, e)| (e.slot, e.leaf, j))
+        .collect();
+    sends.sort();
+    let mut out: Vec<Vec<usize>> = Vec::new();
+    for (slot, _, j) in sends {
+        match out.last_mut() {
+            Some(last) if s.design.machine.events[last[0]].slot == slot => last.push(j),
+            _ => out.push(vec![j]),
+        }
+    }
+    out
 }
 
 /// The bits of an unsigned counter that holds `n`.
@@ -446,7 +679,12 @@ fn width_of(kind: Kind) -> u32 {
 /// The names of a step module's output for an event: its flag and its
 /// value.
 pub fn event_names(conn: &str, e: &exec::EventPort) -> (String, String) {
-    if e.send {
+    if e.send && e.leaves > 1 {
+        (
+            format!("{conn}__send{}_f{}__flag", e.slot, e.leaf),
+            format!("{conn}__send{}_f{}", e.slot, e.leaf),
+        )
+    } else if e.send {
         (
             format!("{conn}__send{}__flag", e.slot),
             format!("{conn}__send{}", e.slot),
@@ -633,9 +871,9 @@ impl SystemDesign {
     /// item, the time, or a shared value.
     fn input_now(&self, s: &Step, p: &Port, index: usize) -> String {
         let t = &s.task;
-        let k = s.state.is_some() as usize;
-        if s.state.is_some() && index == 0 {
-            return format!("{t}__state");
+        let k = s.state.len();
+        if index < k {
+            return state_name(t, "state", index, k);
         }
         let c = s.on.map(|c| &self.conns[c]);
         if let Some(c) = c.filter(|c| s.item && index >= k && index < k + c.leaves.len()) {
@@ -652,7 +890,7 @@ impl SystemDesign {
     /// value now; after it, the value seen then.
     fn input_source(&self, s: &Step, p: &Port, index: usize) -> String {
         let now = self.input_now(s, p, index);
-        if s.state.is_some() && index == 0 {
+        if index < s.state.len() {
             return now;
         }
         format!("({}__start ? {now} : {}__seen_{index})", s.task, s.task)
@@ -680,14 +918,25 @@ impl SystemDesign {
             let _ = writeln!(v, "    reg {t}__raised;");
             let _ = writeln!(v, "    reg {t}__early;");
         }
-        if s.state.is_some() {
-            let p = &d.inputs[0];
-            let _ = writeln!(v, "    reg {}{t}__state;", range_of(p.kind));
-            let o = &d.outputs[0];
-            let _ = writeln!(v, "    wire {}{t}__result;", range_of(o.kind));
+        let ns = s.state.len();
+        for j in 0..ns {
+            let p = &d.inputs[j];
+            let _ = writeln!(
+                v,
+                "    reg {}{};",
+                range_of(p.kind),
+                state_name(t, "state", j, ns)
+            );
+            let o = &d.outputs[j];
+            let _ = writeln!(
+                v,
+                "    wire {}{};",
+                range_of(o.kind),
+                state_name(t, "result", j, ns)
+            );
         }
         for (i, p) in d.inputs.iter().enumerate() {
-            if s.state.is_some() && i == 0 {
+            if i < ns {
                 continue;
             }
             let _ = writeln!(v, "    reg {}{t}__seen_{i};", range_of(p.kind));
@@ -720,8 +969,12 @@ impl SystemDesign {
                 self.input_source(s, p, i)
             ));
         }
-        if s.state.is_some() {
-            conns.push(format!("        .{}({t}__result)", d.outputs[0].name));
+        for j in 0..s.state.len() {
+            conns.push(format!(
+                "        .{}({})",
+                d.outputs[j].name,
+                state_name(t, "result", j, s.state.len())
+            ));
         }
         if seq {
             conns.push(format!("        .busy__flag({t}__busy)"));
@@ -905,14 +1158,19 @@ impl SystemDesign {
         let _ = writeln!(v, "            {t}__budget_left <= {bud_bits}'d0;");
         let _ = writeln!(v, "            {t}__overran__flag <= 1'b0;");
         let _ = writeln!(v, "            {t}__late__flag <= 1'b0;");
-        if let Some(init) = s.state {
-            let w = width_of(d.inputs[0].kind);
-            let _ = writeln!(v, "            {t}__state <= {};", literal(w, init));
+        for (j, &init) in s.state.iter().enumerate() {
+            let w = width_of(d.inputs[j].kind);
+            let _ = writeln!(
+                v,
+                "            {} <= {};",
+                state_name(t, "state", j, s.state.len()),
+                literal(w, init)
+            );
         }
         let _ = writeln!(v, "        end else begin");
         let _ = writeln!(v, "            if ({t}__start) begin");
         for (i, p) in d.inputs.iter().enumerate() {
-            if s.state.is_some() && i == 0 {
+            if i < s.state.len() {
                 continue;
             }
             let now = self.input_now(s, p, i);
@@ -956,10 +1214,13 @@ impl SystemDesign {
             "                if (({t}__busy && !{t}__done){waiting}) {t}__late__flag <= 1'b1;"
         );
         let _ = writeln!(v, "            end");
-        if s.state.is_some() {
+        for j in 0..s.state.len() {
+            let n = s.state.len();
             let _ = writeln!(
                 v,
-                "            if ({t}__done && !{t}__fault && !{t}__kill) {t}__state <= {t}__result;"
+                "            if ({t}__done && !{t}__fault && !{t}__kill) {} <= {};",
+                state_name(t, "state", j, n),
+                state_name(t, "result", j, n)
             );
         }
         let _ = writeln!(v, "        end");
@@ -1045,20 +1306,12 @@ impl SystemDesign {
             pushes.push((format!("{n}__push__flag"), vec![format!("{n}__data")]));
         }
         for s in &self.steps {
-            let mut sends: Vec<(u32, usize)> = s
-                .design
-                .machine
-                .events
-                .iter()
-                .enumerate()
-                .filter(|(_, e)| e.send && e.conn as usize == k)
-                .map(|(j, e)| (e.slot, j))
-                .collect();
-            sends.sort();
-            for (_, j) in sends {
+            for slot in sends_of(s, k) {
                 pushes.push((
-                    format!("{}__event{j}__flag", s.task),
-                    vec![format!("{}__event{j}", s.task)],
+                    format!("{}__event{}__flag", s.task, slot[0]),
+                    slot.iter()
+                        .map(|j| format!("{}__event{j}", s.task))
+                        .collect(),
                 ));
             }
         }

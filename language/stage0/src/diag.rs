@@ -4397,12 +4397,13 @@ pub const EXPLANATIONS: &[(&str, &str, &str)] = &[
       clock. It builds periodic tasks, event tasks on a channel, interrupts \
       raised by `<task>__raise__flag`, and a health step told of early \
       interrupts, overruns and first drops; each connection with one writer, a step \
-      whose state, item and connections hold single values (the health step's \
-      `task_fault` a value a field), and a deadline no longer than the period. \
-      Refused for now: a device register, a connection two tasks \
-      write (`items__count_i_channel` sent on by `producer` and `producer_too`), \
-      a record or array as another step's state or item, and block RAM in a \
-      step.\n\
+      whose state, items and shared values are single values or records of \
+      them (a register a field, as the health step's `task_fault` is), which \
+      may hold a block RAM, and a deadline no longer than the period. Refused \
+      for now: a device register, a channel two tasks send on \
+      (`items__count_i_channel` sent on by `producer` and `producer_too`), an \
+      array as a step's state, a shared value or an item, and a record from \
+      outside.\n\
       Fix: give each connection one writer task, or build the program for a \
       processor. Compared: Vitis HLS's dataflow regions connect processes by \
       FIFOs with one writer and one reader each, as Kahn process networks do; \
@@ -4411,16 +4412,10 @@ pub const EXPLANATIONS: &[(&str, &str, &str)] = &[
     ),
     (
         "L1210",
-        "VHDL for a task system isn't built yet",
-        "`lane fpga <file> --vhdl --top <function>` writes one function as \
-      VHDL-2008 for an FPGA, the same circuit as the Verilog: a state machine for a loop, \
-      block RAM, arrays and records at the ports. A program's task system \
-      (`lane fpga <file>` with no `--top`) is written as Verilog only, for now: \
-      `lane fpga sensors.lane --vhdl` is refused.\n\
-      Fix: build the task system as Verilog, which most VHDL tools take as \
-      one part of a mixed-language design. \
-      Compared: Clash and SpinalHDL write either language from one design; \
-      Vitis HLS writes both at once.",
+        "Retired: VHDL for a task system wasn't built",
+        "`lane fpga <file> --vhdl` once refused a program's task system, which the FPGA \
+      target wrote as Verilog only. It now writes it as VHDL-2008 too (LN-2062), the \
+      same circuit, so nothing raises L1210.",
     ),
     (
         "L0861",
