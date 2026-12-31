@@ -1,13 +1,15 @@
 //! The oracle: a program checks cleanly, then runs on the VM, on the VM
-//! with `--audit-checks`, natively on Windows, and natively on Linux (in
-//! WSL, when it is installed). Standard output, the rendered error, and
+//! with `--audit-checks`, natively on Windows, natively on Linux (in
+//! WSL, when it is installed), and as WebAssembly under wasmtime (when
+//! its Python bindings are installed, `../wasm/tests.rs`). Standard output, the rendered error, and
 //! the exit status must agree, and the audit must never report a
 //! soundness failure (L1090).
 //!
 //! Everything goes through the compiler's entry points: `front_end_formats`
 //! (check and lower, with the bakery's one format, `exact`), `run_process` (the VM, as `lane run`),
-//! `ranges::set_audit_here` (`--audit-checks` for this thread), and
-//! `codegen::build_files_for` (`lane build`).
+//! `ranges::set_audit_here` (`--audit-checks` for this thread),
+//! `codegen::build_files_for` (`lane build`), and `wasm::build` (`lane
+//! build --target wasi-wasm32`).
 
 use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::path::{Path, PathBuf};
@@ -55,6 +57,8 @@ pub struct Engines {
     pub audit: bool,
     pub windows: bool,
     pub linux: bool,
+    /// WebAssembly under wasmtime, in a batch (`run_wasm_batch`).
+    pub wasm: bool,
 }
 
 impl Engines {
@@ -62,14 +66,15 @@ impl Engines {
         audit: true,
         windows: true,
         linux: true,
+        wasm: true,
     };
 }
 
 /// One disagreement, or a failure of the compiler itself.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Mismatch {
-    /// `audit`, `soundness`, `windows`, `linux`, `build`, or
-    /// `panic-<phase>`.
+    /// `audit`, `soundness`, `windows`, `linux`, `build`, `wasm`,
+    /// `wasm-build`, or `panic-<phase>`.
     pub engine: String,
     pub detail: String,
 }
@@ -92,6 +97,11 @@ pub struct Outcome {
     pub mismatches: Vec<Mismatch>,
     /// Why native code didn't build it (L0701), if so.
     pub unsupported: Option<String>,
+    /// The WebAssembly module, to run in a batch (`run_wasm_batch`).
+    pub wasm_module: Option<Vec<u8>>,
+    pub wasm: Option<Ran>,
+    /// Why the WebAssembly back end didn't build it (L1320), if so.
+    pub wasm_refused: Option<String>,
 }
 
 pub fn recipes(recipe: &str) -> Vec<Recipe> {
@@ -238,8 +248,72 @@ pub fn evaluate(src: &str, recipe: &str, engines: Engines) -> Outcome {
             }),
         }
     }
+    if engines.wasm {
+        let built = catch_unwind(AssertUnwindSafe(|| {
+            crate::wasm::build(&program, "main", files.clone())
+        }));
+        match built {
+            Err(p) => o.mismatches.push(Mismatch {
+                engine: "panic-wasm".into(),
+                detail: panic_text(p),
+            }),
+            Ok(Err(d)) if d.code == "L1320" => o.wasm_refused = Some(d.message.clone()),
+            Ok(Err(d)) => {
+                if !(vm.exit != 0 && vm.stderr.contains(&format!("[{}]", d.code))) {
+                    o.mismatches.push(Mismatch {
+                        engine: "wasm-build".into(),
+                        detail: format!(
+                            "the WebAssembly build stopped:\n{}\nVM: {vm:?}",
+                            render(&d)
+                        ),
+                    });
+                }
+            }
+            Ok(Ok(module)) => o.wasm_module = Some(module),
+        }
+    }
     o.vm = Some(vm);
     o
+}
+
+/// After a WebAssembly batch: compare the module's run with the VM's.
+pub fn compare_wasm(o: &mut Outcome) {
+    if let (Some(vm), Some(w)) = (&o.vm, &o.wasm) {
+        if w != vm {
+            o.mismatches.push(Mismatch {
+                engine: "wasm".into(),
+                detail: diff("VM", vm, "WebAssembly", w),
+            });
+        }
+    }
+}
+
+/// Run WebAssembly modules in one wasmtime process (starting it takes
+/// a moment, as WSL does): each gives its run, or `None` when wasmtime's
+/// Python bindings aren't installed.
+pub fn run_wasm_batch(modules: Vec<Vec<u8>>) -> Option<Vec<Ran>> {
+    if modules.is_empty() {
+        return Some(Vec::new());
+    }
+    let jobs: Vec<crate::wasm::tests::Job> = modules
+        .into_iter()
+        .map(|module| crate::wasm::tests::Job {
+            name: "program".into(),
+            module,
+            files: Vec::new(),
+            args: Vec::new(),
+        })
+        .collect();
+    let runs = crate::wasm::tests::run_batch(&jobs)?;
+    Some(
+        runs.into_iter()
+            .map(|r| Ran {
+                stdout: r.stdout,
+                stderr: r.stderr,
+                exit: r.exit,
+            })
+            .collect(),
+    )
 }
 
 /// After a Linux batch: compare the Linux run with the VM's.
@@ -453,6 +527,10 @@ pub fn evaluate_fully(src: &str, recipe: &str, engines: Engines) -> Outcome {
     if let Some(exe) = o.linux_exe.take() {
         o.linux = run_linux_batch(&[&exe]).pop();
         compare_linux(&mut o);
+    }
+    if let Some(module) = o.wasm_module.take() {
+        o.wasm = run_wasm_batch(vec![module]).and_then(|mut r| r.pop());
+        compare_wasm(&mut o);
     }
     o
 }

@@ -3,7 +3,9 @@
 //!
 //! `gen.rs` makes a valid Lane program from a seed; `oracle.rs` checks it
 //! and runs it on the VM, on the VM with `--audit-checks`, natively on
-//! Windows, and natively on Linux (in WSL); `reduce.rs` shrinks a program
+//! Windows, natively on Linux (in WSL), and as WebAssembly under wasmtime
+//! (`LANE_FUZZ_WASM=0` leaves it out; without wasmtime's Python bindings
+//! the modules are built and not run); `reduce.rs` shrinks a program
 //! that makes them disagree. Lane has no undefined behaviour and every
 //! run-time stop is a coded error, so the engines must agree exactly:
 //! standard output, the rendered error, and the exit status; and the
@@ -59,6 +61,7 @@ pub(crate) fn sample(
         audit: false,
         windows: false,
         linux: false,
+        wasm: false,
     };
     let c = prepare(seed, none);
     c.outcome.vm.as_ref()?;
@@ -138,6 +141,10 @@ struct Summary {
     repaired_programs: u64,
     linux_runs: u64,
     windows_runs: u64,
+    wasm_runs: u64,
+    /// Why the WebAssembly back end didn't build a program (L1320), with
+    /// names taken out, and the seeds.
+    wasm_refused: BTreeMap<String, Vec<u64>>,
     /// Programs the checker rejected: seed and error codes.
     rejected: Vec<(u64, String)>,
     /// Programs the checker rejected only for a certain failure (L0726,
@@ -162,7 +169,7 @@ impl Summary {
     fn show(&self) -> String {
         let mut s = format!(
             "random programs: {} seeds in {:.1}s; {} ran ({} to the end), {} rejected; \
-             {} stores or views repaired in {} programs; {} Windows and {} Linux runs; {} lines generated\n",
+             {} stores or views repaired in {} programs; {} Windows, {} Linux and {} WebAssembly runs; {} lines generated\n",
             self.seeds,
             self.elapsed.as_secs_f64(),
             self.ran,
@@ -172,6 +179,7 @@ impl Summary {
             self.repaired_programs,
             self.windows_runs,
             self.linux_runs,
+            self.wasm_runs,
             self.lines,
         );
         s += &format!(
@@ -184,6 +192,13 @@ impl Summary {
         for (why, seeds) in &self.unsupported {
             s += &format!(
                 "not built natively (L0701): {why}: {} programs, seeds {:?}\n",
+                seeds.len(),
+                &seeds[..seeds.len().min(5)]
+            );
+        }
+        for (why, seeds) in &self.wasm_refused {
+            s += &format!(
+                "not built as WebAssembly (L1320): {why}: {} programs, seeds {:?}\n",
                 seeds.len(),
                 &seeds[..seeds.len().min(5)]
             );
@@ -236,6 +251,7 @@ fn reduce_and_save(case: &Case, time: Duration) -> String {
             .iter()
             .any(|e| e == "windows" || e == "build" || e.starts_with("panic")),
         linux: sig.iter().any(|e| e == "linux"),
+        wasm: sig.iter().any(|e| e.contains("wasm")),
     };
     let recipe = case.prog.recipe.clone();
     let mut still = |p: &Prog| {
@@ -331,6 +347,25 @@ fn run(start: u64, count: u64, engines: Engines, reduce_time: Duration) -> Summa
             }
         }
     }
+    // WebAssembly: one wasmtime process per batch.
+    if engines.wasm {
+        let with: Vec<usize> = (0..cases.len())
+            .filter(|&k| cases[k].outcome.wasm_module.is_some())
+            .collect();
+        for chunk in with.chunks(400) {
+            let modules: Vec<Vec<u8>> = chunk
+                .iter()
+                .map(|&k| cases[k].outcome.wasm_module.take().unwrap())
+                .collect();
+            let Some(runs) = oracle::run_wasm_batch(modules) else {
+                break;
+            };
+            for (&k, r) in chunk.iter().zip(runs) {
+                cases[k].outcome.wasm = Some(r);
+                oracle::compare_wasm(&mut cases[k].outcome);
+            }
+        }
+    }
     let mut sum = Summary {
         seeds: count,
         ..Summary::default()
@@ -374,6 +409,15 @@ fn run(start: u64, count: u64, engines: Engines, reduce_time: Duration) -> Summa
             let _ = std::fs::write(dir.join(oracle::RECIPE_FILE), &c.prog.recipe);
             let _ = std::fs::write(dir.join(oracle::BAKERY_FILE), oracle::BAKERY);
         }
+        if let Some(u) = &o.wasm_refused {
+            let why: String = u
+                .split('`')
+                .enumerate()
+                .map(|(k, part)| if k % 2 == 1 { "`x`" } else { part })
+                .collect();
+            sum.wasm_refused.entry(why).or_default().push(c.seed);
+        }
+        sum.wasm_runs += u64::from(o.wasm.is_some());
         sum.windows_runs += u64::from(o.windows.is_some());
         sum.linux_runs += u64::from(o.linux.is_some());
         if !o.mismatches.is_empty() {
@@ -409,10 +453,13 @@ fn random_programs_agree_on_every_engine() {
     // `LANE_FUZZ_NATIVE=0` runs the VM and the audit only;
     // `LANE_FUZZ_REDUCE_SECS` bounds each reduction (0: save unreduced).
     let native = env_u64("LANE_FUZZ_NATIVE", 1) != 0;
+    // `LANE_FUZZ_WASM=0` leaves WebAssembly out.
+    let wasm = env_u64("LANE_FUZZ_WASM", 1) != 0;
     let engines = Engines {
         audit: true,
         windows: native,
         linux: native,
+        wasm,
     };
     let reduce_time = Duration::from_secs(env_u64("LANE_FUZZ_REDUCE_SECS", 300));
     let sum = run(start, count, engines, reduce_time);
@@ -616,6 +663,7 @@ fn the_reducer_shrinks_a_program() {
                     audit: false,
                     windows: false,
                     linux: false,
+                    wasm: false,
                 },
             )
             .rejected
