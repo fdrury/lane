@@ -45,6 +45,10 @@ pub fn unsupported(span: Span, what: impl Into<String>) -> Diagnostic {
 /// A scalar's machine type, or `None` for a value kept in memory.
 /// How an IR value is held: a scalar's machine type, or i32 for the
 /// address of an array or text object (`arrays.rs`).
+/// Set in a spill's depth for the local that carries a nullable
+/// scalar's presence (`spill_slot`).
+const PRESENCE: usize = 1 << 24;
+
 pub fn held(t: &Type) -> Option<Val> {
     val_of(t).or_else(|| match t {
         // A for-each's items of text from a collection (`colls.rs`).
@@ -86,6 +90,12 @@ pub fn plain(t: &Type) -> &Type {
 }
 
 /// How a value is held where an instruction takes it.
+/// What one of the IR's stack slots is in WebAssembly where it crosses
+/// from one block to the next: one value, or a nullable scalar's value
+/// and its presence (`true`), as `adapt` leaves it for its taker
+/// (LN-2310); `None` for a value kept in memory, which can't cross.
+type Carried = Option<(Val, bool)>;
+
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 enum Form {
     /// One value (or nothing yet, for `null`).
@@ -619,7 +629,7 @@ pub struct FnGen<'g, 'a> {
     ctx: Vec<Ctx>,
     cfg: Option<Cfg>,
     /// The types on the stack where each block starts.
-    entry_types: HashMap<u32, Vec<Option<Val>>>,
+    entry_types: HashMap<u32, Vec<Carried>>,
     /// Which instruction takes each instruction's value.
     pub(super) consumer: HashMap<u32, u32>,
     /// Each instruction's operands (`ir::Program::operands`).
@@ -826,6 +836,14 @@ impl<'g, 'a> FnGen<'g, 'a> {
         l
     }
 
+    /// The locals that carry a slot across blocks: its value, and a
+    /// nullable scalar's presence after it.
+    fn spill_slot(&mut self, depth: usize, c: (Val, bool)) -> (u32, Option<u32>) {
+        let value = self.spill(depth, c.0);
+        let presence = c.1.then(|| self.spill(depth | PRESENCE, Val::I32));
+        (value, presence)
+    }
+
     fn spill(&mut self, depth: usize, v: Val) -> u32 {
         if let Some(&l) = self.spills.get(&(depth, v)) {
             return l;
@@ -1024,8 +1042,8 @@ impl<'g, 'a> FnGen<'g, 'a> {
     /// the depths: falling in or jumping in, they agree.
     fn types(&mut self) -> G<()> {
         let ir = self.ir();
-        let mut at_target: HashMap<u32, Vec<Option<Val>>> = HashMap::new();
-        let mut stack: Option<Vec<Option<Val>>> = Some(Vec::new());
+        let mut at_target: HashMap<u32, Vec<Carried>> = HashMap::new();
+        let mut stack: Option<Vec<Carried>> = Some(Vec::new());
         for at in self.start..self.end {
             let mut here = match (stack.take(), at_target.get(&at)) {
                 (Some(s), _) => s,
@@ -1047,7 +1065,7 @@ impl<'g, 'a> FnGen<'g, 'a> {
                 // A value no block boundary sees may be of any type; one
                 // that crosses must be held in one value (checked where
                 // spilled).
-                here.push(held(self.ty(at)));
+                here.push(self.carried(at));
             }
             stack = match op {
                 Op::Jump(_)
@@ -1129,8 +1147,11 @@ impl<'g, 'a> FnGen<'g, 'a> {
         let carried = self.entry_types[&block.start].clone();
         for (d, &v) in carried.iter().enumerate() {
             let v = v.ok_or_else(|| self.crossing(block.start))?;
-            let l = self.spill(d, v);
+            let (l, presence) = self.spill_slot(d, v);
             self.code.local_get(l);
+            if let Some(p) = presence {
+                self.code.local_get(p);
+            }
         }
         let last = block.end - 1;
         for at in block.start..last {
@@ -1170,7 +1191,7 @@ impl<'g, 'a> FnGen<'g, 'a> {
                     }
                     Op::LogicStart(op, _) => {
                         self.spill_out(&before)?;
-                        let l = self.spill(before.len() - 1, Val::I32);
+                        let (l, _) = self.spill_slot(before.len() - 1, (Val::I32, false));
                         self.code.local_get(l);
                         if *op == BinOp::And {
                             self.code.i32_eqz();
@@ -1215,14 +1236,28 @@ impl<'g, 'a> FnGen<'g, 'a> {
         Ok(())
     }
 
-    fn types_after(&self, at: u32, before: &[Option<Val>]) -> Vec<Option<Val>> {
+    fn types_after(&self, at: u32, before: &[Carried]) -> Vec<Carried> {
         let ir = self.ir();
         let (pops, pushes) = ir.effect(at);
         let mut t = before[..before.len() - pops].to_vec();
         if pushes {
-            t.push(held(ir.ty(at)));
+            t.push(self.carried(at));
         }
         t
+    }
+
+    /// The slot instruction `at` pushes, as it crosses a block's end:
+    /// a value its taker wants nullable is two (LN-2310: a whole number
+    /// passed for a nullable parameter, then an `or` in a later
+    /// argument, which ends the block with both on the stack).
+    fn carried(&self, at: u32) -> Carried {
+        match self.wanted_form(at) {
+            Ok(Form::Pair(v)) => Some((v, true)),
+            Ok(Form::One) if nullable_val(self.ty(at)).is_some() => {
+                held(plain(self.ty(at))).map(|v| (v, false))
+            }
+            _ => held(self.ty(at)).map(|v| (v, false)),
+        }
     }
 
     /// L1320 for a value kept in memory that crosses from one block to
@@ -1235,7 +1270,7 @@ impl<'g, 'a> FnGen<'g, 'a> {
     }
 
     /// Store the stack into the carrying locals, top first.
-    fn spill_out(&mut self, types: &[Option<Val>]) -> G<()> {
+    fn spill_out(&mut self, types: &[Carried]) -> G<()> {
         for (d, &v) in types.iter().enumerate().rev() {
             let Some(v) = v else {
                 return Err(unsupported(
@@ -1243,7 +1278,10 @@ impl<'g, 'a> FnGen<'g, 'a> {
                     "a value kept in memory that a condition chooses",
                 ));
             };
-            let l = self.spill(d, v);
+            let (l, presence) = self.spill_slot(d, v);
+            if let Some(p) = presence {
+                self.code.local_set(p);
+            }
             self.code.local_set(l);
         }
         Ok(())
