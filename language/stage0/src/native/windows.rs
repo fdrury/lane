@@ -8,7 +8,7 @@
 
 use super::pe::Image;
 use super::runtime::{PATH_BUFFER, SCRATCH};
-use super::x86::{Alu, Asm, Cond, Mem, Reg, Symbol, Width};
+use super::x86::{Alu, Asm, Cond, Label, Mem, Reg, Symbol, Width};
 
 use Reg::*;
 use Width::*;
@@ -50,7 +50,7 @@ impl Kernel32 {
     /// a full disk, the program exits with status 1 and writes nothing,
     /// as `lane run` and a Linux executable do (LN-166, LN-361); a failed
     /// write to standard error is ignored: there is nowhere left to say so.
-    pub fn emit_write(&self, a: &mut Asm, stdout: Symbol) {
+    pub fn emit_write(&self, a: &mut Asm, stdout: Symbol, dump: Option<Label>) {
         let done = a.new_label();
         a.sub_rsp_imm32(0x38);
         a.store(W64, Mem::Base(Rsp, 0x30), Rcx); // the handle
@@ -62,6 +62,9 @@ impl Kernel32 {
         a.load(W64, Rcx, Mem::Base(Rsp, 0x30));
         a.alu_rm(Alu::Cmp, W64, Rcx, Mem::Symbol(stdout, 0));
         a.jcc(Cond::Ne, done);
+        if let Some(dump) = dump {
+            a.call(dump);
+        }
         a.mov_ri(W32, Rcx, 1);
         self.emit_exit(a);
         a.bind(done);

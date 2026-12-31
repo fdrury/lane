@@ -10,7 +10,7 @@
 
 use super::pe::Image;
 use super::runtime::{PATH_BUFFER, SCRATCH};
-use super::x86::{Alu, Asm, Cond, Mem, Reg, Symbol, Width};
+use super::x86::{Alu, Asm, Cond, Label, Mem, Reg, Symbol, Width};
 
 use Reg::*;
 use Width::*;
@@ -61,7 +61,7 @@ impl Linux {
     ///
     /// Like `WriteFile` under the Windows convention, it keeps rsi and rdi:
     /// `out` holds its source in rsi across a flush.
-    pub fn emit_write(&self, a: &mut Asm) {
+    pub fn emit_write(&self, a: &mut Asm, dump: Option<Label>) {
         let (top, done, failed) = (a.new_label(), a.new_label(), a.new_label());
         a.push(Rsi);
         a.push(Rdi);
@@ -83,6 +83,9 @@ impl Linux {
         a.bind(failed);
         a.cmp_ri(W64, Rdi, 1);
         a.jcc(Cond::Ne, done);
+        if let Some(dump) = dump {
+            a.call(dump);
+        }
         a.mov_ri(W32, Rcx, 1);
         self.emit_exit(a);
         a.bind(done);

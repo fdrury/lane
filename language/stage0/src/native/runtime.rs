@@ -417,10 +417,12 @@ impl Os {
     /// `write(rcx = handle, rdx = pointer, r8 = length)`. A failed write
     /// to standard output (`stdout` holds its handle on Windows; on Linux
     /// it is descriptor 1) exits with status 1 (LN-361).
-    fn emit_write(&self, a: &mut Asm, stdout: Symbol) {
+    /// `dump`: the coverage counters' routine (`CovHook`), called before
+    /// that exit.
+    fn emit_write(&self, a: &mut Asm, stdout: Symbol, dump: Option<Label>) {
         match self {
-            Os::Windows(k) => k.emit_write(a, stdout),
-            Os::Linux(l) => l.emit_write(a),
+            Os::Windows(k) => k.emit_write(a, stdout, dump),
+            Os::Linux(l) => l.emit_write(a, dump),
         }
     }
 
@@ -505,7 +507,7 @@ impl Runtime {
 
         // write(rcx = handle, rdx = pointer, r8 = length).
         a.bind(rt.write);
-        rt.os.emit_write(a, stdout);
+        rt.os.emit_write(a, stdout, rt.cov.map(|h| h.dump));
 
         // flush(): write the buffered standard output.
         let done = a.new_label();
