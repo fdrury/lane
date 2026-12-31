@@ -269,6 +269,12 @@ pub(super) struct Cover {
     /// The probes of the checks each instruction carries, and those that
     /// read the value it gives, by instruction.
     sites: HashMap<u32, Vec<u32>>,
+    /// Where each instruction's tree starts (`Attached::lo`).
+    lo: HashMap<u32, u32>,
+    /// Every inserted check's probe, by instruction.
+    site_probes: std::collections::BTreeSet<u32>,
+    /// Each inserted check's position and kind.
+    check_info: Vec<(Span, crate::taster::CheckKind)>,
     post: HashMap<u32, Vec<u32>>,
     /// The probes compiled into code.
     fired: HashSet<u32>,
@@ -293,7 +299,10 @@ impl Cover {
         let mut path = spec.counts_path.as_bytes().to_vec();
         path.push(0);
         let path = img.rdata(&path, 1);
-        let (sites, post) = attach(ir);
+        let Attached { lo, checks, post } = attach(ir);
+        let site_probes = (0..ir.code.len() as u32)
+            .filter(|&p| matches!(ir.code[p as usize], Op::CovSite(_)))
+            .collect();
         Ok(Cover {
             block,
             scratch,
@@ -304,7 +313,10 @@ impl Cover {
             layout,
             cond_base: model.cond_base.clone(),
             on_probes: model.on_probes.clone(),
-            sites,
+            lo,
+            sites: checks,
+            site_probes,
+            check_info: model.checks.iter().map(|c| (c.span, c.kind)).collect(),
             post,
             fired: HashSet::new(),
             records: Vec::new(),
@@ -329,7 +341,8 @@ impl Cover {
 /// the checks an instruction carries, and the ones that read the value an
 /// instruction gives, by instruction. The statement, entry and
 /// `on` probes are met by the walk over the instructions.
-fn attach(ir: &Ir) -> (HashMap<u32, Vec<u32>>, HashMap<u32, Vec<u32>>) {
+fn attach(ir: &Ir) -> Attached {
+    let mut lo: HashMap<u32, u32> = HashMap::new();
     let mut checks: HashMap<u32, Vec<u32>> = HashMap::new();
     let mut post: HashMap<u32, Vec<u32>> = HashMap::new();
     let mut ranges = vec![(ir.init_entry, ir.init_end)];
@@ -372,6 +385,14 @@ fn attach(ir: &Ir) -> (HashMap<u32, Vec<u32>>, HashMap<u32, Vec<u32>>) {
             let operands = stack.split_off(from);
             if let Some(&o) = operands.first() {
                 first_operand.insert(at, o);
+                lo.insert(at, lo.get(&o).copied().unwrap_or(o));
+            } else {
+                // With the probes just before it (its check's).
+                let mut first = at;
+                while first > start && ir.code[first as usize - 1].is_probe() {
+                    first -= 1;
+                }
+                lo.insert(at, first);
             }
             if pushes {
                 stack.push(at);
@@ -385,7 +406,16 @@ fn attach(ir: &Ir) -> (HashMap<u32, Vec<u32>>, HashMap<u32, Vec<u32>>) {
         .into_iter()
         .map(|(x, probes)| (peel(x, &first_operand), probes))
         .collect();
-    (checks, post)
+    Attached { lo, checks, post }
+}
+
+/// `attach`'s result.
+struct Attached {
+    /// Where each instruction's tree starts: its first operand's tree's
+    /// start, or for one with no operands, the probes just before it.
+    lo: HashMap<u32, u32>,
+    checks: HashMap<u32, Vec<u32>>,
+    post: HashMap<u32, Vec<u32>>,
 }
 
 impl Cg<'_> {
@@ -403,10 +433,36 @@ impl Cg<'_> {
     pub(super) fn cover_exit(&mut self, x: X, sc: Option<Sc>) {
         let Some(c) = &mut self.cover else { return };
         c.open.pop();
-        let mut probes = c.sites.get(&x).cloned().unwrap_or_default();
+        // The checks of the tree's instructions compiled in place, inside
+        // this one's template (a chain of `+`, a list's items), and its own.
+        let lo = c.lo.get(&x).copied().unwrap_or(x);
+        let mut probes: Vec<u32> = c
+            .site_probes
+            .range(lo..x)
+            .filter(|p| !c.fired.contains(p))
+            .copied()
+            .collect();
         if sc == Some(Sc::Bool) {
             probes.extend(c.post.get(&x).into_iter().flatten());
         }
+        for p in probes {
+            self.cover_probe(p);
+        }
+    }
+
+    /// Before the instruction being compiled jumps away (a `return`, an
+    /// arm's condition): the probes of the checks of its tree compiled so
+    /// far in place, which passed. Keeps every register and the stack.
+    pub(super) fn cover_flush(&mut self) {
+        let Some(c) = &self.cover else { return };
+        let Some(&x) = c.open.last() else { return };
+        let lo = c.lo.get(&x).copied().unwrap_or(x);
+        let probes: Vec<u32> = c
+            .site_probes
+            .range(lo..x)
+            .filter(|p| !c.fired.contains(p))
+            .copied()
+            .collect();
         for p in probes {
             self.cover_probe(p);
         }
@@ -438,23 +494,34 @@ impl Cg<'_> {
         Some((Mem::Symbol(c.block, at), Mem::Symbol(c.block, at + 8)))
     }
 
-    /// A failure record made: its code, and the check of the innermost
-    /// instruction being compiled, whose failure it reports if it carries
-    /// one, for reading the counts back.
-    pub(super) fn cover_record(&mut self, s: Symbol, code: &'static str) {
+    /// A failure record made, for reading the counts back: its code, and
+    /// the inserted check whose failure it reports. That is a check of the
+    /// tree of the innermost instruction being compiled: the one at the
+    /// record's position whose kind reports its code, or else the
+    /// instruction's own.
+    pub(super) fn cover_record(&mut self, s: Symbol, code: &'static str, span: Span) {
         let ir = self.ir;
-        if let Some(c) = &mut self.cover {
-            let site = c
-                .open
-                .last()
-                .and_then(|x| c.sites.get(x))
-                .and_then(|probes| probes.first())
-                .and_then(|&p| match ir.code[p as usize] {
-                    Op::CovSite(id) => Some(id),
-                    _ => None,
-                });
-            c.records.push((s, code, site));
-        }
+        let Some(c) = &mut self.cover else { return };
+        let Some(&x) = c.open.last() else {
+            c.records.push((s, code, None));
+            return;
+        };
+        let id_of = |p: u32| match ir.code[p as usize] {
+            Op::CovSite(id) => Some(id),
+            _ => None,
+        };
+        let lo = c.lo.get(&x).copied().unwrap_or(x);
+        let at = c
+            .site_probes
+            .range(lo..x)
+            .filter_map(|&p| id_of(p))
+            .find(|&id| {
+                let (at, kind) = c.check_info[id as usize];
+                at == span && kind.codes().contains(&code)
+            });
+        let own = || c.sites.get(&x)?.first().and_then(|&p| id_of(p));
+        let site = at.or_else(own);
+        c.records.push((s, code, site));
     }
 
     /// The code of probe `p`, once.

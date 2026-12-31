@@ -458,6 +458,8 @@ impl<'p> Cg<'p> {
     }
 
     pub(super) fn epilogue(&mut self) {
+        // The checks of a `return`'s value that passed (`cover.rs`).
+        self.cover_flush();
         if let Some((saved, state)) = self.f.recursion {
             // A recursive routine returns (R5, LN-065): one call of its
             // cycle fewer, and its caller's measure back (rax holds the
@@ -1417,6 +1419,8 @@ impl<'p> Cg<'p> {
         let r = self.cond(c, span);
         self.f.fuse = None;
         r?;
+        // The checks of the condition that passed, before it jumps.
+        self.cover_flush();
         if !std::mem::take(&mut self.f.fused) {
             self.a.test_rr(W32, Rax, Rax);
             self.a.jcc(if when { Cond::Ne } else { Cond::E }, l);

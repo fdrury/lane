@@ -2190,7 +2190,7 @@ impl<'p> Cg<'p> {
         }
         let s = self.img.rdata(&bytes, 1);
         self.records.insert(bytes, s);
-        self.cover_record(s, d.code);
+        self.cover_record(s, d.code, d.span);
         s
     }
 
