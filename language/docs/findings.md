@@ -89,8 +89,8 @@ sits in the section where it was registered, whatever its ID):
 | Declared commands, part 2 | 2140-2159 | 6 | 8 | 0 | 6 | 0 | 0 | 0 | 20 |
 | Decided features build, 2026-12-30 | 2200-2211 | 3 | 9 | 0 | 0 | 0 | 0 | 0 | 12 |
 | Thumb-2 target build | 2000-2008 | 4 | 5 | 0 | 0 | 0 | 0 | 0 | 9 |
-| Test and fuzz hygiene build, 2026-12-30 | 2300-2306 | 1 | 0 | 0 | 5 | 1 | 0 | 0 | 7 |
-| **Total** | | **370** | **141** | **107** | **557** | **10** | **1** | **6** | **1192** |
+| Test and fuzz hygiene build, 2026-12-30 | 2300-2307 | 2 | 0 | 0 | 5 | 1 | 0 | 0 | 8 |
+| **Total** | | **371** | **141** | **107** | **557** | **10** | **1** | **6** | **1193** |
 
 Duplicates: LN-626 is a duplicate of LN-960, LN-1319 of LN-470, LN-1581, LN-1839 and LN-1888 of LN-1693, and LN-1951 of LN-1944. The register's counts are
 re-run whenever entries change status in bulk; if the table and the entries
@@ -13870,7 +13870,7 @@ help from the program's names, or one that says "another reading" in
 words.
 
 #### LN-1693: The fuzzer writes programs the checker refuses, past seed 200
-- Status: fixed (6672f2a): the generator works out what the checker folds (literals, module constants, capacities, and local constants that fold themselves) with the engines' arithmetic, keeps a local constant only if its value folds within 64 bits with no zero divisor, gives a folded expression its one value as its interval, and bounds a quotient from the corners of its operands and `rem` and `mod` by the dividend where it is smaller than the divisor; a number written in a hole is a node of the tree, so the repair reaches an argument there (LN-2300). `LANE_FUZZ_SEEDS=2000 cargo test --release fuzz` passes with no exemptions: 0 rejected, every engine agreeing, 1,924 programs run natively on Windows and on Linux (12.2 says what the generator guarantees). Of the earlier causes: seeds 675 and 1398 (L0625) were local constants of capacities and constants the generator didn't know were folded; 892, 1589 and 1745 (L0724) were quotients whose intervals the generator over-widened, in holes the repair couldn't reach. LN-1839, LN-1888 and LN-1581 are duplicates of this entry
+- Status: fixed (6672f2a): the generator works out what the checker folds (literals, module constants, capacities, and local constants that fold themselves) with the engines' arithmetic, keeps a local constant only if its value folds within 64 bits with no zero divisor, gives a folded expression its one value as its interval, and bounds a quotient from the corners of its operands and `rem` and `mod` by the dividend where it is smaller than the divisor; a number written in a hole is a node of the tree, so the repair reaches an argument there (LN-2300). `LANE_FUZZ_SEEDS=2000 cargo test --release fuzz` passes with no exemptions: 0 rejected, every engine agreeing, 1,924 programs run natively on Windows and on Linux (12.2 says what the generator guarantees). Seeds 2000 to 6999 on the VM and the audit (`LANE_FUZZ_NATIVE=0`): none rejected, none disagreeing, but seed 6633, a valid program on which the checker overflows its stack (LN-2306). Of the earlier causes: seeds 675 and 1398 (L0625) were local constants of capacities and constants the generator didn't know were folded; 892, 1589 and 1745 (L0724) were quotients whose intervals the generator over-widened, in holes the repair couldn't reach. LN-1839, LN-1888 and LN-1581 are duplicates of this entry
 - Source: running `LANE_FUZZ_SEEDS=2000 cargo test --release fuzz` for LN-1655, 2026-12-25
 - Rules: L0625, L0724; the compiler-core tier of CONTRIBUTING.md
 
@@ -16440,3 +16440,17 @@ diagnostic or none, never a crash. Not from the generator: the
 program is valid, and its divisor may be 0 at run time (L1002). Left
 for the ranges and the prover, which another build is changing; the
 random programs meet it once in 5,000 seeds (6633).
+
+#### LN-2307: An LLDB session can stop at `run` in a loaded full test run
+- Status: open
+- Source: test and fuzz hygiene build, 2026-12-30 (the full suite after merging e625fe1, with a 2,000-seed fuzz run and the coreutils comparison running at once)
+- Rules: LN-2303
+
+`native::lldb_tests::lldb_runs_the_debugger_checks` failed once: the
+session for `fails.exe` (PDB) printed `(lldb) run` and nothing more
+until its backstop, 600 seconds since LN-2303 (120 before), ended it.
+Run alone on the same build it passes in 237 seconds; the full run
+before the merge passed too. Either LLDB hangs now and then when
+running a program that stops at a failed check, or its sessions run
+far slower under load than any bound would allow. Unknown which: to
+find out, keep the session's output on a timeout and rerun under load.
