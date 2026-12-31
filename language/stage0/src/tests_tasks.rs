@@ -867,6 +867,14 @@ procedure spin__count_i(old__count_i range 0 .. 1_000__count_i) range 0 .. 1_000
         text.contains("late (`busy`) reads `release_time()`"),
         "{text}"
     );
+    // The coupling report (F13, LN-2381): what each connection carries and
+    // its rates, and what releases each task and whom it may preempt.
+    assert!(
+        text.contains("rates (written / read)")
+            && text.contains("releases (control coupling), highest priority first")
+            && text.contains("the clock, every"),
+        "{text}"
+    );
     // A proven build refuses each (R115).
     let (_, diags) = timing(&l, true);
     assert!(diags.iter().all(|d| d.severity == Severity::Error));

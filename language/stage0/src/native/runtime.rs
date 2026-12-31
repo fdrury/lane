@@ -400,6 +400,20 @@ pub struct Runtime {
     /// The status the program exits with when it ends normally (0).
     pub(super) exit_status: Symbol,
     os: Os,
+    /// `lane taste --native` (`codegen/cover.rs`): the routine that writes
+    /// the coverage counters out, called before the process exits, and
+    /// the cell `fail` keeps its record's address in. `None` in every
+    /// other build, which is then the same code as without it.
+    cov: Option<CovHook>,
+}
+
+/// What the runtime calls for coverage (`Runtime::emit_covered`).
+#[derive(Clone, Copy)]
+pub struct CovHook {
+    /// `dump()`: write the counters out; keeps nothing.
+    pub dump: Label,
+    /// Where `fail` stores the address of its failure record.
+    pub record: Mem,
 }
 
 /// The operating system's part of the runtime.
@@ -412,10 +426,12 @@ impl Os {
     /// `write(rcx = handle, rdx = pointer, r8 = length)`. A failed write
     /// to standard output (`stdout` holds its handle on Windows; on Linux
     /// it is descriptor 1) exits with status 1 (LN-361).
-    fn emit_write(&self, a: &mut Asm, stdout: Symbol) {
+    /// `dump`: the coverage counters' routine (`CovHook`), called before
+    /// that exit.
+    fn emit_write(&self, a: &mut Asm, stdout: Symbol, dump: Option<Label>) {
         match self {
-            Os::Windows(k) => k.emit_write(a, stdout),
-            Os::Linux(l) => l.emit_write(a),
+            Os::Windows(k) => k.emit_write(a, stdout, dump),
+            Os::Linux(l) => l.emit_write(a, dump),
         }
     }
 
@@ -447,6 +463,30 @@ impl Runtime {
         img: &mut Image,
         target: Target,
         library: Option<&LibraryHooks>,
+    ) -> Runtime {
+        Runtime::emit_full(a, img, target, library, None)
+    }
+
+    /// `emit_with` for a program, with the coverage hook of `lane taste
+    /// --native` when one is given: `fail` keeps its record's address, and
+    /// `fail` and the end of the entry point call `dump` before the
+    /// process exits.
+    pub fn emit_covered(
+        a: &mut Asm,
+        img: &mut Image,
+        target: Target,
+        cov: Option<CovHook>,
+    ) -> Runtime {
+        Runtime::emit_full(a, img, target, None, cov)
+    }
+
+    /// `emit_with` and `emit_covered` together.
+    fn emit_full(
+        a: &mut Asm,
+        img: &mut Image,
+        target: Target,
+        library: Option<&LibraryHooks>,
+        cov: Option<CovHook>,
     ) -> Runtime {
         let hook = library.map(|l| l.exit);
         let os = match target {
@@ -500,11 +540,12 @@ impl Runtime {
             stderr,
             exit_status,
             os,
+            cov,
         };
 
         // write(rcx = handle, rdx = pointer, r8 = length).
         a.bind(rt.write);
-        rt.os.emit_write(a, stdout);
+        rt.os.emit_write(a, stdout, rt.cov.map(|h| h.dump));
 
         // flush(): write the buffered standard output.
         let done = a.new_label();
@@ -784,6 +825,9 @@ impl Runtime {
         );
         let (not_position, offset, signed) = (a.new_label(), a.new_label(), a.new_label());
         a.bind(rt.fail);
+        if let Some(h) = rt.cov {
+            a.store(W64, h.record, Rcx);
+        }
         if let Some(l) = library {
             a.store(W64, Mem::Symbol(l.record, 0), Rcx);
         }
@@ -881,6 +925,9 @@ impl Runtime {
         a.call(rt.write);
         a.jmp(top);
         a.bind(end);
+        if let Some(h) = rt.cov {
+            a.call(h.dump);
+        }
         a.mov_ri(W32, Rcx, i32::from(crate::diag::exit::CHECK_FAILED));
         rt.os.emit_exit(a);
 
@@ -1043,6 +1090,18 @@ impl Runtime {
         rt
     }
 
+    /// `dump()` for `lane taste --native` (`codegen/cover.rs`): write the
+    /// `size` bytes at `block` to the file named by the NUL-terminated
+    /// path at `path`, replacing it. Nothing is reported if it can't be
+    /// written: `lane taste` finds no counts and says so.
+    pub fn emit_cov_dump(&self, a: &mut Asm, label: Label, path: Symbol, block: Symbol, size: u32) {
+        a.bind(label);
+        match &self.os {
+            Os::Windows(k) => k.emit_cov_dump(a, path, block, size),
+            Os::Linux(l) => l.emit_cov_dump(a, path, block, size),
+        }
+    }
+
     /// Name every routine's entry for the listing (`listing.rs`).
     pub fn name_labels(&self, a: &mut Asm) {
         for (label, name) in [
@@ -1117,6 +1176,9 @@ impl Runtime {
             a.alu_rr(Alu::Add, W64, Rdx, Rax);
             a.load_u8(Rax, Mem::Base(Rdx, 0));
             a.store(W64, Mem::Symbol(self.exit_status, 0), Rax);
+        }
+        if let Some(h) = self.cov {
+            a.call(h.dump);
         }
         a.call(self.flush);
         a.load(W64, Rcx, Mem::Symbol(self.exit_status, 0));

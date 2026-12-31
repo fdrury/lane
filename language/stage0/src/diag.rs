@@ -3886,6 +3886,37 @@ pub const EXPLANATIONS: &[(&str, &str, &str)] = &[
       target `cycles_per__microseconds: 100,`.",
     ),
     (
+        "L1455",
+        "A decision too large for native coverage",
+        "`lane taste --native` (LN-2390) counts each decision's condition vectors in a table \
+      of `2 * 3^n` counters for its `n` conditions (each condition true, false, or not \
+      evaluated, and the outcome), so it takes decisions of at most 10 conditions, and \
+      counters of at most 256 MiB in all. The VM records vectors of any decision.\n\
+      Fix: measure the program on the VM, `lane taste` without `--native`, or split the \
+      decision into named flags of fewer conditions each.",
+    ),
+    (
+        "L1456",
+        "A native coverage run left no counts",
+        "`lane taste --native` (LN-2390) runs the program's executable, which writes its \
+      coverage counters to a file as it ends: at the end of the main procedure, with an \
+      exit status, or when a run-time check stops it. An executable stopped from outside \
+      (a debugger, Ctrl+C, a closed pipe that ends it while it writes) writes none, and so \
+      does one whose temporary folder can't be written.\n\
+      Fix: run it again, or measure it on the VM, `lane taste` without `--native`.",
+    ),
+    (
+        "L1457",
+        "Coverage the native build can't count",
+        "`lane taste --native` (LN-2390) compiles each of Taster's probes into counting code \
+      in the executable. A probe in code the native build compiles some other way would \
+      never count, and the report would show a gap the run didn't leave, so the run is \
+      refused before it starts. No program is known to do this; it is a check on the \
+      compiler, the native build's counterpart of the VM counting every probe.\n\
+      Fix: measure the program on the VM, `lane taste` without `--native` (VM and native \
+      runs merge), and report the program.",
+    ),
+    (
         "L1080",
         "More publications wait for their deadlines than Oven keeps (run time)",
         "Under logical execution time (LN-503) what a job publishes is seen at its deadline, so \

@@ -14,6 +14,8 @@ pub(crate) mod agree;
 pub mod certify;
 pub mod codegen;
 #[cfg(all(test, windows))]
+mod cover_tests;
+#[cfg(all(test, windows))]
 mod differential;
 pub mod disasm;
 pub mod dwarf;

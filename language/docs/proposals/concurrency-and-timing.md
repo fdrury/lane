@@ -16,7 +16,8 @@ the choice `task_part` (LN-1301); WCET is computed on the IR for
 one abstract core whose speed and costs a `target` block gives
 (`cycles_per__microseconds: 100,`, `cost_div: 40,`, LN-1306), and `lane
 timing` prints the report of section 4.3 with the coupling of 5.3 in it
-(LN-1311). Still to build: coverage of coupling (5.3), the kernel and
+(LN-1311); Taster counts the coverage of that coupling over test
+programs (LN-2380). Still to build: the kernel and
 its budget timer (7.1), time tables (LN-505), and multicore (3.9). It answers LN-072, where the owner said "get
 started on this". The decisions it asks for are at the end, and each one
 has an entry in the [findings register](../findings.md) (LN-500 to
@@ -1084,11 +1085,20 @@ Between tasks:
   releases an event task, an interrupt) and the priority order (who can
   preempt whom). Both are fixed in the bakery and printed by
   `lane timing`;
-- **coverage of coupling.** Taster can count, over the integration
-  tests, that each connection was written and then read, each release
-  kind happened, and each `FULL__SEND_RESULT` and `null` branch ran.
-  The VM runs a system in logical time (section 7.2), so those tests
-  give the same result every run.
+- **coverage of coupling (built, LN-2380).** `lane taste` on a test
+  program runs its scenario and counts, over the runs, that each
+  connection was written and then read by each of its readers (a read
+  of a value written since the start, not the starting value), each
+  task was released (periodic, by a channel's item, by an interrupt, by
+  a fault), each channel was sent to with room and when full (LN-504
+  made `send` give no outcome, so the two results are the channel's),
+  and each `received` gave `null`. A zero is a gap, marked as an MC/DC
+  gap is; the counts merge through `.taste` files. The VM runs a system
+  in logical time (section 7.2), so those tests give the same result
+  every run. The table `lane timing` prints gives each connection's
+  item type and range, its writers and readers (a link's ends
+  included), when a reader sees it, and the rates; a second table gives
+  what releases each task and the tasks it may preempt (LN-2381).
 
 The architecture is in one place (the bakery) and the code is checked
 against it when compiling, which is the review item of DO-178C 6.3.4.b.

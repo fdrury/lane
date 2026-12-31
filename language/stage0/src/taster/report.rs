@@ -510,6 +510,7 @@ impl<'a> Analysis<'a> {
              shown to change its decision on its own (masking, with `and`/`or` stopping\n\
              early), and every member of each `on` (D5).\n",
         );
+        out.push_str(&self.text_coupling());
         // Inserted checks, for information.
         let mut kinds: Vec<(CheckKind, u64, u64, u64)> = Vec::new();
         for (s, c) in self.model.checks.iter().zip(&self.hits.checks) {
@@ -554,6 +555,47 @@ impl<'a> Analysis<'a> {
         out
     }
 
+    /// A test program's coupling between tasks (LN-2380): each item with
+    /// its count, a gap marked `!!` as an MC/DC gap is, and the total.
+    fn text_coupling(&self) -> String {
+        let items = &self.model.coupling;
+        if items.is_empty() {
+            return String::new();
+        }
+        let mut out = String::from(
+            "\nCoupling between tasks (concurrency proposal 5.3): each connection written\n\
+             and then read by each reader, each task released, each channel sent with room\n\
+             and when full, and `received` giving `null`\n",
+        );
+        let width = items.iter().map(|i| i.what.len()).max().unwrap_or(0);
+        let mut covered = 0;
+        for (item, &c) in items.iter().zip(&self.hits.coupling) {
+            let mark = if c > 0 {
+                covered += 1;
+                "  "
+            } else {
+                "!!"
+            };
+            let count = if c > 0 {
+                c.to_string()
+            } else {
+                "NOT SEEN".to_string()
+            };
+            out.push_str(&format!("{mark} {:<width$}  {count}\n", item.what));
+        }
+        let t = Tally {
+            covered,
+            total: items.len() as u64,
+        };
+        out.push_str(&format!(
+            "  coupling: {}/{} {}\n",
+            t.covered,
+            t.total,
+            t.percent()
+        ));
+        out
+    }
+
     // ---------------------------------------------------------------- JSON
 
     pub fn json(&self, program: &str) -> String {
@@ -583,6 +625,26 @@ impl<'a> Analysis<'a> {
             )
         };
         j.push_str(&format!("\"summary\":{{{}}},", totals(&total)));
+        if !m.coupling.is_empty() {
+            let items: Vec<String> = m
+                .coupling
+                .iter()
+                .zip(&self.hits.coupling)
+                .map(|(i, c)| {
+                    format!(
+                        "{{\"key\":{},\"what\":{},\"count\":{c}}}",
+                        quote(&i.key),
+                        quote(&i.what)
+                    )
+                })
+                .collect();
+            let covered = self.hits.coupling.iter().filter(|&&c| c > 0).count();
+            j.push_str(&format!(
+                "\"coupling\":{{\"covered\":{covered},\"total\":{},\"items\":[{}]}},",
+                items.len(),
+                items.join(",")
+            ));
+        }
         j.push_str("\"files\":[");
         let files: Vec<String> = per
             .iter()

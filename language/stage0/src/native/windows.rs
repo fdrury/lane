@@ -55,7 +55,7 @@ impl Kernel32 {
     /// a full disk, the program exits with status 1 and writes nothing,
     /// as `lane run` and a Linux executable do (LN-166, LN-361); a failed
     /// write to standard error is ignored: there is nowhere left to say so.
-    pub fn emit_write(&self, a: &mut Asm, stdout: Symbol) {
+    pub fn emit_write(&self, a: &mut Asm, stdout: Symbol, dump: Option<Label>) {
         let done = a.new_label();
         a.sub_rsp_imm32(0x38);
         a.store(W64, Mem::Base(Rsp, 0x30), Rcx); // the handle
@@ -67,10 +67,46 @@ impl Kernel32 {
         a.load(W64, Rcx, Mem::Base(Rsp, 0x30));
         a.alu_rm(Alu::Cmp, W64, Rcx, Mem::Symbol(stdout, 0));
         a.jcc(Cond::Ne, done);
+        if let Some(dump) = dump {
+            a.call(dump);
+        }
         a.mov_ri(W32, Rcx, 1);
         self.emit_exit(a);
         a.bind(done);
         a.add_rsp_imm32(0x38);
+        a.ret();
+    }
+
+    /// `dump()` for `lane taste --native` (`Runtime::emit_cov_dump`):
+    /// `CreateFileA(path, GENERIC_WRITE, 0, NULL, CREATE_ALWAYS,
+    /// FILE_ATTRIBUTE_NORMAL, NULL)`, one `WriteFile` of the block, and
+    /// `CloseHandle`. Called with rsp 8 past a multiple of 16.
+    pub fn emit_cov_dump(&self, a: &mut Asm, path: Symbol, block: Symbol, size: u32) {
+        let done = a.new_label();
+        a.push(Rbx);
+        a.sub_rsp_imm32(0x40);
+        a.lea(Rcx, Mem::Symbol(path, 0));
+        a.mov_ri(W32, Rdx, 0x4000_0000);
+        a.alu_rr(Alu::Xor, W32, R8, R8);
+        a.alu_rr(Alu::Xor, W32, R9, R9);
+        a.store_imm(W64, Mem::Base(Rsp, 0x20), 2);
+        a.store_imm(W64, Mem::Base(Rsp, 0x28), 0x80);
+        a.store_imm(W64, Mem::Base(Rsp, 0x30), 0);
+        a.call_mem(Mem::Symbol(self.create_file, 0));
+        a.cmp_ri(W64, Rax, -1);
+        a.jcc(Cond::E, done);
+        a.mov_rr(W64, Rbx, Rax);
+        a.mov_rr(W64, Rcx, Rax);
+        a.lea(Rdx, Mem::Symbol(block, 0));
+        a.mov_ri(W32, R8, size as i32);
+        a.lea(R9, Mem::Base(Rsp, 0x38));
+        a.store_imm(W64, Mem::Base(Rsp, 0x20), 0);
+        a.call_mem(Mem::Symbol(self.write_file, 0));
+        a.mov_rr(W64, Rcx, Rbx);
+        a.call_mem(Mem::Symbol(self.close_handle, 0));
+        a.bind(done);
+        a.add_rsp_imm32(0x40);
+        a.pop(Rbx);
         a.ret();
     }
 

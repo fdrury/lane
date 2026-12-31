@@ -921,7 +921,7 @@ DO-330.
 | prover, used to reduce testing | robustness tests | no | 2 | TQL-4 | only if a project claims it |
 | Taster | structural coverage analysis (6.4.4.2) | no | 3 | TQL-5 | qualify |
 | trace reports (F04) | trace analysis (6.3.4.e, 6.4.4.1) | no | 3 | TQL-5 | qualify |
-| coupling report (F13) | coupling analysis (6.4.4.2.c) | no | 3 | TQL-5 | qualify |
+| coupling report (F13): `lane timing`'s connections and releases tables, and Taster's coupling coverage (LN-2380, LN-2381) | coupling analysis (6.4.4.2.c) | no | 3 | TQL-5 | qualify |
 | stack and memory report (F08) | stack and memory analysis (6.3.4.f) | no, unless a target test confirms it | 3 | TQL-5 | qualify, or confirm on target |
 | test harness (F11) | running tests and judging pass or fail | no | 3 | TQL-5 | qualify |
 | formatter (R11) | nothing; it writes source that is then reviewed | yes | — | none | — |
@@ -1042,7 +1042,9 @@ download" (notes 13.8).
 ## 7. Taster in stage 0 (`lane taste`)
 
 Status: **built** (2026-11-20), on the VM, measuring the shared Lane IR
-(LN-322). It follows
+(LN-322); on the native x86-64 executable with `--native` (LN-2390),
+object-code branches with `--object` (LN-2392), and the coupling between
+a test program's tasks (LN-2380, 7.8), since 2026-12-31. It follows
 D1 (masking MC/DC with early stopping), D4, D5 for `on`, and D6. It
 counts `==` and `!=` between flags as Boolean operators, as the
 compiler accepts them today (D2 decided to refuse them and to accept
@@ -1053,8 +1055,9 @@ and Taster is part of the one `lane` binary for now.
 ### 7.1 Use
 
 ```
-lane taste day01.lane --main solve [--report text|json|none] [--output report.txt]
-           [--save run1.taste] [--load earlier.taste]... [--gaps] [--checks]
+lane taste day01.lane --main solve [--native [--object]] [--report text|json|none]
+           [--output report.txt] [--save run1.taste] [--load earlier.taste]... [--gaps] [--checks]
+lane taste brake_test.lane --main scenario         (a test program: coupling too, 7.8)
 lane taste day01.lane --load run1.taste --load run2.taste      (report only)
 lane taste merge run1.taste run2.taste [--save all.taste]
 ```
@@ -1101,7 +1104,7 @@ and the encoder's and layout's output are not measured, and neither is
 anything that could make the executable differ from the IR (an encoder
 or a template bug). The differential tests (the same programs run as
 executables against the VM) and the listing check (4.4) still carry
-that link; measuring the executable itself (1.9) remains the target.
+that link, and `--native` (7.9) now measures the executable itself.
 
 ### 7.3 What it counts
 
@@ -1200,13 +1203,14 @@ didn't run.
 
 ### 7.7 Limits
 
-- **The IR, not the executable.** (LN-159) Coverage is of the shared IR
-  as the VM runs it: the instructions native code compiles (7.2), not
-  the flight executable's machine code. Measuring the native executable
-  through the listing (1.9, 4.3), and object-code coverage of class G and
-  R code (4.2), come later; until then this is development evidence, and
-  the differential tests (VM against native) are what connect it to the
-  executable.
+- **The executable, but a counting build of it.** (LN-159) Without
+  `--native`, coverage is of the shared IR as the VM runs it. With it,
+  coverage is measured on an x86-64 executable with counters compiled
+  in (7.9): the same templates as `lane build`, plus the probes' code,
+  so `--object` measures the counting build's jumps, not the plain
+  build's (LN-2392). Programs with tasks run natively only under Oven,
+  which has no counters yet, so their coverage is the VM's (LN-2385).
+  A decision of more than 10 conditions is refused natively (L1455).
 - No requirement IDs yet (LN-160) (F04), so it can't refuse a test without one
   (1.9); the harness (F11) will name the runs.
 - Choice-indexed tables (R102, D5 "each member read") are not counted,
@@ -1215,3 +1219,63 @@ didn't run.
   types (LN-161).
 - Not qualified (section 5: TQL-5 when relied on); D9 would move it to
   the separate qualified executable (LN-151).
+
+### 7.8 Coupling between tasks
+
+A test program (design notes 12.2) drives a program with tasks in
+logical time. `lane taste` runs its scenario exactly as `lane run`
+does and, besides the source coverage of every step and the scenario,
+counts the coupling items of the system, named from the bakery's
+wiring (`taster/coupling.rs`, LN-2380):
+
+| Item | Counted when |
+|---|---|
+| a shared value written | a write becomes visible (at the writer's deadline, or at once from outside) |
+| a shared value read by each reader after a write | a job of that reader reads it with `latest` and the value was written since the start |
+| a channel sent an item | `send`, or the runtime's fault, put an item on it |
+| a channel sent with room, and sent when full | the send fit, or dropped the oldest item (LN-504) |
+| a channel's item received by its receiver | `received` gave an item, or the item released the event task |
+| `received` gave `null` | for a receiver that calls `received` (an event task never sees `null`) |
+| a task released | each job, whatever releases it |
+
+The text report lists every item with its count, marks a zero `!!` and
+`NOT SEEN` as an MC/DC gap is, and gives the total; the JSON report has
+a `coupling` object; a `.taste` file has a `coupling` line per item,
+named rather than placed (7.6), so a run of another bakery's wiring is
+refused. What is not counted yet: a value crossing a link to another
+program (LN-2386), and which of several senders sent the item a
+receiver took (LN-2382).
+
+How others do it: VectorCAST and LDRA measure coupling between units as
+coverage of the calls between them; Rapita's RVS traces, on the target,
+which task read which variable after which write. Lane's coupling is
+fixed in the bakery and its runs are in logical time, so the items are
+named before the run and every run counts the same.
+
+### 7.9 Native and object-code coverage
+
+`lane taste --native` builds the program for this machine with each
+probe compiled into counting code, runs it with lane's own streams
+(output, errors and exit status are `lane run`'s), and reads its counts
+back as one run (LN-2390). The executable writes them at every way it
+can end: its end, an exit status, a failed check, a failed write. A
+decision's MC/DC vectors go into a fixed table of 2 x 3^n slots for n
+conditions, with no hashing, so each probe costs the same every time;
+more than 10 conditions is refused with L1455. A check compiled inside
+its parent's code is counted with it, and a run stopped partway counts
+those that already passed (LN-2391). The `.taste` format is the same, so
+VM and native runs merge either way, and a test compares the two count
+for count on every Advent of Code example.
+
+`--object` also counts both ways of every conditional jump in the
+executable and traces each, through the listing's tags (4.3), to a
+source line, an inserted check, or a runtime routine. It reports the
+jumps a source decision accounts for apart from those none does (the
+inserted checks' failure jumps, the overflow and division paths, the
+runtime routines), each with how often it went each way: the object-code
+analysis 6.4.4.2.b asks for, as evidence on what the compiler added.
+How others do it: gcov and llvm-cov have the compiler add counters to
+source regions and VectorCAST rewrites the source, which is what the
+probes do on Lane's IR; LDRA and RapiCover measure object code or
+traces of it, which is what `--object` does, kept apart from source
+coverage. It measures the counting build (LN-2392).
