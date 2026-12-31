@@ -213,6 +213,10 @@ pub struct Gen<'a> {
     show: Option<super::show::Show>,
     /// The N of the delta 1/N of a stop's fixed-point value (`Seg::Fixed`).
     pub fixed_den: u64,
+    /// Every failure path left in the program's code, by its code and
+    /// position, as the native listing traces them: what a proven build
+    /// lists (`--checks none`, LN-2403).
+    pub trace: crate::native::listing::Trace,
     /// The 128-bit routines, once needed (`wide.rs`).
     pub wide: Option<super::wide::WideRt>,
     /// `floats::fixed_to_float`'s routines, binary64 then binary32.
@@ -277,6 +281,7 @@ impl<'a> Gen<'a> {
             cycles: HashMap::new(),
             show: None,
             fixed_den: 0,
+            trace: Default::default(),
             wide: None,
             fixed_float: [None; 2],
             to_fixed: None,
@@ -404,7 +409,11 @@ impl<'a> Gen<'a> {
     }
 
     /// Compile the program from its main procedure: the module's bytes.
-    pub fn program(mut self, entry: usize, exit_codes: Option<Vec<u8>>) -> G<Vec<u8>> {
+    pub fn program(
+        mut self,
+        entry: usize,
+        exit_codes: Option<Vec<u8>>,
+    ) -> G<(Vec<u8>, super::stack::Bound, crate::native::listing::Trace)> {
         let ir = self.ir;
         // The routines reached from the main procedure and the
         // module-level values' code, each compiled once.
@@ -492,14 +501,33 @@ impl<'a> Gen<'a> {
         let start = self.m.declare(&[], &[], "_start");
         // Module-level values first, then each routine.
         let body = FnGen::compile(&mut self, None, ir.init_entry, ir.init_end)?;
+        let init_values = body.0.len() as u64;
         self.m.define(init, body.0, body.1);
+        // Each routine's values (parameters and locals), for the stack's
+        // bound (LN-2034).
+        let mut values = vec![None; ir.funcs.len()];
         for (k, info) in ir.funcs.iter().enumerate() {
             let Some(index) = self.funcs[k] else {
                 continue;
             };
             let (locals, code) = FnGen::compile(&mut self, Some(k), info.entry, info.end)?;
+            values[k] = Some((self.m.signature(index).0.len() + locals.len()) as u64);
             self.m.define(index, locals, code);
         }
+        let mut roots = vec![entry];
+        for at in ir.init_entry..ir.init_end {
+            if let Op::Call(f, ..) = ir.code[at as usize] {
+                roots.push(f as usize);
+            }
+        }
+        // `_start` and the module-level values' code sit under the main
+        // procedure, and under the routines that code calls.
+        let mut stack = super::stack::bound(ir, &values, &roots)
+            .ok_or_else(|| unsupported(ir.funcs[entry].span, "recursion outside a stated cycle"))?;
+        stack.bytes += super::stack::frame(1) + super::stack::frame(init_values);
+        self.m
+            .custom
+            .push(("lane.stack".into(), super::stack::section(stack)));
         // `_start`: the module-level values, the main procedure, then exit
         // with its status's code (R122), or 0.
         let mut c = Code::default();
@@ -561,7 +589,8 @@ impl<'a> Gen<'a> {
                 .data(STATIC_BASE + start as u32, image[start..end].to_vec());
             k = end;
         }
-        Ok(self.m.finish())
+        let trace = std::mem::take(&mut self.trace);
+        Ok((self.m.finish(), stack, trace))
     }
 }
 
@@ -1293,6 +1322,7 @@ impl<'g, 'a> FnGen<'g, 'a> {
 
     /// Flush standard output, write the message, exit 70.
     pub(super) fn stop(&mut self, d: &Diagnostic, values: &[u32]) {
+        self.g.trace.stubs.push((0, d.code, d.span));
         let segs = self.g.message(d, values);
         let rt_flush = self.g.rt.flush;
         self.code.call(rt_flush);

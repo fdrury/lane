@@ -1373,6 +1373,11 @@ fn command() -> ExitCode {
                 }
                 k += 2;
             }
+            // `--target wasi-wasm32`, or a bakery block whose `system` is:
+            // the module, run under a WASI engine (LN-2031).
+            if let Some(t) = target.as_deref().filter(|t| wasm::is_target(file, t)) {
+                return wasm::run::run_command(file, entry.as_deref(), t, arguments);
+            }
             let source = match std::fs::read_to_string(file) {
                 Ok(s) => s,
                 Err(e) => {
