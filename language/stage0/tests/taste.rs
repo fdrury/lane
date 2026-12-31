@@ -529,3 +529,77 @@ procedure main(void) {
     // The loop ran, and the run stopped inside it.
     assert!(report.contains("#####"), "{report}");
 }
+
+/// `lane taste --native` (LN-2390) on every AoC day's `example` (those
+/// that use the MD5 module aside, too slow on the VM): the same output,
+/// errors and exit code as on the VM, and the same counts, byte for byte
+/// in the `.taste` file.
+#[cfg(all(target_arch = "x86_64", any(windows, target_os = "linux")))]
+#[test]
+fn native_taste_counts_every_aoc_example_as_the_vm() {
+    let Some(root) = test_projects::project_dir("advent-of-code") else {
+        return;
+    };
+    let saves = Folder::new("aoc-native");
+    let mut jobs: Vec<(PathBuf, String)> = Vec::new();
+    for year in ["2015", "2016"] {
+        let mut days: Vec<PathBuf> = std::fs::read_dir(root.join(year))
+            .unwrap()
+            .map(|e| e.unwrap().path())
+            .filter(|p| {
+                let name = p.file_name().unwrap().to_string_lossy();
+                name.starts_with("day") && name.ends_with(".lane") && {
+                    let source = std::fs::read_to_string(p).unwrap();
+                    !source.contains("use local common::md5")
+                        && source.contains("procedure example(void)")
+                }
+            })
+            .collect();
+        days.sort();
+        jobs.extend(days.into_iter().map(|d| (d, year.to_string())));
+    }
+    assert!(jobs.len() >= 30, "found only {} days", jobs.len());
+    let failures = std::sync::Mutex::new(Vec::new());
+    let next = std::sync::atomic::AtomicUsize::new(0);
+    std::thread::scope(|s| {
+        for _ in 0..6 {
+            s.spawn(|| loop {
+                let k = next.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                let Some((day, year)) = jobs.get(k) else {
+                    break;
+                };
+                let dir = day.parent().unwrap();
+                let file = day.file_name().unwrap().to_str().unwrap();
+                let name = format!("{year}-{file}");
+                let save = |engine: &str| saves.0.join(format!("{name}.{engine}.taste"));
+                let (vm_save, native_save) = (save("vm"), save("native"));
+                let args = |path: &Path| {
+                    [
+                        "taste",
+                        file,
+                        "--main",
+                        "example",
+                        "--report",
+                        "none",
+                        "--save",
+                        path.to_str().unwrap(),
+                    ]
+                    .map(str::to_string)
+                };
+                let vm = lane(dir, &args(&vm_save).each_ref().map(String::as_str));
+                let mut native_args = args(&native_save).to_vec();
+                native_args.push("--native".into());
+                let native_args: Vec<&str> = native_args.iter().map(String::as_str).collect();
+                let native = lane(dir, &native_args);
+                let mut f = failures.lock().unwrap();
+                if vm != native {
+                    f.push(format!("{name}: VM {vm:?}\nnative {native:?}"));
+                } else if std::fs::read(&vm_save).ok() != std::fs::read(&native_save).ok() {
+                    f.push(format!("{name}: the .taste files differ"));
+                }
+            });
+        }
+    });
+    let failures = failures.into_inner().unwrap();
+    assert!(failures.is_empty(), "{}", failures.join("\n\n"));
+}
