@@ -755,12 +755,15 @@ impl<'p> Cg<'p> {
                 // parameters, which the caller makes (`cover.rs`).
                 self.cover_between(at);
                 if !matches!(self.op(at), Op::Check(_)) {
-                    self.cover_pre(at);
+                    self.cover_enter(at);
+                    self.cover_exit(at, None);
                 }
             }
             if let Op::Check(_) = self.op(at) {
                 self.reach(at);
+                self.cover_enter(at);
                 let r = self.contract(at);
+                self.cover_exit(at, None);
                 if let Some(d) = trapped(r)? {
                     self.emit_trap(&d);
                     ended = true;
@@ -1034,7 +1037,6 @@ impl<'p> Cg<'p> {
             unreachable!("a check")
         };
         let failure = &self.ir.failures[*id as usize];
-        self.cover_pre(check);
         let old = self.tag(What::Source, span);
         let c = self.arg(check, 0);
         self.cond(c, span)?;
@@ -1113,8 +1115,9 @@ impl<'p> Cg<'p> {
             }
             if self.is_root(at) {
                 self.reach(at);
-                self.cover_pre(at);
+                self.cover_enter(at);
                 let r = self.root(at);
+                self.cover_exit(at, None);
                 match r {
                     // An arm's condition that always stops: the later arms
                     // are never reached.

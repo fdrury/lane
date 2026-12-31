@@ -711,7 +711,16 @@ impl<'p> Cg<'p> {
 
     /// A collection: a variable, or a call's result (in a temporary).
     pub(super) fn coll(&mut self, e: X) -> CR<CollRef> {
-        self.cover_pre(e);
+        if self.cover.is_none() {
+            return self.coll_node(e);
+        }
+        self.cover_enter(e);
+        let r = self.coll_node(e);
+        self.cover_exit(e, None);
+        r
+    }
+
+    fn coll_node(&mut self, e: X) -> CR<CollRef> {
         let span = self.sp(e);
         let not = || unsupported(span, "a collection is needed here");
         if let Op::MethodAt(..) | Op::MethodTop(..) = self.op(e) {

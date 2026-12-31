@@ -21,20 +21,30 @@
 //!   place, and a condition is not fused into a compare and jump, so its
 //!   value is always in rax once;
 //! - a for-each's probe counts its test's two ways (`each_test`);
-//! - an inserted check's probe runs as the tree of the instruction that
-//!   carries the check starts (`expr`, `arr`, `obj`, `coll`, a root).
+//! - an inserted check's probe counts once the code of the instruction
+//!   that carries the check is done (`expr`, `arr`, `obj`, `coll`, a
+//!   root): the check passed. A check that fails is counted from the
+//!   failure record `fail` is given: each record is made while one
+//!   instruction's tree is compiled, the innermost, so the record names
+//!   the check that failed. The VM counts the check before it runs, so
+//!   both count a check whose operands stopped the program as not run,
+//!   and a check that failed as run and failed (as `Hits::stopped`: if
+//!   the error is one its kind reports). A failure no check's record
+//!   names is charged, as on the VM, to the last check that ran, if the
+//!   error is one of its kind's.
 //!
 //! The counters: one word per statement, entry, branch-point outcome and
-//! inserted check (executed); the last inserted check executed (its
-//! number plus 1); the failure record `fail` was given (0 if the program
-//! didn't stop); and per decision a dense table of `2 * 3^n` pairs of words, one
-//! per vector: each condition's value (0 not evaluated, 1 false, 2 true,
-//! as `mcdc`) is kept in a byte while the decision is evaluated, and the
-//! decision's probe adds `outcome + 2 * sum(value_k * 3^k)` as the index
-//! of the vector to count, and clears the bytes; each vector's first
-//! sight is numbered too, so the vectors read back in the order the VM
-//! saw them. No hashing, and a fixed number of instructions per probe. A decision of more than
-//! `MAX_CONDITIONS` conditions is refused (L1455): measure it on the VM.
+//! inserted check (run and passed); the last inserted check that passed
+//! (its number plus 1); the failure record `fail` was given (0 if the
+//! program didn't stop); and per decision a dense table of `2 * 3^n`
+//! pairs of words, one per vector: each condition's value (0 not
+//! evaluated, 1 false, 2 true, as `mcdc`) is kept in a byte while the
+//! decision is evaluated, and the decision's probe adds `outcome + 2 *
+//! sum(value_k * 3^k)` as the index of the vector to count, and clears
+//! the bytes; each vector's first sight is numbered too, so the vectors
+//! read back in the order the VM saw them. No hashing, and a fixed number
+//! of instructions per probe. A decision of more than `MAX_CONDITIONS`
+//! conditions is refused (L1455): measure it on the VM.
 
 use std::collections::{HashMap, HashSet};
 
@@ -84,8 +94,9 @@ pub struct Layout {
     checks: u32,
     tables: Vec<u32>,
     conds: Vec<u32>,
-    /// Each failure record, by its offset from the anchor, with its code.
-    records: Vec<(i64, &'static str)>,
+    /// Each failure record, by its offset from the anchor, with its code
+    /// and the inserted check whose failure it reports, if one does.
+    records: Vec<(i64, &'static str, Option<u32>)>,
     /// The probes of the routines compiled that no code counts (an
     /// instruction after one that always stops, never run): their
     /// instructions in the IR.
@@ -214,22 +225,31 @@ impl Layout {
             hits.vectors[d] = seen.into_iter().map(|(_, k, c)| (k, c)).collect();
         }
         let record = word(W_RECORD as u32);
-        let stopped = (record != 0).then(|| {
+        let found = (record != 0).then(|| {
             let offset = record.wrapping_sub(word(W_ANCHOR as u32)) as i64;
             self.records
                 .iter()
-                .find(|(o, _)| *o == offset)
-                .map(|(_, code)| *code)
+                .find(|(o, ..)| *o == offset)
+                .map(|&(_, code, site)| (code, site))
         });
-        // As `Hits::stopped`: the check that ran last failed, if the error
-        // is one of its kind's.
-        let last = word(W_LAST as u32);
-        if let (Some(Some(code)), Some(id)) = (stopped, last.checked_sub(1)) {
-            let id = id as usize;
-            if model.checks[id].kind.codes().contains(&code) {
-                hits.checks[id][1] += 1;
+        // As `Hits::stopped`: the check that ran last (the one that
+        // failed, run but not counted as passed, or else the last that
+        // passed) failed, if the error is one of its kind's.
+        if let Some(Some((code, site))) = found {
+            let last = match site {
+                Some(id) => {
+                    hits.checks[id as usize][0] += 1;
+                    Some(id as usize)
+                }
+                None => word(W_LAST as u32).checked_sub(1).map(|id| id as usize),
+            };
+            if let Some(id) = last {
+                if model.checks[id].kind.codes().contains(&code) {
+                    hits.checks[id][1] += 1;
+                }
             }
         }
+        let stopped = found.map(|f| f.map(|(code, _)| code));
         Ok(NativeRun { hits, stopped })
     }
 }
@@ -246,13 +266,15 @@ pub(super) struct Cover {
     layout: Layout,
     cond_base: Vec<u32>,
     on_probes: Vec<(u32, u32)>,
-    /// The probes that run as each instruction's tree starts, and those
-    /// that read the value it gives, by instruction.
-    pre: HashMap<u32, Vec<u32>>,
+    /// The probes of the checks each instruction carries, and those that
+    /// read the value it gives, by instruction.
+    sites: HashMap<u32, Vec<u32>>,
     post: HashMap<u32, Vec<u32>>,
     /// The probes compiled into code.
     fired: HashSet<u32>,
-    records: Vec<(Symbol, &'static str)>,
+    records: Vec<(Symbol, &'static str, Option<u32>)>,
+    /// The instructions whose trees are being compiled, innermost last.
+    open: Vec<u32>,
 }
 
 impl Cover {
@@ -271,7 +293,7 @@ impl Cover {
         let mut path = spec.counts_path.as_bytes().to_vec();
         path.push(0);
         let path = img.rdata(&path, 1);
-        let (pre, post) = attach(ir);
+        let (sites, post) = attach(ir);
         Ok(Cover {
             block,
             scratch,
@@ -282,10 +304,11 @@ impl Cover {
             layout,
             cond_base: model.cond_base.clone(),
             on_probes: model.on_probes.clone(),
-            pre,
+            sites,
             post,
             fired: HashSet::new(),
             records: Vec::new(),
+            open: Vec::new(),
         })
     }
 
@@ -302,12 +325,12 @@ impl Cover {
     }
 }
 
-/// Where each probe's code goes (see the top of this file): the probes
-/// that run as an instruction's tree starts, and the ones that read the
-/// value an instruction gives, by instruction. The statement, entry and
+/// Where each probe's code goes (see the top of this file): the probes of
+/// the checks an instruction carries, and the ones that read the value an
+/// instruction gives, by instruction. The statement, entry and
 /// `on` probes are met by the walk over the instructions.
 fn attach(ir: &Ir) -> (HashMap<u32, Vec<u32>>, HashMap<u32, Vec<u32>>) {
-    let mut pre: HashMap<u32, Vec<u32>> = HashMap::new();
+    let mut checks: HashMap<u32, Vec<u32>> = HashMap::new();
     let mut post: HashMap<u32, Vec<u32>> = HashMap::new();
     let mut ranges = vec![(ir.init_entry, ir.init_end)];
     ranges.extend(ir.funcs.iter().map(|f| (f.entry, f.end)));
@@ -356,37 +379,36 @@ fn attach(ir: &Ir) -> (HashMap<u32, Vec<u32>>, HashMap<u32, Vec<u32>>) {
         }
     }
     for (at, x) in sites {
-        pre.entry(peel(x, &first_operand)).or_default().push(at);
+        checks.entry(peel(x, &first_operand)).or_default().push(at);
     }
     let post = post
         .into_iter()
         .map(|(x, probes)| (peel(x, &first_operand), probes))
         .collect();
-    (pre, post)
+    (checks, post)
 }
 
 impl Cg<'_> {
-    /// The probes that run as instruction `x`'s tree starts.
-    pub(super) fn cover_pre(&mut self, x: X) {
-        let Some(c) = &self.cover else { return };
-        if let Some(probes) = c.pre.get(&x).cloned() {
-            for p in probes {
-                self.cover_probe(p);
-            }
+    /// Instruction `x`'s tree starts compiling.
+    pub(super) fn cover_enter(&mut self, x: X) {
+        if let Some(c) = &mut self.cover {
+            c.open.push(x);
         }
     }
 
-    /// The probes that read the value instruction `x` gave, now in rax as
-    /// a `sc`.
-    pub(super) fn cover_post(&mut self, x: X, sc: Sc) {
-        let Some(c) = &self.cover else { return };
-        if sc != Sc::Bool {
-            return;
+    /// Instruction `x`'s tree is compiled, giving a `sc` (`None` if it
+    /// gives no single value, or failed to compile): the probes of the
+    /// checks it carries (they passed), then those reading the flag it
+    /// gave, now in rax.
+    pub(super) fn cover_exit(&mut self, x: X, sc: Option<Sc>) {
+        let Some(c) = &mut self.cover else { return };
+        c.open.pop();
+        let mut probes = c.sites.get(&x).cloned().unwrap_or_default();
+        if sc == Some(Sc::Bool) {
+            probes.extend(c.post.get(&x).into_iter().flatten());
         }
-        if let Some(probes) = c.post.get(&x).cloned() {
-            for p in probes {
-                self.cover_probe(p);
-            }
+        for p in probes {
+            self.cover_probe(p);
         }
     }
 
@@ -416,10 +438,22 @@ impl Cg<'_> {
         Some((Mem::Symbol(c.block, at), Mem::Symbol(c.block, at + 8)))
     }
 
-    /// A failure record made: its code, for reading the counts back.
+    /// A failure record made: its code, and the check of the innermost
+    /// instruction being compiled, whose failure it reports if it carries
+    /// one, for reading the counts back.
     pub(super) fn cover_record(&mut self, s: Symbol, code: &'static str) {
+        let ir = self.ir;
         if let Some(c) = &mut self.cover {
-            c.records.push((s, code));
+            let site = c
+                .open
+                .last()
+                .and_then(|x| c.sites.get(x))
+                .and_then(|probes| probes.first())
+                .and_then(|&p| match ir.code[p as usize] {
+                    Op::CovSite(id) => Some(id),
+                    _ => None,
+                });
+            c.records.push((s, code, site));
         }
     }
 
@@ -568,7 +602,7 @@ impl Cg<'_> {
             layout.records = c
                 .records
                 .iter()
-                .filter_map(|&(s, code)| place(s).map(|o| (o - anchor, code)))
+                .filter_map(|&(s, code, site)| place(s).map(|o| (o - anchor, code, site)))
                 .collect();
         }
         let mut ranges = vec![(self.ir.init_entry, self.ir.init_end)];

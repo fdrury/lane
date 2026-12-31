@@ -3077,7 +3077,16 @@ impl<'p> Cg<'p> {
 
     /// Evaluate an array expression to a reference.
     pub(super) fn arr(&mut self, e: X) -> CR<ArrRef> {
-        self.cover_pre(e);
+        if self.cover.is_none() {
+            return self.arr_node(e);
+        }
+        self.cover_enter(e);
+        let r = self.arr_node(e);
+        self.cover_exit(e, None);
+        r
+    }
+
+    fn arr_node(&mut self, e: X) -> CR<ArrRef> {
         if let Shape::Obj(s) = self.shape(e)? {
             if let Some(n) = self.text_len(s) {
                 // Text kept as one value: its characters in use.
@@ -3338,7 +3347,16 @@ impl<'p> Cg<'p> {
 
     /// Evaluate a record or nullable expression to where its value is.
     pub(super) fn obj(&mut self, e: X) -> CR<ObjRef> {
-        self.cover_pre(e);
+        if self.cover.is_none() {
+            return self.obj_node(e);
+        }
+        self.cover_enter(e);
+        let r = self.obj_node(e);
+        self.cover_exit(e, None);
+        r
+    }
+
+    fn obj_node(&mut self, e: X) -> CR<ObjRef> {
         let span = self.sp(e);
         let not = || unsupported(span, "a record or nullable value is needed here");
         // A 128-bit value computed here (LN-1403).
@@ -4305,12 +4323,12 @@ impl<'p> Cg<'p> {
         if self.cover.is_none() {
             return self.expr_node(e);
         }
-        // With coverage (`cover.rs`): the probes of the check `e` carries
-        // first, then the ones reading the flag it gives.
-        self.cover_pre(e);
-        let v = self.expr_node(e)?;
-        self.cover_post(e, v.sc);
-        Ok(v)
+        // With coverage (`cover.rs`): once its code is done, the probe of
+        // the check `e` carries, then the ones reading the flag it gives.
+        self.cover_enter(e);
+        let r = self.expr_node(e);
+        self.cover_exit(e, r.as_ref().ok().map(|v| v.sc));
+        r
     }
 
     fn expr_node(&mut self, e: X) -> CR<Val> {
