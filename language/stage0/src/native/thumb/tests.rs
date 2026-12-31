@@ -1490,3 +1490,19 @@ fn round_two_programs_are_built_and_match_the_vm() {
     assert!(unsupported.is_empty(), "{}", unsupported.join("\n"));
     assert_eq!(same, wanted.len());
 }
+
+/// A 256-bit whole number (LN-1940) is refused with L1300, naming its
+/// width, as a 128-bit one is (LN-2453).
+#[test]
+fn a_256_bit_whole_number_is_refused() {
+    let src = r#"procedure main(void) {
+    variable big__count_i range 0 .. 1_000_000_000_000_000_000_000_000_000_000_000_000_000_000_000_000_000_000_000_000__count_i := 1__count_i;
+    big__count_i := big__count_i + 1__count_i;
+    write_output("{big__count_i}\n");
+    return;
+} end main;
+"#;
+    let d = build(src, "main").err().expect("256 bits are refused");
+    assert_eq!(d.code, "L1300", "{d:?}");
+    assert!(d.message.contains("256-bit"), "{}", d.message);
+}

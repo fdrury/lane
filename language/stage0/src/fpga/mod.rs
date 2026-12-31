@@ -447,6 +447,18 @@ pub fn synthesize(
             ),
         });
     }
+    // Whole numbers up to 128 bits are computed exactly (LN-1403); one
+    // the program holds in 256 bits (LN-1940) is wider than any value the
+    // target computes in.
+    if let Some((span, w)) = prog.wider_than(crate::types::Width::W128) {
+        return Err(Refusal {
+            code: "L1204",
+            span,
+            message: format!(
+                "a {w}-bit whole number is wider than the 128 bits the FPGA target computes in"
+            ),
+        });
+    }
     let info = PortInfo {
         ast,
         func: ast.items.iter().find_map(|i| match i {
@@ -480,15 +492,6 @@ pub fn synthesize(
                 "`{}` gives {what}, which is not supported on the FPGA target yet",
                 func.name
             ),
-        });
-    }
-    // Whole numbers up to 128 bits are held (LN-1403), not wider ones
-    // (LN-1940).
-    if let Some((span, w)) = prog.wider_than(crate::types::Width::W128) {
-        return Err(Refusal {
-            code: "L1200",
-            span,
-            message: format!("a {w}-bit whole number is not supported on the FPGA target yet"),
         });
     }
     // Every type the reachable code computes with must be one the target

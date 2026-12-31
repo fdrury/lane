@@ -1654,3 +1654,26 @@ procedure main(void) {
 ";
     assert_eq!(run("unproven", unproven), (false, false));
 }
+
+/// A 256-bit whole number (LN-1940) is refused with L1320, naming its
+/// width, never built wrongly (LN-2453).
+#[test]
+fn a_256_bit_whole_number_is_refused() {
+    let src = r#"procedure main(void) {
+    variable big__count_i range 0 .. 1_000_000_000_000_000_000_000_000_000_000_000_000_000_000_000_000_000_000_000_000__count_i := 1__count_i;
+    big__count_i := big__count_i + 1__count_i;
+    write_output("{big__count_i}\n");
+    return;
+} end main;
+"#;
+    let recipes: [crate::Recipe; 0] = [];
+    let (program, diags) = crate::front_end_formats(src, &recipes, &crate::tests::exact_format());
+    assert!(
+        diags.iter().all(|d| d.severity != Severity::Error),
+        "{diags:#?}"
+    );
+    let files = vec![("program.lane".to_string(), src.to_string())];
+    let d = super::build(&program, "main", files).expect_err("256 bits are refused");
+    assert_eq!(d.code, "L1320");
+    assert!(d.message.contains("256-bit"), "{}", d.message);
+}

@@ -3575,3 +3575,17 @@ fn an_interrupt_is_raised_by_its_flag_and_keeps_its_separation() {
         assert_eq!(hw, vm);
     }
 }
+
+/// A 256-bit whole number (LN-1940) is refused with L1204, naming its
+/// width (LN-2453).
+#[test]
+fn a_256_bit_whole_number_is_refused_l1204() {
+    let src = "function next__count_i(a__count_i range 0 .. 1_000_000_000_000_000_000_000_000_000_000_000_000_000_000_000_000_000_000_000_000__count_i)
+        range 0 .. 1_000_000_000_000_000_000_000_000_000_000_000_000_000_000_000_000_000_000_000_000__count_i {
+    return a__count_i;
+} end next__count_i;
+";
+    let r = refusal(src, None, "next__count_i");
+    assert_eq!(r.code, "L1204", "{}", r.message);
+    assert!(r.message.contains("256-bit"), "{}", r.message);
+}
