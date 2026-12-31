@@ -159,6 +159,7 @@ pub struct Design {
 
 impl Design {
     /// The states besides idle.
+    #[cfg(test)]
     pub fn states_count(&self) -> usize {
         self.machine.states.len()
     }

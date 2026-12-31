@@ -1052,7 +1052,8 @@ pub fn build_covered(
 /// Compile a test program whose scenario `entry` drives `system`, a
 /// program with tasks (LN-1265), with Oven, Lane's kernel, in logical
 /// time (LN-511, `native/kernel`): the executable writes what `lane run`
-/// does.
+/// does. Only the tests call it; `lane build` calls `build_tasks_with`.
+#[cfg(test)]
 pub fn build_tasks(
     program: &Program,
     system: &crate::tasks::System,
@@ -1148,18 +1149,9 @@ impl<'p> Cg<'p> {
     }
 }
 
-/// The code generator for `ir`, with the runtime routines emitted first:
-/// a program's (`library` none) or a library's (R54, `export.rs`).
-fn new_cg<'p>(
-    ir: &'p Ir,
-    files: Vec<(String, String)>,
-    target: Target,
-    library: Option<&super::runtime::LibraryHooks>,
-) -> Cg<'p> {
-    new_cg_with(ir, files, target, library, Asm::new(), Image::new())
-}
-
-/// `new_cg`, continuing the code in `a` and the static data in `img`.
+/// The code generator for `ir`, with the runtime routines emitted first
+/// (a program's, `library` none, or a library's, R54, `export.rs`),
+/// continuing the code in `a` and the static data in `img`.
 fn new_cg_with<'p>(
     ir: &'p Ir,
     files: Vec<(String, String)>,
@@ -1300,7 +1292,7 @@ fn build_ir_with<'p>(
     cover: Option<&CoverSpec>,
 ) -> Result<Output, Diagnostic> {
     // LN-511: a job's built-ins need the kernel, which only a test
-    // program's build has (`build_tasks`).
+    // program's build has (`build_tasks_with`).
     for (at, op) in ir.code.iter().enumerate() {
         if system.is_some() {
             break;

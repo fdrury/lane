@@ -93,7 +93,10 @@ pub fn build_ir(
     })
 }
 
-/// Compile a checked program from its main procedure `entry`.
+/// Compile a checked program from its main procedure `entry` (the tests
+/// and the random programs' oracle; `lane build` goes through
+/// `build_command`).
+#[cfg(test)]
 pub fn build(
     program: &crate::ast::Program,
     entry: &str,

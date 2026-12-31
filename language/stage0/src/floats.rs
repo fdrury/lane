@@ -965,7 +965,7 @@ mod tests {
             seed ^= seed << 17;
             seed
         };
-        let mut check = |x: f64| {
+        let check = |x: f64| {
             assert_eq!(
                 square_root(x).map(f64::to_bits),
                 Ok(x.sqrt().to_bits()),

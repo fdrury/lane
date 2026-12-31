@@ -93,12 +93,12 @@ sits in the section where it was registered, whatever its ID):
 | Stage 1 parser build | 2090-2102 | 9 | 1 | 0 | 3 | 0 | 0 | 0 | 13 |
 | Prover phase 3, part 2 | 2270-2274 | 2 | 0 | 0 | 2 | 0 | 0 | 1 | 5 |
 | Native kernel build | 2240-2253 | 0 | 11 | 0 | 3 | 0 | 0 | 0 | 14 |
-| Test and fuzz hygiene build, 2026-12-30 | 2300-2308 | 1 | 0 | 0 | 7 | 1 | 0 | 0 | 9 |
+| Test and fuzz hygiene build, 2026-12-30 | 2300-2311 | 1 | 0 | 0 | 8 | 1 | 0 | 0 | 10 |
 | WebAssembly and Cortex-M round 2 build, 2026-12-31 | 2400-2404 | 1 | 2 | 0 | 2 | 0 | 0 | 0 | 5 |
 | Kernel round 3 build, 2026-12-31 | 2340-2355 | 0 | 9 | 0 | 4 | 0 | 0 | 1 | 14 |
 | C interoperability build, 2026-12-31 | 2320-2339 | 8 | 11 | 0 | 0 | 0 | 0 | 1 | 20 |
 | Taster round 2 build, 2026-12-31 | 2380-2394 | 4 | 3 | 0 | 5 | 0 | 0 | 0 | 12 |
-| **Total** | | **389** | **191** | **107** | **595** | **10** | **1** | **10** | **1303** |
+| **Total** | | **389** | **191** | **107** | **596** | **10** | **1** | **10** | **1304** |
 
 Duplicates: LN-626 is a duplicate of LN-960, LN-1319 of LN-470, LN-1581, LN-1839 and LN-1888 of LN-1693, LN-1951 of LN-1944, LN-2063 of LN-2171, LN-2274 of LN-1580, and LN-2339 and LN-2347 of LN-2310. The register's counts are
 re-run whenever entries change status in bulk; if the table and the entries
@@ -17740,6 +17740,22 @@ folder first and `disassemble` removes it after, so when the two ran
 at once one failed writing its code ("The system cannot find the path
 specified"). Both passed alone. Fixed: each call of `scratch` gets a
 folder of its own.
+
+#### LN-2311: Merging tonight's branches left nine compiler warnings
+- Status: fixed in part (the commit adding this entry): seven fixed; the FPGA's record connections are open
+- Source: merging the builds of 2026-12-31 (`cargo test --release` on 93f46b3)
+- Rules: R100
+
+The merged tree built with six warnings in `lane` and three more in its
+tests: two `mut`s no longer needed (`floats.rs`, `fuzz/mod.rs`);
+`codegen::new_cg`, which the coverage and library merges left with no
+caller; `codegen::build_tasks`, `wasm::build` and `fpga::Design::states_count`,
+called only by tests; and `fpga::system`'s record connections
+(`SystemDesign::records`, `RecordConn`), which are made for every
+shared value holding a record and never read. Fixed: the `mut`s and
+`new_cg` removed, the three test-only routines marked `#[cfg(test)]`.
+Open: the record connections, which may be meant for a report or names
+in the Verilog and VHDL; they should be used or removed.
 
 ## WebAssembly and Cortex-M round 2 build, 2026-12-31
 

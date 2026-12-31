@@ -75,7 +75,7 @@ pub(crate) fn sample(
 /// Generate the program for `seed`, repair what the checker's sharper
 /// intervals reject, and run it (Linux in a later batch).
 fn prepare(seed: u64, engines: Engines) -> Case {
-    let mut prog = Gen::program(seed);
+    let prog = Gen::program(seed);
     // Saved while it is checked and run, so a program that ends the
     // process (a stack overflow, LN-2305) leaves itself behind.
     let running = save_dir(seed).with_file_name(format!("running-{seed}.lane"));
