@@ -94,7 +94,7 @@ sits in the section where it was registered, whatever its ID):
 | Prover phase 3, part 2 | 2270-2274 | 2 | 0 | 0 | 2 | 0 | 0 | 1 | 5 |
 | Native kernel build | 2240-2253 | 1 | 11 | 0 | 2 | 0 | 0 | 0 | 14 |
 | Test and fuzz hygiene build, 2026-12-30 | 2300-2308 | 1 | 0 | 0 | 7 | 1 | 0 | 0 | 9 |
-| Kernel round 3 build, 2026-12-31 | 2340-2359 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 |
+| Kernel round 3 build, 2026-12-31 | 2340-2359 | 1 | 8 | 0 | 1 | 0 | 0 | 0 | 10 |
 | **Total** | | **383** | **166** | **107** | **576** | **10** | **1** | **8** | **1251** |
 
 Duplicates: LN-626 is a duplicate of LN-960, LN-1319 of LN-470, LN-1581, LN-1839 and LN-1888 of LN-1693, LN-1951 of LN-1944, LN-2063 of LN-2171, and LN-2274 of LN-1580. The register's counts are
@@ -1086,7 +1086,7 @@ branch is live validation at a boundary (R100); `lane timing` still
 reports when the rates show room.
 
 #### LN-505: Scheduling
-- Status: fixed in part (bfaa10a; native kernel build 2026-12-30): decided (owner, 2026-11-26), the ARINC 653 way: fixed priorities first; then a time table of partitions with priorities inside each; same step code under both. Built: fixed priorities on the VM and under Oven, in logical time; a time table of partitions (`schedule` and `window` blocks, `partition:` in a task, LN-2249 to LN-2252), on the VM and under Oven, checked against each other; still to build: windows on a target's timer, per-window budgets in `lane timing`, and multicore
+- Status: fixed in part (bfaa10a, 7a985f1; native kernel build 2026-12-30): decided (owner, 2026-11-26), the ARINC 653 way: fixed priorities first; then a time table of partitions with priorities inside each; same step code under both. Built: fixed priorities on the VM and under Oven, in logical time; a time table of partitions (`schedule` and `window` blocks, `partition:` in a task, LN-2249 to LN-2252), on the VM and under Oven, checked against each other, and on the Cortex-M4 under Oven on SysTick, a window's tasks released only inside it (LN-2344); still to build: a window's end enforced by the timer (a job still running when its window closes), per-window budgets in `lane timing`, and multicore
 - Source: [proposal](proposals/concurrency-and-timing.md) 3.8, 3.9
 - Rules: R5, R53
 
@@ -1119,7 +1119,7 @@ the runtime (AUTOSAR category 1) that only touch registers. Recommended:
 (a): one kind of handler, always analysed.
 
 #### LN-508: A job that overruns its budget
-- Status: fixed in part (79cc311, a9391c1, 1b42e0a): decided (owner, 2026-11-26): (a) an overrunning job is stopped, its old state kept, and a health step told. Built: a `health` block declares the health step (LN-1300), told of each fault as a `Task_Fault` (LN-1301); on the VM a script's `overrun` line stops a job at its end, its task keeping its old state and its publications never seen, and the fault is reported when its budget runs out (LN-1302); `lane timing` checks each step's WCET against its budget (L0874); Oven's real-time mode on a host stops a job measured past its budget at its end, with the VM's response (LN-2352); still to build: the kernel's budget timer on a target (LN-511)
+- Status: fixed in part (79cc311, a9391c1, 1b42e0a, 76813b0): decided (owner, 2026-11-26): (a) an overrunning job is stopped, its old state kept, and a health step told. Built: a `health` block declares the health step (LN-1300), told of each fault as a `Task_Fault` (LN-1301); on the VM a script's `overrun` line stops a job at its end, its task keeping its old state and its publications never seen, and the fault is reported when its budget runs out (LN-1302); `lane timing` checks each step's WCET against its budget (L0874); Oven's real-time mode on a host stops a job measured past its budget at its end, with the VM's response (LN-2352); on the Cortex-M4 the kernel's SysTick budget timer interrupts a job the moment its budget runs out and stops it there, with the same response (LN-2342); still to build: the timer on other targets
 - Source: [proposal](proposals/concurrency-and-timing.md) 4.4
 - Rules: R38, R53
 
@@ -1141,7 +1141,7 @@ clock. The bakery names the time unit, a reading from the recipe.
 Recommended: (b).
 
 #### LN-510: Timing budgets in source
-- Status: fixed in part (7ad1d00, a9391c1, 1b42e0a, 84c162c): decided (owner, 2026-11-26), no absolute times in `.lane` source (no `within`); task budgets in the bakery, optional per-function budgets in a target block; source holds only chip-independent bounds. Built: budgets per task in the bakery, at most the deadline (L0863), and no `within`; the timing model in a target block, `cycles_per__<unit>` and `cost_<opcode>` (LN-1306); `lane timing` with every function's WCET and each step's against its budget (L0874); per-function budgets in a target block, `budget_<function>: 50__microseconds_i,`, checked by `lane timing` (L1436 to L1438, LN-1315, LN-2354); budgets enforced on the VM (a scenario's `overrun`) and by Oven on a host in real time, a job measured past its budget stopped at its end with the VM's response (LN-2352); still to build: a target's budget timer that interrupts the job (the Cortex-M4 kernel, LN-511)
+- Status: fixed in part (7ad1d00, a9391c1, 1b42e0a, 84c162c, 76813b0): decided (owner, 2026-11-26), no absolute times in `.lane` source (no `within`); task budgets in the bakery, optional per-function budgets in a target block; source holds only chip-independent bounds. Built: budgets per task in the bakery, at most the deadline (L0863), and no `within`; the timing model in a target block, `cycles_per__<unit>` and `cost_<opcode>` (LN-1306); `lane timing` with every function's WCET and each step's against its budget (L0874); per-function budgets in a target block, `budget_<function>: 50__microseconds_i,`, checked by `lane timing` (L1436 to L1438, LN-1315, LN-2354); budgets enforced on the VM (a scenario's `overrun`) and by Oven on a host in real time, a job measured past its budget stopped at its end with the VM's response (LN-2352), and by the Cortex-M4 kernel's SysTick timer, which interrupts the job when its budget runs out (LN-2342); still to build: per-function budgets enforced while running (they are checked by `lane timing` only)
 - Source: [proposal](proposals/concurrency-and-timing.md) 4.3
 - Rules: R93, R115; related LN-206
 
@@ -1151,7 +1151,7 @@ WCET reported by `lane timing`; (b) also a proof line on a function,
 (a) now; (b) later, for libraries.
 
 #### LN-511: The runtime
-- Status: fixed in part (bfaa10a; Oven, native kernel build 2026-12-30): decided (owner, 2026-11-26), (c). Built: Oven, Lane's own kernel, phase 1: `lane build` on a test program compiles its scenario and the program with tasks it drives into one x86-64 executable (PE and ELF) whose kernel runs the tasks in logical time as the VM does (releases, priorities, deadlines, budgets and overruns, logical execution time, channels that drop their oldest item, interrupts the scenario raises, the health step), its tables generated from the bakery as data and its loop as native code (LN-2240, LN-2244), checked byte for byte against the VM for every scenario the tests run and the idle speed example; two programs run together and joined by links (LN-2247), checked against the brake-by-wire example; device registers simulated as the VM does; a program with tasks alone still has no main to build (L0701). Still to build: what Oven refuses (L1400, LN-2243: watching some kinds of value, arrays and text on connections), a target's kernel (Thumb-2 with SysTick), then AUTOSAR Classic. Real-time mode on a host is built (LN-2242, LN-2248), and enforces budgets (1b42e0a): a job measured past its budget is stopped at its end, its state and publications dropped and the health step told, as the VM does (LN-2352)
+- Status: fixed in part (bfaa10a, 76813b0, 7a985f1; Oven, native kernel build 2026-12-30): decided (owner, 2026-11-26), (c). Built: Oven, Lane's own kernel, phase 1: `lane build` on a test program compiles its scenario and the program with tasks it drives into one x86-64 executable (PE and ELF) whose kernel runs the tasks in logical time as the VM does (releases, priorities, deadlines, budgets and overruns, logical execution time, channels that drop their oldest item, interrupts the scenario raises, the health step), its tables generated from the bakery as data and its loop as native code (LN-2240, LN-2244), checked byte for byte against the VM for every scenario the tests run and the idle speed example; two programs run together and joined by links (LN-2247), checked against the brake-by-wire example; device registers simulated as the VM does; a program with tasks alone still has no main to build (L0701). Still to build: what Oven refuses (L1400, LN-2243: watching some kinds of value, arrays and text on connections), links on the Cortex-M4 (LN-2343), then AUTOSAR Classic. A target's kernel is built: Oven on the Cortex-M4 with SysTick (LN-2005), one job at a time (LN-2340), its budget timer stopping a job the moment its budget runs out (LN-2342), time tables (LN-2344), checked against the VM in the emulator. Real-time mode on a host is built (LN-2242, LN-2248), and enforces budgets (1b42e0a): a job measured past its budget is stopped at its end, its state and publications dropped and the health step told, as the VM does (LN-2352)
 - Source: [proposal](proposals/concurrency-and-timing.md) 7
 - Rules: R15, R52
 
@@ -16526,7 +16526,7 @@ with (a). Recommended: (a) with (c) when the M7 is a target: no hidden
 software floating point in a safety build.
 
 #### LN-2005: Tasks don't run on the Cortex-M target
-- Status: open
+- Status: fixed in part (76813b0, 7a985f1): Oven on SysTick, one job at a time (LN-2340): periodic, event and interrupt tasks, priorities, deadlines, logical execution time, channels, the health step, budgets the kernel's timer enforces (LN-2342), `release_time()` and `clock_time()` from SysTick (LN-2341), time tables (LN-2344), all compared with the VM in the emulator for every task and device scenario the tests run; still to build: preemption by priority (LN-2340 (b)), links (LN-2343), vectors raised by hardware rather than a scenario
 - Source: building LN-1879, 2026-12-30
 - Rules: R53; LN-511
 
@@ -16536,7 +16536,7 @@ when compiling, deadlines checked, as the VM's simulated scheduler runs
 them; then the device registers they own (LN-2006) and interrupts.
 
 #### LN-2006: Register accesses are built for Thumb-2 and reached by no program
-- Status: open (the instruction selection built, 5fc31c6)
+- Status: fixed (76813b0): a test program's tasks reach the register accesses: `read_device` and `write_device` in a job are one load or store of the register's width at its address, the scenario's `write_device` is the device's, each register starting at its reset value (LN-2345), compared with the VM in the emulator's simulated peripheral memory
 - Source: building LN-1879, 2026-12-30
 - Rules: R100; LN-561, LN-1879
 
@@ -17685,6 +17685,134 @@ Oven, round 3: tasks under a SysTick kernel on the Cortex-M4 (LN-2005),
 the device registers they own (LN-2006), budgets the kernel enforces
 (LN-508, LN-510, LN-511), and per-function budgets in a target block
 (LN-1315).
+
+#### LN-2340: On the Cortex-M4, one job at a time or preemption by priority
+- Status: decision needed (built as (a))
+- Source: kernel round 3 build, 2026-12-31; LN-2005, LN-505, LN-506
+- Rules: LN-503, LN-505, LN-506; proposal 7.1
+
+Oven on the Cortex-M4 runs each job in thread mode with interrupts on,
+SysTick as its one timer. Options: (a) one job at a time: at each
+instant the jobs released now run to their ends, highest priority
+first, and a release that comes while a job runs waits for it (a
+cyclic, non-preemptive executive, with priorities ordering each
+instant); (b) preemption by priority on the NVIC: each task's job is the
+handler of an unused interrupt line at its priority, pended by the
+kernel, so a higher job released by SysTick interrupts a lower one on
+the one stack, as RTIC and the stack resource policy do on Cortex-M; (c)
+threads with a stack each and PendSV switching between them, as FreeRTOS
+and Ada's Ravenscar runtimes do. A tiny example: a 1 ms task and a 10 ms
+task whose job takes 3 ms. Under (a) the 1 ms task's release at 1 ms
+waits until 3 ms, late; under (b) and (c) it runs at 1 ms. Built: (a):
+a job reads every shared value as it was at its release with no copies
+(publications become visible only between jobs), no two jobs ever share
+the CPU's registers, and the order of every instant is the VM's, so its
+output is the VM's byte for byte. Its cost is blocking: the response
+time of a task is its own time plus the longest job of any lower task,
+which `lane timing` doesn't add yet (it assumes preemption, L0873).
+Recommended: (b) next, with per-job copies of the shared values a step
+reads (the LET index switch of proposal 3.5), since (a) can miss a
+short deadline behind a long job; (c) costs a stack per task, which a
+step that runs to its end doesn't need.
+
+#### LN-2341: How fast the Cortex-M4 counts when the bakery names no speed
+- Status: decision needed (built as (a))
+- Source: kernel round 3 build, 2026-12-31; LN-2248, LN-1306, LN-1307
+- Rules: LN-509, LN-1306, LN-2248
+
+SysTick counts the core's cycles, so the kernel needs the cycles in one
+unit of the clock. It takes the unit's length by its name, as
+`--real-time` does on a host (LN-2248 (a), L1431 for any other unit).
+Options for the core's speed: (a) 168 MHz, the top speed of the commonest
+Cortex-M4 parts, when nothing names one; (b) the target block's
+`cycles_per__<unit>` (LN-1306), which `lane timing` already reads, and
+refuse a build without it; (c) the chip file's clock. A tiny example:
+a clock counting microseconds at 168 MHz gives 168 cycles a unit, so a
+budget of 500 microseconds is 84,000 cycles of SysTick. Built: (a), with
+the emulator counting one cycle per instruction. Recommended: (b) as
+soon as a test can name a target block, falling back to (a) only for
+`--target cortex-m4` alone, as LN-2001 does for memory.
+
+#### LN-2342: How the Cortex-M4 kernel measures and stops a job past its budget
+- Status: decision needed (built as (a))
+- Source: kernel round 3 build, 2026-12-31; LN-508 (decided (a)), LN-510, LN-511
+- Rules: LN-508, LN-510
+
+LN-508 decided what happens to a job past its budget (stopped, its task's
+old state kept, its publications dropped, the health step told). On the
+Cortex-M4 the kernel does it: before the step is called, SysTick is set
+to the end of the budget; still running then, the SysTick handler builds
+an exception frame at the stack pointer the kernel saved before the
+call and returns through it to the kernel's path for a stopped job.
+Options for what is measured: (a) the time from the job's start, which
+with one job at a time (LN-2340) is the job's own time; (b) the time
+from its release, so a job delayed by others has less; (c) the job's
+execution time only, paused while a higher job runs, as AUTOSAR OS
+timing protection and `Ada.Execution_Time` measure, needed once jobs
+preempt. Options for the fault's time: (d) its release plus its budget,
+as the VM writes it; (e) when the timer fired. A tiny example: a job
+released at 10,000 microseconds with a budget of 200, made to run on by
+`overrun`, is stopped when SysTick fires 33,600 cycles after it started,
+and the fault reads "10200 microseconds: fault: `worker` overran its
+budget and was stopped". Built: (a) and (d), so the output is the VM's
+for every scenario with `overrun`. A scenario's `overrun(PART)` makes
+the job wait at its end, after its step returns, for the timer, so the
+kernel's own enforcement stops it. A kernel service a job calls
+(`publish`, `send`, `received`, and the fault reports a full channel
+makes) runs with interrupts off and SysTick stopped, so it can't be
+stopped half done and isn't the job's time; the clock doesn't count it
+either, which a target with a free-running cycle counter (DWT) would
+fix. (c) comes with LN-2340 (b).
+
+#### LN-2343: What the Cortex-M4 kernel doesn't run yet
+- Status: open
+- Source: kernel round 3 build, 2026-12-31
+- Rules: LN-511, LN-2243
+
+A test program the Cortex-M4 kernel can't run is refused with L1430,
+which names why, and the tests print it as a note. Not built: programs
+joined by links (`with:`, LN-2164); a connection or a task's state that holds an array, text, a character
+or a nullable value; `watch` of a fixed-point value shows its stored
+whole number, as on the VM and x86-64 (LN-2243). The kernel's text
+buffers hold 2,040 bytes each between flushes (what doesn't fit is
+dropped), and its publication queue 64 (L1080).
+
+#### LN-2344: The time table of partitions on the Cortex-M4
+- Status: fixed (7a985f1)
+- Source: kernel round 3 build, 2026-12-31; LN-505, LN-2249
+- Rules: LN-505, LN-2249 to LN-2252
+
+The VM and Oven on x86-64 run a `schedule` with its windows (LN-2249);
+the Cortex-M4 kernel now does too, from the same tables. With one job at
+a time it is small: periodic releases need nothing, since L1408 puts
+each in a window of its partition with room for its budget; an event
+task is ready only when the time's place in the major frame is in one
+of its windows' starts (`TaskRow::windows`), and the next-event search
+takes the first such start after it is waiting, as `tasks/run.rs` does.
+Interrupts and the health step stay above every partition (LN-2251).
+The windows aren't on SysTick as windows: the kernel never runs a job
+outside one, but nothing stops a job at its window's end beyond its own
+budget (LN-2252 (a) makes the budget fit).
+
+#### LN-2345: A device register's reset value in a Cortex-M4 test image
+- Status: decision needed (built as (a))
+- Source: kernel round 3 build, 2026-12-31; LN-2006, LN-561
+- Rules: LN-561, LN-1262
+
+On the VM and x86-64 a register is a word of memory starting at its
+reset value. On the Cortex-M4 a register access is a load or store at
+its address (LN-2006), and the emulator's peripheral memory reads 0
+until written. Options: (a) the kernel of a test program's image writes
+each register's reset value before the scenario starts, as the device
+would hold it after reset; (b) the test passes the reset values to the
+emulator (`--device ADDR=VALUE`), so the image writes nothing the program
+doesn't; (c) the emulator reads them from the chip file. A tiny example:
+a timer's control register at `0x4000_0000` with reset `0x0004` reads
+`0x04` in the first job under (a), (b) and (c), and under (a) the image
+also stores `0x0004` there once at start. Built: (a), which needs no
+emulator option and is right only in a test program's image (a scenario
+is a test bench); (c) is what a board's own image would need, which
+writes nothing at start.
 
 #### LN-2352: What the kernel does with a job past its budget, on every engine
 - Status: decision needed (built as (a), 1b42e0a)

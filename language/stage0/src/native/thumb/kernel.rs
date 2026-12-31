@@ -48,9 +48,9 @@
 
 use super::*;
 use crate::bakery::Initial;
-use crate::native::thumb::device;
 use crate::names::ConnKind;
 use crate::native::kernel::{Kind, Tables};
+use crate::native::thumb::device;
 use crate::tasks::run::Fault;
 
 /// The diagnostic for a program with tasks this kernel doesn't run yet.
@@ -218,7 +218,10 @@ impl<'a> Gen<'a> {
             .as_ref()
             .is_some_and(|s| s.major_frame >= 1 << 31)
         {
-            return Err(refuse(span, "a major frame of 2^31 units of the clock or more"));
+            return Err(refuse(
+                span,
+                "a major frame of 2^31 units of the clock or more",
+            ));
         }
         let tables = Tables::of(system);
         let ir = self.ir;
@@ -377,14 +380,24 @@ impl<'a> Gen<'a> {
                 Some(f) => self.ir.funcs[f].locals[*k as usize].name.norm.clone(),
                 None => String::new(),
             },
-            _ => return Err(refuse(span, "a connection that isn't named by its parameter")),
+            _ => {
+                return Err(refuse(
+                    span,
+                    "a connection that isn't named by its parameter",
+                ))
+            }
         };
         self.kern()
             .tables
             .conns
             .iter()
             .position(|c| c.name == name)
-            .ok_or_else(|| refuse(span, format!("`{name}`, which is no connection of the system")))
+            .ok_or_else(|| {
+                refuse(
+                    span,
+                    format!("`{name}`, which is no connection of the system"),
+                )
+            })
     }
 
     /// `c.dropped()` (LN-504).
@@ -506,7 +519,10 @@ impl<'a> Gen<'a> {
             "read_device" => {
                 let i = self.k_conn_of(&args[0].0, span)?;
                 let Some((address, bytes)) = self.kern().devices[i] else {
-                    return Err(refuse(span, "`read_device` of a connection that is no register"));
+                    return Err(refuse(
+                        span,
+                        "`read_device` of a connection that is no register",
+                    ));
                 };
                 let lay = Lay::Arr(Box::new(Lay::Sc(Sc::Bits(8))), vec![bytes as u64]);
                 let p = self.make_place(&Lay::Sc(Sc::I64));
@@ -518,7 +534,10 @@ impl<'a> Gen<'a> {
             "write_device" => {
                 let i = self.k_conn_of(&args[0].0, span)?;
                 let Some((address, bytes)) = self.kern().devices[i] else {
-                    return Err(refuse(span, "`write_device` of a connection that is no register"));
+                    return Err(refuse(
+                        span,
+                        "`write_device` of a connection that is no register",
+                    ));
                 };
                 let (v, _) = args[1].clone();
                 match &v {
@@ -720,7 +739,8 @@ impl<'a> Gen<'a> {
         let text = self.kern().tables.fault_text(kind, part);
         self.k_stamp(&text);
         self.k_redirect(None);
-        let (Some(h), Some(Lay::Rec(r))) = (self.kern().tables.health, self.kern().fault_lay.clone())
+        let (Some(h), Some(Lay::Rec(r))) =
+            (self.kern().tables.health, self.kern().fault_lay.clone())
         else {
             return Ok(());
         };
@@ -1792,7 +1812,9 @@ impl<'a> Gen<'a> {
         let flat: Vec<Item> = info_items.iter().flatten().copied().collect();
         let mine: Vec<Item> = words.iter().map(|w| w.0).collect();
         let expected: Vec<Item> = if agg.is_some() {
-            std::iter::once(Item::W32).chain(flat.iter().copied()).collect()
+            std::iter::once(Item::W32)
+                .chain(flat.iter().copied())
+                .collect()
         } else {
             flat.clone()
         };
@@ -2050,7 +2072,11 @@ impl<'a> Gen<'a> {
         let tasks = self.kern().tables.tasks.clone();
         for (k, t) in tasks.iter().enumerate() {
             self.a.data_address(R4, tw, TW * k as i64);
-            let next = if t.kind == Kind::Periodic { t.offset } else { NONE };
+            let next = if t.kind == Kind::Periodic {
+                t.offset
+            } else {
+                NONE
+            };
             self.k_imm64(R0, R1, next);
             self.a.str(R0, R4, TW_NEXT);
             self.a.str(R1, R4, TW_NEXT + 4);
@@ -2086,7 +2112,10 @@ impl<'a> Gen<'a> {
         for p in 0..self.ir.funcs[f].params as usize {
             let name = self.ir.funcs[f].locals[p].name.norm.clone();
             let Some(i) = conns.iter().position(|c| c.name == name) else {
-                return Err(refuse(self.ir.funcs[f].span, format!("the scenario's parameter `{name}`")));
+                return Err(refuse(
+                    self.ir.funcs[f].span,
+                    format!("the scenario's parameter `{name}`"),
+                ));
             };
             words.push(i as u32);
         }
@@ -2149,9 +2178,7 @@ impl<'a> Gen<'a> {
                                 self.a.mov32(R2, lay.size() as u32);
                                 self.a.bl(self.rt.copy);
                             }
-                            _ => {
-                                return Err(refuse(span, format!("the starting value `{c}`")))
-                            }
+                            _ => return Err(refuse(span, format!("the starting value `{c}`"))),
                         }
                         None
                     }
@@ -2164,7 +2191,10 @@ impl<'a> Gen<'a> {
         };
         if let Some(v) = word {
             let Lay::Sc(sc) = lay else {
-                return Err(refuse(span, "a record's starting value that is no constant"));
+                return Err(refuse(
+                    span,
+                    "a record's starting value that is no constant",
+                ));
             };
             self.k_imm64(R0, R1, v);
             self.a.data_address(R12, sym, off as i64);

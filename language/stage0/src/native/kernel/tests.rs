@@ -184,7 +184,10 @@ pub(crate) fn agree(l: &Loaded, entry: &str) -> String {
         .any(|(_, src)| src.contains("clock_time("));
     if !reads_clock {
         if let Some(m4) = on_cortex_m4(l, entry) {
-            assert_eq!(m4, vm, "the Cortex-M4 kernel and the VM disagree on `{entry}`");
+            assert_eq!(
+                m4, vm,
+                "the Cortex-M4 kernel and the VM disagree on `{entry}`"
+            );
         }
     }
     vm.stdout
@@ -209,7 +212,10 @@ pub(crate) fn on_cortex_m4(l: &Loaded, entry: &str) -> Option<Ran> {
     let elf = match built {
         Ok(o) => o.elf,
         Err(d) if d.code == "L1430" || d.code == "L1300" || d.code == "L1304" => {
-            eprintln!("note: the cortex-m4 kernel doesn't run `{entry}` yet: {}", d.message);
+            eprintln!(
+                "note: the cortex-m4 kernel doesn't run `{entry}` yet: {}",
+                d.message
+            );
             return None;
         }
         Err(d) => panic!(
@@ -1343,6 +1349,14 @@ procedure scenario(level__count_i_shared range 0 .. 1_000__count_i) {
         "{}",
         m4.stdout
     );
-    assert!(m4.stdout.contains("1500: level 0\n2500: level 0\n"), "{}", m4.stdout);
-    assert!(!m4.stdout.contains("level__count_i_shared := 1"), "{}", m4.stdout);
+    // Every job is stopped, so the reader sees the first value all along.
+    for line in ["1500: level 0\n", "2500: level 0\n"] {
+        assert!(m4.stdout.contains(line), "{}", m4.stdout);
+    }
+    assert!(!m4.stdout.contains("level 1"), "{}", m4.stdout);
+    assert!(
+        !m4.stdout.contains("level__count_i_shared := 1"),
+        "{}",
+        m4.stdout
+    );
 }

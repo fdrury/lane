@@ -4851,9 +4851,12 @@ one `mov` or `movzx` of the register's width) and for the Cortex-M4
 (`native/thumb/device.rs`: the address into r12 with `movw` and `movt`,
 then one `ldrb`, `ldrh` or `ldr`, or `strb`, `strh` or `str`), each
 checked against a disassembler. An 8-byte register is refused on the
-Cortex-M4, whose bus does 32 bits at a time. No program reaches either
-yet: a device is a task step's parameter, and neither native target
-runs tasks (L0701 on x86-64, L1300 on the Cortex-M4; LN-2005, LN-2006).
+Cortex-M4, whose bus does 32 bits at a time. A device is a task step's
+parameter, so a program reaches these accesses through a test program
+built with Oven: on x86-64 (11.1) and on the Cortex-M4 under Oven on
+SysTick (LN-2005, LN-2006), where the emulator simulates the
+registers as peripheral memory and the output is checked against the
+VM's.
 
 **Not built yet:** barriers (LN-564); byte swapping for a peripheral of
 the other byte order (refused, L1263, LN-1881); `lane build --listing`
@@ -6114,8 +6117,9 @@ interpolation, lookup tables; unit- and frame-aware) and `plotting`
   debugging only, and a stop reports the VM's exact
   error there, then waits in a loop with interrupts off (LN-2003). It
   builds a subset (LN-2000) and refuses the rest with L1300, naming
-  what; binary64 floats are L1304 (LN-2004), tasks aren't run yet
-  (LN-2005). Tests run the stage 0 test programs and a slice of the
+  what; binary64 floats are L1304 (LN-2004). A test program with tasks
+  is built with Oven on SysTick, the kernel running one job at a time
+  and stopping a job when its budget runs out (11.1, LN-2005). Tests run the stage 0 test programs and a slice of the
   fuzzer's seeds in the Unicorn emulator against the VM, and check the
   encoder against Capstone. Design: `native/README.md`.
 - **Run-time checks** standing in for proofs, as listed in 12.1.
