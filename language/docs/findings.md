@@ -94,8 +94,8 @@ sits in the section where it was registered, whatever its ID):
 | Prover phase 3, part 2 | 2270-2274 | 2 | 0 | 0 | 2 | 0 | 0 | 1 | 5 |
 | Native kernel build | 2240-2253 | 1 | 11 | 0 | 2 | 0 | 0 | 0 | 14 |
 | Test and fuzz hygiene build, 2026-12-30 | 2300-2308 | 1 | 0 | 0 | 7 | 1 | 0 | 0 | 9 |
-| C interoperability build, 2026-12-31 | 2320-2336 | 7 | 10 | 0 | 0 | 0 | 0 | 0 | 17 |
-| **Total** | | **390** | **176** | **107** | **576** | **10** | **1** | **8** | **1268** |
+| C interoperability build, 2026-12-31 | 2320-2338 | 8 | 11 | 0 | 0 | 0 | 0 | 0 | 19 |
+| **Total** | | **391** | **177** | **107** | **576** | **10** | **1** | **8** | **1270** |
 
 Duplicates: LN-626 is a duplicate of LN-960, LN-1319 of LN-470, LN-1581, LN-1839 and LN-1888 of LN-1693, LN-1951 of LN-1944, LN-2063 of LN-2171, and LN-2274 of LN-1580. The register's counts are
 re-run whenever entries change status in bulk; if the table and the entries
@@ -344,7 +344,7 @@ exists; 2015 day 5 went from 141 to 108 lines. L0210 (a comment on an
 `else` that only exits) is still an error, not a lint.
 
 #### LN-023: C interoperability
-- Status: decided (R54; R35 deferred); C calls Lane built in stage 0 for x86-64 Windows and Linux (`lane build --library`, design notes 13.4); its open choices are LN-2320 to LN-2336
+- Status: decided (R54; R35 deferred); C calls Lane built in stage 0 for x86-64 Windows and Linux (`lane build --library`, design notes 13.4); its open choices are LN-2320 to LN-2338
 - Source: review 11-18 #8; safety scorecard 8; notes OQ 24
 - Rules: R35, R54
 
@@ -17757,7 +17757,7 @@ Every argument is checked before any Lane code runs: its type (a flag
 0 or 1, a character 0 to 127, a member's position, a finite float), its
 declared range, each element of an array and field of a record, each
 pointer not null, each length not negative. The first that fails returns
-`THERMOSTAT__BAD_ARGUMENT` with its position (1 for the first), nothing
+`THERMOSTAT__BAD_ARGUMENT` with the C argument's position (1 for the first), nothing
 runs, nothing is written to standard error, and the library stays
 ready. Options: (a) as built, an outcome the caller handles; (b) a
 coded run-time stop, as a failed range check inside Lane is (a message,
@@ -17774,7 +17774,8 @@ Recommended: (a).
 
 A record argument is copied onto Lane's stack (field by field over
 zeroes, so C's padding never reaches Lane, which compares records by
-their bytes). An array or text argument is checked element by element,
+their bytes) and checked there, so what is checked is what Lane reads.
+An array or text argument is checked element by element,
 then read where C keeps it, for the call only: Lane has no pointers, so
 it can't keep one after the call. If another thread of the C program
 changes the array during the call, Lane may read a value that was never
@@ -17939,7 +17940,8 @@ record `room_state`.
 `--library` takes `--checks needed|all|none` as an executable's build
 does: `none` builds only if every run-time check the entry points reach
 is proven (L0853), and the boundary's own checks of what C passes are
-kept in every build, as the checks a proof of the body relies on. It
+kept in every build, as the checks a proof of the body relies on (an
+entry point with a precondition is refused proven, LN-2337). It
 doesn't take `--listing` or `--debug-info` yet: the trace for a listing
 is recorded (a proven build reads it), but no listing is written, and
 the object has no DWARF or CodeView for a C debugger to step into Lane.
@@ -17961,3 +17963,38 @@ same C programs pass against the Windows object with the Microsoft C
 compiler. A skipped
 run should be visible in the suite's summary rather than only in the
 test's output; until then, run the two tests again when WSL answers.
+
+#### LN-2337: A proven library would leave an entry point's precondition unchecked
+- Status: decision needed (built as (a))
+- Source: C interoperability build, 2026-12-31 (a review of the boundary)
+- Rules: R54, R115, LN-150
+
+A proven build (`--checks none`) lowers no check of a `requires` line:
+each is proved at every call instead, and the body's other checks are
+left out on its strength. A call from C is proved nowhere. For example,
+`function get__count_i(xs__count_i[], at__count_i) -- requires at__count_i
+< xs__count_i.length();` built proven would read `xs__count_i[1000]`
+without a stop when C passes 1000. Options: (a) as built, a proven
+library whose entry point has a `requires` is refused (L1424), and
+`--checks needed` checks it when C calls; (b) a proven library keeps
+each entry point's `requires` as a check on entry (a failed one a stop,
+STOPPED), as it keeps the boundary's checks of what C passes, while
+calls inside Lane stay proved; (c) the precondition becomes a boundary
+check, a refusal (BAD_ARGUMENT) before anything runs. Recommended: (c),
+since a precondition is a statement about the arguments, the same kind
+of thing as a range; (a) until then.
+
+#### LN-2338: A fault inside a library call can't be caught by the C program
+- Status: open
+- Source: C interoperability build, 2026-12-31 (a review of the boundary)
+- Rules: R54
+
+The COFF object has no unwind information (`.pdata`, `.xdata`) for its
+entry points, Lane's code or its runtime, and the ELF object no
+`.eh_frame`. A hardware fault during a call (C passes an array pointer
+that isn't valid for its length, which the boundary can't check) can't be
+unwound through Lane's frames to the C program's handler (`__try` on
+Windows, a signal handler that unwinds on Linux), so the process ends.
+Lane's own stops never fault: they return STOPPED. To build: the unwind
+tables an executable's `--debug-info` already writes (LN-1586), for the
+object's code, and the stack switch described in them.
