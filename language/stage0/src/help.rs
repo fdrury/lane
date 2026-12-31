@@ -504,9 +504,9 @@ COMMANDS
       after a signature is checked against it (L0914); a proven build
       needs one on every public routine of a module (L0916).
 
-  taste <file.lane> --main <procedure> [--native] [--report text|json|none]
-        [--output <file>] [--save <file.taste>] [--load <file.taste>]...
-        [--gaps] [--checks]
+  taste <file.lane> --main <procedure> [--native [--object]]
+        [--report text|json|none] [--output <file>] [--save <file.taste>]
+        [--load <file.taste>]... [--gaps] [--checks]
   taste merge <a.taste> <b.taste>... [--save <file.taste>] [options]
       Taster: structural coverage, the evidence DO-178C asks for when
       testing safety-critical software. Runs the program exactly as
@@ -541,8 +541,13 @@ COMMANDS
       executable runs beside the program and writes its counts as it
       ends, and they read back into the same .taste format, so VM and
       native runs merge. It takes decisions of at most 10 conditions
-      (L1455). The rules it measures are in
-      language/docs/certification.md (sections 1 and 7).
+      (L1455). `--object` also counts both ways of every conditional
+      jump in that executable (object-code branch coverage) and lists,
+      by source line, each one never taken, or never fallen through,
+      with the check or probe it belongs to; it covers the counting
+      build, whose code differs from a plain `lane build`'s. The rules
+      it measures are in language/docs/certification.md (sections 1
+      and 7).
 
   explain <CODE>
       Full explanation of an error code, with how to fix it (`L0311`;
