@@ -16,7 +16,8 @@ The owner's direction so far:
   where the bits go is **optional** on an ordinary field or value.
 - The syntax should feel like `this.bits[0 to 11] := message`, but in
   Lane's own view and index syntax: anchored positions
-  (`[first + 3 .. first + 14]`), named dimensions (R56), and `[all]` (R84).
+  (`[first + 3 .. first + 14]`), named dimensions (R56), and whole
+  dimensions left out (R84).
 - **Byte order and bit numbering are always explicit.** Lane never
   assumes either.
 
@@ -95,8 +96,8 @@ For the whole frame or register:
   `encoding head_status exit_code { SUCCESS__HEAD_STATUS is 0, ... }`
   (R80, R122). LN-301 records the owner's wish to generalise it to other
   boundaries, each with its own declared range.
-- Views with anchored starts and counted lengths, `[all]`, and a view of
-  a variable as a place of `:=` (R84, R99).
+- Views with anchored starts and ends, whole dimensions left out, and a
+  view of a variable as a place of `:=` (R84, R99).
 
 What is missing is a way to say "this field is these bits of that frame,
 in this byte order and this numbering", and to have the compiler check
@@ -280,7 +281,7 @@ and the field's range then checks the value fits (R22).
 No declarations. A byte array or a bit pattern has a built-in view,
 `.bits(order, numbering)`, over its bits. The view's brackets are an
 ordinary view: an index for one bit, `[start .. start + (length - 1)]` for a run,
-`[all]` for the whole. `to_count` reads a run as an unsigned number,
+no bracket for the whole. `to_count` reads a run as an unsigned number,
 `to_signed_count` as two's complement, and `to_bits(n)` writes a whole
 number into a run whose width holds its range.
 
