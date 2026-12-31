@@ -561,6 +561,8 @@ fn help_documents_every_flag_of_build() {
         "--listing-format",
         "--format json",
         "--ir <file.ir>",
+        "--library",
+        "--header <file.h>",
     ] {
         assert!(
             section.contains(flag),

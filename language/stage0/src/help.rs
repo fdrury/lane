@@ -172,9 +172,16 @@ COMMANDS
                        it). Without one, the first target that gives
                        either, or the abstract core: its cost table, one
                        cycle per unit of the clock.
+                       A target block may also hold a function to a
+                       time on its chip, `budget_filtered__rpm_i:
+                       50__microseconds_i,` (LN-1315): its WCET over
+                       the budget is L1436, like L0874; a name no
+                       function has is L1437, with the nearest; a unit
+                       that doesn't convert to cycles is L1438.
 
   build <file.lane> [--main <procedure>] [--target <target>] [-o out] [--checks needed|all|none] [--debug-info[=embedded]]
   build --ir <file.ir> [--target <system>] [-o out] [--debug-info[=embedded]]
+  build <package.lane> --library [--target <system>] [-o <object>] [--header <file.h>] [--checks needed|all|none]
       Checks the program, then compiles it to a program for this
       computer that starts at that procedure. Lane writes the machine
       code and the executable itself: no C compiler or linker is
@@ -249,6 +256,31 @@ COMMANDS
                                line. The IR names its main procedure and
                                the target whose stack it must fit;
                                `--target` names another system.
+      --library                a library a C program calls (R54),
+                               instead of a program: the package's
+                               body with its .liner, every routine the
+                               .liner lists an entry point
+                               `<package>_<routine>` with the C calling
+                               convention, in an object file (x.o on
+                               Linux, x.obj on Windows) the C program's
+                               linker joins, and a C header (x.h) that
+                               declares them, their types with Lane's
+                               layout, and their ranges and contracts.
+                               Call <package>__init() first; each entry
+                               point returns a status (bad argument,
+                               stopped, ...) and gives its result through
+                               the pointers it takes last; arguments are
+                               checked against their types and ranges
+                               before anything runs, and a run-time stop
+                               returns to C instead of ending the
+                               process (design notes 13.4).
+      --header <file.h>        where the library's header goes (beside
+                               the object by default). `--checks` is as
+                               for a program: `none` builds the library
+                               only if every check its entry points
+                               reach is proven (and none has a
+                               `requires`, L1424); the checks of what
+                               C passes are kept in every build
       A native program contains no code that can never run (R100): no
       check that can't fail (an index by a choice, `x[first]` on a
       declared array), no stop after an `on` that covers every case.
@@ -403,6 +435,11 @@ COMMANDS
       Copies each dependency with a `url` (a folder, or a `file:` URL)
       into the project, and writes each dependency's SHA-256 hash into
       the bakery. Fetching over the network is not built yet (LN-661).
+
+  header <package.lane> [--target <system>] [-o <file.h>]
+      Writes the C header of the library `lane build <package.lane>
+      --library` builds, alone (R54): the entry points and the types they
+      take, as above.
 
   ir <file.lane> --main <procedure> [--target <target>] [-o <file.ir>] [--checks needed|all]
       Checks the program, then writes the Lane IR it is lowered to: the

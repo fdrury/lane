@@ -42,6 +42,8 @@ use crate::span::Span;
 use crate::types::{Dim, Type};
 use crate::value::Value;
 
+#[path = "kernel.rs"]
+pub mod kernel;
 #[path = "text.rs"]
 mod text;
 
@@ -349,6 +351,8 @@ pub struct Gen<'a> {
     known_view_len: Option<u64>,
     /// The text routines (`text.rs`), once a method needs them.
     text_rt: Option<(Label, Label)>,
+    /// Oven, when the program has tasks (`kernel.rs`, LN-2005).
+    pub kern: Option<kernel::Kern>,
 }
 
 const FP: Reg = R11;
@@ -408,6 +412,7 @@ impl<'a> Gen<'a> {
             trace: Default::default(),
             known_view_len: None,
             text_rt: None,
+            kern: None,
         }
     }
 
@@ -1628,6 +1633,9 @@ impl<'a> Gen<'a> {
             }
             Op::Call(f, argc, _) => self.call(f as usize, argc as usize, at, span)?,
             Op::CallBuiltin(b, argc) => self.builtin(b, argc as usize, at, &ty, span)?,
+            Op::MethodAt(slot, crate::builtins::Method::Dropped, 0) if self.kern.is_some() => {
+                self.k_dropped(slot, span)?
+            }
             // A character passed for a text parameter is made a text of
             // one by the caller (`call`), so the parameter is text already.
             // An array of one character isn't built that way: refused.
@@ -4501,6 +4509,9 @@ impl<'a> Gen<'a> {
     // ----- built-ins -----
 
     fn builtin(&mut self, b: ir::Builtin, argc: usize, at: u32, ty: &Type, span: Span) -> G<()> {
+        if let ir::Builtin::Task(k) = b {
+            return self.k_builtin(k, argc, at, span);
+        }
         let name = ir::builtin_name(b);
         let name = name.as_str();
         match (name, argc) {

@@ -22,6 +22,17 @@ to it, or the value `--device ADDR=VALUE` gives, or 0. With
 `--trace-devices`, each access is written to standard error as
 `device read|write ADDR BYTES VALUE`, in hex, in order.
 
+SysTick (LN-2005): the system timer at `0xE000_E010` (CSR), `0xE000_E014`
+(RVR) and `0xE000_E018` (CVR) is simulated, counting one cycle per
+instruction run. When it reaches zero with its interrupt enabled, the
+exception is taken at the next block boundary where PRIMASK allows it,
+as the core would: the eight-word frame pushed on the main stack, the
+handler at vector 15 entered with `lr` = 0xFFFFFFF9. The handler's return
+is the `bx lr` at the symbol `oven_systick_return`, where the frame is
+popped from the stack pointer as it then is (so a handler may return
+through a frame it built). `wfi` at the symbol `oven_idle` is skipped
+ahead to SysTick's next zero, so an idle kernel takes no time to emulate.
+
 Install Unicorn in user space: `py -3.14 -m pip install --user unicorn`.
 Exit status 124 means the instruction limit was reached; 125 a fault the
 emulator reported (an unmapped access, an undefined instruction).
@@ -34,8 +45,11 @@ try:
     from unicorn import (Uc, UcError, UC_ARCH_ARM, UC_MODE_THUMB, UC_MODE_MCLASS,
                          UC_HOOK_CODE, UC_HOOK_INTR, UC_HOOK_MEM_READ,
                          UC_HOOK_MEM_WRITE, UC_PROT_ALL)
-    from unicorn.arm_const import (UC_ARM_REG_R0, UC_ARM_REG_R1, UC_ARM_REG_SP,
-                                   UC_ARM_REG_PC, UC_CPU_ARM_CORTEX_M4)
+    from unicorn import UC_HOOK_BLOCK
+    from unicorn.arm_const import (UC_ARM_REG_R0, UC_ARM_REG_R1, UC_ARM_REG_R2,
+                                   UC_ARM_REG_R3, UC_ARM_REG_R12, UC_ARM_REG_LR,
+                                   UC_ARM_REG_SP, UC_ARM_REG_PC, UC_ARM_REG_XPSR,
+                                   UC_ARM_REG_PRIMASK, UC_CPU_ARM_CORTEX_M4)
 except ImportError:
     sys.stderr.write("run_thumb: the Unicorn emulator is not installed "
                      "(py -3.14 -m pip install --user unicorn)\n")
@@ -51,6 +65,53 @@ SYS_EXIT_EXTENDED = 0x20
 ADP_STOPPED_APPLICATION_EXIT = 0x20026
 
 DEVICE_REGIONS = [(0x4000_0000, 0x2000_0000), (0xE000_0000, 0x10_0000)]
+SYST_CSR = 0xE000_E010
+SYST_RVR = 0xE000_E014
+SYST_CVR = 0xE000_E018
+SYST_ICSR = 0xE000_ED04
+
+
+class SysTick:
+    """SysTick, counting one cycle per instruction."""
+
+    def __init__(self):
+        self.cycles = 0
+        self.csr = 0
+        self.rvr = 0
+        self.start = 0
+        self.fire = None
+        self.pending = False
+        self.in_handler = False
+        self.countflag = False
+
+    def period(self):
+        return self.rvr + 1
+
+    def restart(self):
+        self.start = self.cycles
+        if self.csr & 1 and self.rvr > 0:
+            self.fire = self.start + self.period()
+        else:
+            self.fire = None
+
+    def value(self):
+        if not (self.csr & 1) or self.rvr == 0:
+            return 0
+        e = self.cycles - self.start
+        if e <= 0:
+            return 0
+        return self.period() - 1 - ((e - 1) % self.period())
+
+    def advance(self):
+        """Whether the counter reached zero by now (and set it pending)."""
+        if self.fire is not None and self.cycles >= self.fire:
+            while self.fire <= self.cycles:
+                self.fire += self.period()
+            self.countflag = True
+            if self.csr & 2:
+                self.pending = True
+            return True
+        return False
 
 
 def segments(elf):
@@ -131,7 +192,15 @@ def run(path, devices, trace, limit):
         uc.mem_map(base, size, UC_PROT_ALL)
     words = dict(devices)
 
+    tick = SysTick()
+
     def on_read(uc_, access, address, size, value, data):
+        if address == SYST_CVR:
+            words[address] = tick.value()
+        elif address == SYST_CSR:
+            tick.advance()
+            words[address] = tick.csr | (0x1_0000 if tick.countflag else 0)
+            tick.countflag = False
         v = words.get(address, 0) & ((1 << (8 * size)) - 1)
         uc_.mem_write(address, v.to_bytes(size, "little"))
         if trace:
@@ -140,6 +209,20 @@ def run(path, devices, trace, limit):
     def on_write(uc_, access, address, size, value, data):
         v = value & ((1 << (8 * size)) - 1)
         words[address] = v
+        if address == SYST_CSR:
+            was = tick.csr & 1
+            tick.csr = v & 7
+            if not was and (v & 1):
+                tick.restart()
+            elif not (v & 1):
+                tick.fire = None
+        elif address == SYST_RVR:
+            tick.rvr = v & 0xFF_FFFF
+        elif address == SYST_CVR:
+            tick.countflag = False
+            tick.restart()
+        elif address == SYST_ICSR and v & (1 << 25):
+            tick.pending = False
         if trace:
             sys.stderr.write("device write 0x%08x %d 0x%x\n" % (address, size, v))
 
@@ -213,6 +296,89 @@ def run(path, devices, trace, limit):
     else:
         uc.hook_add(UC_HOOK_CODE, on_code, begin=flash[1], end=flash[1] + flash[4])
 
+    # SysTick's exception, entered and left as the core does (no other
+    # exception is simulated: every other vector is the fault handler).
+    vector = struct.unpack_from("<I", elf, flash[0] + 4 * 15)[0]
+    lengths = {}
+
+    def instructions(address, size):
+        key = (address, size)
+        n = lengths.get(key)
+        if n is None:
+            n, at = 0, address
+            code = uc.mem_read(address, size)
+            k = 0
+            while k < size:
+                h = code[k] | (code[k + 1] << 8) if k + 1 < size else 0
+                k += 4 if (h >> 11) in (0b11101, 0b11110, 0b11111) else 2
+                n += 1
+            lengths[key] = n
+        return n
+
+    def enter(uc_, ret):
+        sp = uc_.reg_read(UC_ARM_REG_SP)
+        xpsr = uc_.reg_read(UC_ARM_REG_XPSR)
+        pad = sp & 4
+        if pad:
+            sp -= 4
+        sp -= 32
+        regs = [uc_.reg_read(r) for r in (UC_ARM_REG_R0, UC_ARM_REG_R1, UC_ARM_REG_R2,
+                                           UC_ARM_REG_R3, UC_ARM_REG_R12, UC_ARM_REG_LR)]
+        frame = regs + [ret & ~1, (xpsr & 0xF800_0000) | 0x0100_0000 | (0x200 if pad else 0)]
+        uc_.mem_write(sp, struct.pack("<8I", *[w & 0xFFFF_FFFF for w in frame]))
+        uc_.reg_write(UC_ARM_REG_SP, sp)
+        uc_.reg_write(UC_ARM_REG_LR, 0xFFFF_FFF9)
+        uc_.reg_write(UC_ARM_REG_PC, vector | 1)
+        tick.pending = False
+        tick.in_handler = True
+
+    def leave(uc_, address, size, data):
+        sp = uc_.reg_read(UC_ARM_REG_SP)
+        frame = struct.unpack("<8I", uc_.mem_read(sp, 32))
+        for r, v in zip((UC_ARM_REG_R0, UC_ARM_REG_R1, UC_ARM_REG_R2, UC_ARM_REG_R3,
+                         UC_ARM_REG_R12, UC_ARM_REG_LR), frame[:6]):
+            uc_.reg_write(r, v)
+        sp += 32 + (4 if frame[7] & 0x200 else 0)
+        uc_.reg_write(UC_ARM_REG_SP, sp)
+        xpsr = uc_.reg_read(UC_ARM_REG_XPSR)
+        uc_.reg_write(UC_ARM_REG_XPSR, (xpsr & 0x07FF_FFFF) | (frame[7] & 0xF800_0000))
+        tick.in_handler = False
+        uc_.reg_write(UC_ARM_REG_PC, frame[6] | 1)
+
+    def can_enter(uc_):
+        return (tick.pending and not tick.in_handler
+                and uc_.reg_read(UC_ARM_REG_PRIMASK) & 1 == 0)
+
+    def on_block(uc_, address, size, data):
+        tick.cycles += instructions(address, size)
+        tick.advance()
+        if can_enter(uc_):
+            enter(uc_, address)
+
+    def on_idle(uc_, address, size, data):
+        if not tick.pending:
+            if tick.fire is None or not (tick.csr & 2):
+                state["exit"] = 124
+                state["idle"] = True
+                uc_.emu_stop()
+                return
+            tick.cycles = max(tick.cycles, tick.fire)
+            tick.advance()
+        uc_.reg_write(UC_ARM_REG_PC, (address + 2) | 1)
+
+    def on_wake(uc_, address, size, data):
+        if can_enter(uc_):
+            enter(uc_, address)
+
+    hooks = {"oven_systick_return": leave, "oven_idle": on_idle, "oven_wake": on_wake}
+    if symbol(elf, "oven_systick") is not None:
+        uc.hook_add(UC_HOOK_BLOCK, on_block)
+        for name, fn in hooks.items():
+            at = symbol(elf, name)
+            if at is not None:
+                at &= ~1
+                uc.hook_add(UC_HOOK_CODE, fn, begin=at, end=at + 1)
+
     def on_intr(uc_, intno, data):
         state["fault"] = intno
         uc_.emu_stop()
@@ -227,6 +393,10 @@ def run(path, devices, trace, limit):
         return 125
     out.flush()
     err.flush()
+    if state.get("idle"):
+        sys.stderr.write("run_thumb: waits for an interrupt that is never coming at 0x%08x\n"
+                         % uc.reg_read(UC_ARM_REG_PC))
+        return 124
     if state["exit"] is not None:
         return state["exit"]
     if "fault" in state:

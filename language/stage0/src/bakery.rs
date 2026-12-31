@@ -370,8 +370,10 @@ pub struct Format {
 /// LN-525). A target may also give the timing model `lane timing` uses
 /// (LN-510, section 4.2 of the concurrency proposal): its core's speed,
 /// `cycles_per__microseconds: 100,`, and the cycles of any IR opcode,
-/// `cost_div: 40,`. A target with a speed and no `system` is one Lane
-/// analyses but has no back end for yet (LN-511).
+/// `cost_div: 40,`, and a budget for any function of the program on this
+/// chip, `budget_filtered__rpm_i: 50__microseconds_i,` (LN-1315). A
+/// target with a timing model and no `system` is one Lane analyses but
+/// has no back end for yet (LN-511).
 #[derive(Debug, Clone)]
 pub struct TargetBlock {
     pub name: Written<String>,
@@ -384,6 +386,10 @@ pub struct TargetBlock {
     /// `cost_<opcode>`: an opcode's cycles, changed from the abstract
     /// core's (`timing::COSTS`).
     pub costs: Vec<(Written<String>, u64)>,
+    /// `budget_<function>: <time>,`: a function's budget on this chip
+    /// (LN-1315), the function's name as written, and the time (its span
+    /// the key and value), checked by `lane timing`.
+    pub budgets: Vec<(Written<String>, Duration)>,
     /// The chip's target file, from the project root (LN-560): where its
     /// registers are (`devices/target.rs`).
     pub chip: Option<Written<String>>,
@@ -961,6 +967,9 @@ enum Want {
     /// A program's start with a short name (LN-1107): `main_example:
     /// example,` or `test_check: check__verdict,`, a procedure's name.
     Start,
+    /// A function's budget on a target (LN-1315): `budget_<function>:
+    /// 50__microseconds_i,`, a time, as a task's budget is.
+    Budget,
 }
 
 /// One key a block may hold.
@@ -1064,6 +1073,7 @@ const KINDS: &[Kind] = &[
             ),
             key("cycles_per", Want::Duration(1)),
             key("cost", Want::Cost(COST_MAX)),
+            key(BUDGET, Want::Budget),
             key("chip", Want::Text),
         ],
     },
@@ -1243,7 +1253,7 @@ fn written_digits(t: &Token, digits: &str) -> bool {
 /// Whether `written` is `key`: the same word, or for a core's speed the
 /// word, `__`, and a unit (`cycles_per__microseconds` is `cycles_per`).
 fn is_key(k: &Key, written: &str) -> bool {
-    if matches!(k.want, Want::Start) {
+    if matches!(k.want, Want::Start | Want::Budget) {
         return written.strip_prefix(k.name).is_some_and(|n| !n.is_empty());
     }
     if matches!(k.want, Want::Cost(_)) {
@@ -1259,6 +1269,10 @@ fn is_key(k: &Key, written: &str) -> bool {
         .and_then(|r| r.strip_prefix("__"))
         .is_some_and(|u| !u.is_empty())
 }
+
+/// A function's budget in a target block, `budget_filtered__rpm_i:
+/// 50__microseconds_i,` (LN-1315).
+const BUDGET: &str = "budget_";
 
 /// A program's start with a short name, `main_example: example,`, and a
 /// test, `test_check: check__verdict,` (LN-1107).
@@ -1314,7 +1328,7 @@ fn distance(a: &str, b: &str) -> usize {
 
 /// The nearest of `options` to `word`, if it is near enough to be a
 /// misspelling.
-fn nearest<'a>(word: &str, options: impl Iterator<Item = &'a str>) -> Option<&'a str> {
+pub(crate) fn nearest<'a>(word: &str, options: impl Iterator<Item = &'a str>) -> Option<&'a str> {
     options
         .map(|o| (distance(word, o), o))
         .filter(|(d, o)| *d <= 2.max(o.len() / 3))
@@ -1673,7 +1687,7 @@ impl Checker {
                 continue;
             };
             let same = |q: &&Pair| match k.want {
-                Want::Cost(_) | Want::Start => q.key.value == p.key.value,
+                Want::Cost(_) | Want::Start | Want::Budget => q.key.value == p.key.value,
                 _ => is_key(k, &q.key.value),
             };
             if let Some(first) = kept.iter().find(same) {
@@ -1685,7 +1699,30 @@ impl Checker {
                 );
                 continue;
             }
-            let ok = match (k.want, &p.value.value) {
+            // A function's budget is a time, as a task's is (LN-1315):
+            // the unit in its key, the form LN-1260 replaced, is L0314.
+            if let (Want::Budget, Value::Number(n)) = (k.want, &p.value.value) {
+                let (function, unit) = p.key.value[BUDGET.len()..]
+                    .rsplit_once("__")
+                    .unwrap_or((&p.key.value[BUDGET.len()..], "microseconds"));
+                self.diags.push(
+                    Diagnostic::error(
+                        "L0314",
+                        p.value.span,
+                        format!("`{}` is a time, and `{n}` doesn't say its unit", p.key.value),
+                    )
+                    .with_help(format!(
+                        "a function's budget is a named number of a unit the recipes declare, as a task's is (LN-1260, LN-1315): `budget_{function}: {}__{unit}_i,`",
+                        crate::lexer::show_int(&n.to_string())
+                    )),
+                );
+                continue;
+            }
+            let want = match k.want {
+                Want::Budget => Want::Duration(1),
+                w => w,
+            };
+            let ok = match (want, &p.value.value) {
                 (Want::Text, Value::Text(_)) => true,
                 (Want::Name | Want::Start, Value::Name(_)) => true,
                 (Want::Flag, Value::Flag(_)) => true,
@@ -1773,7 +1810,7 @@ impl Checker {
                     Want::Start => "a procedure's name, with no quotes",
                     Want::Flag => "`true` or `false`",
                     Want::Number(..) | Want::Cost(_) => "a whole number",
-                    Want::Duration(_) => "a whole number of the unit it names",
+                    Want::Duration(_) | Want::Budget => "a whole number of the unit it names",
                     Want::Initial => "a whole number, `true` or `false`, or a constant's name",
                 };
                 self.form(
@@ -1897,7 +1934,32 @@ impl Checker {
                         ))
                     })
                     .collect();
-                if v.get("system").is_none() && speed.is_none() && v.get("chip").is_none() {
+                let budgets: Vec<(Written<String>, Duration)> = v
+                    .pairs
+                    .iter()
+                    .filter_map(|p| {
+                        let function = p.key.value.strip_prefix(BUDGET)?;
+                        let Value::Quantity(count, unit) = &p.value.value else {
+                            return None;
+                        };
+                        Some((
+                            Written {
+                                value: function.to_string(),
+                                span: p.key.span,
+                            },
+                            Duration {
+                                count: *count,
+                                unit: crate::names::number_unit(unit).unwrap_or(unit).to_string(),
+                                span: p.key.span.to(p.value.span),
+                            },
+                        ))
+                    })
+                    .collect();
+                if v.get("system").is_none()
+                    && speed.is_none()
+                    && v.get("chip").is_none()
+                    && budgets.is_empty()
+                {
                     self.form(
                         b.kind.span,
                         "this `target` block needs `system`".to_string(),
@@ -1937,6 +1999,7 @@ impl Checker {
                     system,
                     speed,
                     costs,
+                    budgets,
                     memory_mebibytes: v
                         .number("memory__mebibytes")
                         .unwrap_or(limits::DEFAULT_MEMORY_MEBIBYTES),
@@ -2706,6 +2769,7 @@ fn example(kind: &str, key: &str) -> String {
         }
         (_, "cycles_per") => "cycles_per__microseconds: 100,",
         (_, "cost") => "cost_div: 40,",
+        (_, BUDGET) => "budget_filtered__rpm_i: 50__microseconds_i,",
         (_, "clock") => "clock: release_microseconds,",
         (_, "program") => "program: brake_unit, (the program with tasks it belongs to, LN-1261)",
         _ => "places: 2,",
@@ -3340,6 +3404,28 @@ program ecus::rear {{
         assert_eq!(m, "`cost_div` is written twice");
         let (m, _) = one("target ecu {\n    cost_div: 40,\n}\n");
         assert_eq!(m, "this `target` block needs `system`");
+        // A function's budget on this chip (LN-1315): a time, as a
+        // task's is; with the unit in its key, the form LN-1260 replaced,
+        // L0314 says how to write it.
+        let (b, d) = parse("target ecu {\n    budget_filtered__rpm_i: 50__microseconds_i,\n}\n");
+        assert!(d.is_empty(), "{d:#?}");
+        let (name, time) = &b.targets[0].budgets[0];
+        assert_eq!(
+            (name.value.as_str(), time.count, time.unit.as_str()),
+            ("filtered__rpm_i", 50, "microseconds")
+        );
+        let d = parse("target ecu {\n    cycles_per__microseconds: 1,\n    budget_filtered__rpm_i__microseconds: 50,\n}\n").1;
+        assert_eq!(d.len(), 1, "{d:#?}");
+        assert_eq!(d[0].code, "L0314");
+        assert!(
+            d[0].help
+                .as_deref()
+                .unwrap_or("")
+                .contains("`budget_filtered__rpm_i: 50__microseconds_i,`"),
+            "{d:#?}"
+        );
+        let (m, _) = one("target ecu {\n    cycles_per__microseconds: 1,\n    budget_idle: 5__microseconds_i,\n    budget_idle: 6__microseconds_i,\n}\n");
+        assert_eq!(m, "`budget_idle` is written twice");
     }
 
     #[test]

@@ -306,7 +306,7 @@ pub fn build_command(args: &[String]) -> ExitCode {
     // and the module isn't written.
     if proven {
         if let Some((diags, summary)) =
-            crate::native::certify_trace(&built.trace, &loaded.program, &entry)
+            crate::native::certify_trace(&built.trace, &loaded.program, &[&entry])
         {
             crate::native::report(&loaded.sources, &diags, false);
             eprintln!("proven build refused: {summary}");
