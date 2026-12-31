@@ -77,7 +77,7 @@ sits in the section where it was registered, whatever its ID):
 | Concurrency build | 1260-2172 | 14 | 18 | 7 | 10 | 0 | 0 | 0 | 49 |
 | Text type build | 1200-1210 | 6 | 0 | 2 | 3 | 0 | 0 | 0 | 11 |
 | Help audit, 2026-11-30 | 1450-1538 | 6 | 5 | 1 | 51 | 0 | 0 | 0 | 63 |
-| Advent of Code 2026 feedback | 1514-2600 | 15 | 9 | 11 | 52 | 1 | 0 | 1 | 89 |
+| Advent of Code 2026 feedback | 1514-2605 | 16 | 13 | 9 | 54 | 1 | 0 | 1 | 94 |
 | Device registers build | 1870-1888 | 6 | 10 | 0 | 2 | 0 | 0 | 1 | 19 |
 | Declared commands build | 1850-1862 | 4 | 6 | 0 | 3 | 0 | 0 | 0 | 13 |
 | FPGA synthesis build | 1800-1809 | 3 | 5 | 0 | 2 | 0 | 0 | 0 | 10 |
@@ -98,7 +98,7 @@ sits in the section where it was registered, whatever its ID):
 | Kernel round 3 build, 2026-12-31 | 2340-2355 | 0 | 9 | 0 | 4 | 0 | 0 | 1 | 14 |
 | C interoperability build, 2026-12-31 | 2320-2339 | 8 | 11 | 0 | 0 | 0 | 0 | 1 | 20 |
 | Taster round 2 build, 2026-12-31 | 2380-2394 | 4 | 3 | 0 | 5 | 0 | 0 | 0 | 12 |
-| **Total** | | **389** | **190** | **110** | **595** | **10** | **1** | **10** | **1305** |
+| **Total** | | **390** | **194** | **108** | **597** | **10** | **1** | **10** | **1310** |
 
 Duplicates: LN-626 is a duplicate of LN-960, LN-1319 of LN-470, LN-1581, LN-1839 and LN-1888 of LN-1693, LN-1951 of LN-1944, LN-2063 of LN-2171, LN-2274 of LN-1580, and LN-2339 and LN-2347 of LN-2310. The register's counts are
 re-run whenever entries change status in bulk; if the table and the entries
@@ -1956,7 +1956,7 @@ pattern (`write_hex` in the test programs, `write_word` in AoC 2015 day
 them once their syntax is settled.
 
 #### LN-254: `[all]` for a whole dimension of a view
-- Status: fixed (R84, c120c6f): `[all]` is a whole dimension in any bracket of a view; `[first for all]` is refused with a message naming `[all]` (L0823), and `[start for all]` (to the end) stays; a last `[all]` is refused, as leaving it out says the same
+- Status: fixed (R84, c120c6f): `[all]` is a whole dimension in any bracket of a view; `[first for all]` is refused with a message naming `[all]` (L0823), and `[start for all]` (to the end) stays; a last `[all]` is refused, as leaving it out says the same; replaced by LN-2600, where `all` is not written in any bracket of an index
 - Source: owner, 2026-11-20
 - Rules: R84
 
@@ -13441,7 +13441,7 @@ on, and its help shows both groupings, as GCC's note does, rather than
 guessing one.
 
 #### LN-1656: One bracket per dimension
-- Status: fixed (83fc67d, 7156536): as decided, (b): each dimension has its own bracket with its name, declared `variable grid__count_i[y: 3__count_i][x: 3__count_i]`, indexed `grid[y: first + i][x: first + j]`, a parameter `grid__count_i[y:][x:]`, a mapping `f(grid[y is row][x is column])` and a renaming view `other[row is x][col is y]` one bracket each; a row is `grid[y: first + i]`, since whole dimensions after the last one written are left out (LN-1950), and a whole one written at the end, `[x: all]`, is L0823 with the short form, keeping R84's and LN-254's one way to write each view; a dimension left out before one written is still L0633, whose help writes it `all` and which is now read as that `all`, so nothing cascades; order is still L0636; the comma form, in a declaration, a parameter or an index, is the new L0221, once per bracket, read as if each `,` were `][`, its help the new form; every message that shows a named index (L0633, L0636, L0827, L0639, the units checker's) writes one bracket per dimension (`dims::one_each`), as does the fuzzer; the parser's three readers (`sizes`, `parameter_names`, `named_bracket`) take the brackets one after another, and the dims pass, the checker and the engines see the same `Named` parts as before; every tracked program, module, test program and doc example migrated by `language/stage0/tools/migrate_syntax.py dimension-brackets` (the dated records keep their code); R56, R84, 10.1, 10.4, grammar (`Sizes`, `SizeBracket`, `ParameterShape`, `Bracket`; `NamedItem` removed), the card (with an L0221 row), `lane help`, `lane explain` (L0221 new; L0633, L0638 and L0823 reworded; every example migrated) and STARTER.md rewritten; the editors colour `:` per bracket as before, so their grammars needed no change
+- Status: fixed (83fc67d, 7156536): as decided, (b): each dimension has its own bracket with its name, declared `variable grid__count_i[y: 3__count_i][x: 3__count_i]`, indexed `grid[y: first + i][x: first + j]`, a parameter `grid__count_i[y:][x:]`, a mapping `f(grid[y is row][x is column])` and a renaming view `other[row is x][col is y]` one bracket each; a row is `grid[y: first + i]`, since whole dimensions after the last one written are left out (LN-1950), and a whole one written at the end, `[x: all]`, is L0823 with the short form, keeping R84's and LN-254's one way to write each view; a dimension left out before one written is still L0633, whose help writes it `all` and which is now read as that `all`, so nothing cascades; order is still L0636; the comma form, in a declaration, a parameter or an index, is the new L0221, once per bracket, read as if each `,` were `][`, its help the new form; every message that shows a named index (L0633, L0636, L0827, L0639, the units checker's) writes one bracket per dimension (`dims::one_each`), as does the fuzzer; the parser's three readers (`sizes`, `parameter_names`, `named_bracket`) take the brackets one after another, and the dims pass, the checker and the engines see the same `Named` parts as before; every tracked program, module, test program and doc example migrated by `language/stage0/tools/migrate_syntax.py dimension-brackets` (the dated records keep their code); R56, R84, 10.1, 10.4, grammar (`Sizes`, `SizeBracket`, `ParameterShape`, `Bracket`; `NamedItem` removed), the card (with an L0221 row), `lane help`, `lane explain` (L0221 new; L0633, L0638 and L0823 reworded; every example migrated) and STARTER.md rewritten; the editors colour `:` per bracket as before, so their grammars needed no change; its order rule (L0636) and its `all` before a written dimension are replaced by LN-2600
 - Source: owner, AoC 2026 day 3, 2026-12-25 ("for 2-D arrays, I'd like multiple square brackets instead of single square brackets and a comma")
 - Rules: R84, R99, L0633; LN-074, LN-254
 
@@ -13982,7 +13982,7 @@ the copy is; (b) also `same as` a local; (c) a result's size by
 little, as a local's size is a constant already.
 
 #### LN-1950: Whole dimensions at the end of an index are left out
-- Status: decided (owner, 2026-12-31: "I don't love that our dimensions have a defined order, I would prefer that they be orderless. I wouldn't be against killing the "all" so that the shortform is the one way to do this."): replaced by LN-2600, where any dimension not written is whole, in any position, and `all` is gone from indices; built as (b) in 83fc67d and 7156536, a whole dimension left out only at the end
+- Status: fixed (f816482, b6a2c1c): replaced by LN-2600, as the owner decided on 2026-12-31 ("I don't love that our dimensions have a defined order, I would prefer that they be orderless. I wouldn't be against killing the "all" so that the shortform is the one way to do this."): a dimension not written is whole in any position, the brackets are written in any order, and `all` is not written in an index (L0823); first built as (b) in 83fc67d and 7156536, a whole dimension left out only at the end
 - Source: building LN-1656, 2026-12-29
 - Rules: R56, R84, L0633, L0823; LN-254, LN-1656
 
@@ -14017,7 +14017,7 @@ its unit. Expected: stage 1 reads the `_r` suffix as stage 0's lexer
 does, so the listings match again.
 
 #### LN-2600: Named dimensions in any order, and a dimension not written is whole
-- Status: decided (owner, 2026-12-31, on LN-1950: dimensions orderless, and `all` gone from indices so the short form is the one way)
+- Status: fixed (f816482, b6a2c1c): as decided: an index or view names the dimensions it fixes or narrows, one bracket each, in any order, and every dimension it doesn't name is whole, so `grid[y: first + i]` is a row and `grid[x: first + j]` a column of `grid[y: 3][x: 3]`; the dims pass puts every index in declaration order with the whole dimensions filled in, so the checker and every engine (VM, x86-64, WebAssembly, Cortex-M, the FPGA path, C interop) get the same IR as for the declared order (compared without source positions); `all` in an index is L0823 wherever it stands (LN-2601), its help the index without the bracket, read as if the bracket weren't there, and `[y: first .. last]` the same, once; L0633 no longer fires for a dimension left out, only for unnamed positions; L0636 is retired (`lane explain` says so); a repeated dimension is L0635; renaming views match by name in any order (LN-2604), and a mapped argument still maps every dimension (LN-2602); a whole array passed or stored where its dimensions are declared in another order stays L0637, its help the mapping that turns it, since WebAssembly and Cortex-M don't build `transpose` (LN-2603, decision needed); every message that shows a named index shows it in declaration order (`dims::one_each`, `show_named`, the mapping's display one bracket each); a one-dimensional `x[all]` stays L0823, reworded; the fuzzer writes named indices in a random order, from a stream of its own so each seed's program is otherwise unchanged, and leaves whole dimensions out anywhere; every `[name: all]` migrated by `migrate_syntax.py whole-dimensions` (the examples of the error kept); R56, R84, 10.1, 10.4, 10.7, the grammar, the card, `lane help`, `lane explain` (L0221, L0633, L0635, L0636, L0637, L0639, L0823), STARTER.md, the keyword review, the bit-packing proposal and the native README rewritten
 - Source: owner, 2026-12-31, answering LN-1950
 - Rules: R56, R84, L0633, L0636, L0823; LN-254, LN-1656, LN-1950
 
@@ -14042,6 +14042,122 @@ NamedDims does the same; NumPy, Fortran and Ada index by position, so a
 column needs `a[:, j]` or `A(:, J)`; C has no column view. A missing
 dimension cannot silently pick the wrong element, since a view where one
 value is wanted is already an error of its own (a view is not a value).
+
+#### LN-2601: `all` written in an index is L0823, not a code of its own
+- Status: decision needed (built as (a))
+- Source: building LN-2600, 2026-12-31
+- Rules: R84, L0823; LN-254, LN-2600
+
+LN-2600 makes `[y: all]` an error whose help drops the bracket, and left
+the code open. Options: (a) as built: L0823, the code that already
+refused a one-dimensional `x[all]`, a last `[x: all]` and `[x: first ..
+last]`, reworded so its message says `all` is not written in an index;
+(b) a new code for it alone, so a search for the old form finds only
+these. Compared: rustc gives the removed `...` range pattern a code of
+its own (E0783); GCC and GNAT report a removed form under their general
+diagnostics; NumPy and xarray have no such form to refuse. Recommended: (a): the
+three ways of writing a whole dimension are one mistake with one fix,
+and L0823's explanation already teaches views; a new code would split
+one lesson in two.
+
+#### LN-2602: A mapped argument still maps every dimension
+- Status: decision needed (built as (a))
+- Source: building LN-2600, 2026-12-31
+- Rules: R56, L0633, L0639; LN-475, LN-596, LN-2600
+
+LN-2600 says a dimension an index doesn't name is whole. A renaming view
+follows it: `other[row is x]` keeps `y` whole under its own name. A
+mapping written as a call's argument with only renames,
+`f(grid[y is row])`, is still L0633 ("maps every one") when `grid` has
+another dimension. Options: (a) as built: an argument that maps any
+dimension maps every one, so a turned array always shows every name;
+(b) a dimension it doesn't map keeps its own name, as in a renaming
+view, and the argument is turned when the order then differs:
+`f(grid[y is row])` passes `grid[y: ...][x: ...]` to `[x:][row:]` turned.
+Compared: xarray's `rename` keeps every dimension it isn't given, and
+`transpose` needs every dimension or `...`; NumPy's `transpose` needs
+every axis; Ada's named associations need every parameter. Recommended:
+(a): turning an array is work a reader should see whole, and the help
+already names the missing dimension.
+
+#### LN-2603: A whole array passed or stored where its dimensions are declared in another order
+- Status: decision needed
+- Source: building LN-2600, 2026-12-31 (the owner's "orderless" wish, applied to parameters)
+- Rules: R56, R84, L0637, L0639; LN-475, LN-2600
+
+Indices are orderless now, but a whole array still names its
+dimensions in its declaration's order wherever it goes: a parameter
+`grid__count_i[y:][x:]` given an argument declared `[x: 4][y: 3]` is
+L0637, and so is the same array assigned, returned, stored in a field
+or added to one declared the other way. The help writes the mapping
+that passes it turned, `f(other__count_i[y is y][x is x])` (LN-475).
+Accepting it without the mapping would turn the array where it goes,
+and the engines differ in how they turn one (checked while building
+LN-2600, with `grid[x is row][y is col]` passed to a `[row:][col:]`
+parameter): the VM copies it with the dimensions reordered; x86-64
+passes the same elements with the steps swapped, nothing copied;
+WebAssembly refuses the `transpose` instruction (L1320) and Cortex-M
+too (L1300), though both read a column (WebAssembly copies every view,
+and Cortex-M a view whose elements aren't next to each other); the FPGA
+path refuses every view. So today
+the mapping, and an implicit turn, runs on the VM and x86-64 only.
+
+The question: should a whole array whose dimensions have the same names
+in another order pass, or be stored, as if the mapping were written?
+
+Example: `function corner__count_i(g__count_i[x:][y:])` called as
+`corner__count_i(grid__count_i)` with `grid__count_i[y: 3__count_i][x:
+4__count_i]`.
+
+- (a) As built: an error (L0637) whose help writes
+  `corner__count_i(grid__count_i[x is x][y is y])`; the turn is always
+  in the text.
+- (b) Accept it for arguments only: the compiler inserts the mapping,
+  so `corner__count_i(grid__count_i)` runs; WebAssembly and Cortex-M
+  refuse it as not built yet until they build `transpose` (a copy, as
+  their views of gapped elements are).
+- (c) Accept it everywhere a whole array goes (arguments, `:=`,
+  `return`, fields, array operations), copying where the layouts
+  differ: `turned__count_i := grid__count_i;` copies element by
+  element.
+
+Compared: xarray aligns arrays by dimension name and transposes as
+needed (c); NumPy, Fortran and C match by position, so the same mistake
+passes silently there; Julia's NamedDims refuses mismatched names but
+`permutedims` is explicit; Ada matches array types by index type, which
+an order mismatch fails. Recommended: (a) now, and (b) once WebAssembly
+and Cortex-M build `transpose`: an argument is where a turn costs least
+(x86-64 swaps steps), while (c) hides an O(n) copy behind `:=`.
+
+#### LN-2604: A renaming view in another order renames, where it was L0639
+- Status: decision needed (built as (a))
+- Source: building LN-2600, 2026-12-31
+- Rules: R56, L0639; LN-596, LN-2600
+
+`other__count_i[col is y][row is x]` outside an argument was L0639 ("would
+turn the array"). With brackets orderless, its brackets match the
+dimensions by name, and the view keeps the array's order, `row` by `col`
+(the same as `[row is x][col is y]`). Options: (a) as built: any order,
+no turn; (b) keep L0639 for brackets out of the declared order outside
+an argument, so a reader never takes a renaming for a turn. Compared:
+xarray's `rename({'x': 'row', 'y': 'col'})` takes its mapping in any
+order and never transposes; SQL's `AS` renames columns in place;
+NumPy's `transpose` is the only way to reorder. Recommended: (a): the
+names carry the meaning, so a later store or operation still checks
+them (L0637), and one rule (orderless) covers every bracket.
+
+#### LN-2605: `line[first .. last]` is reported twice
+- Status: open
+- Source: building LN-2600, 2026-12-31 (seen at 29cd4e6, before it)
+- Rules: R84, L0823; LN-2600
+
+On a one-dimensional array, `write_output(line__text[first .. last]);`
+gives two L0823: the parser's "a whole dimension is left out, not
+written `[first .. last]`", and the checker's "`all` is not written in
+an index", whose help says to drop `[all]`, which the program doesn't
+write: the parser reads `[all]` and `[first .. last]` as the same view,
+and the checker can't tell them apart. A named index reports it once
+(the dims pass drops the bracket). Expected: one error, the parser's.
 
 ## Device registers build
 
