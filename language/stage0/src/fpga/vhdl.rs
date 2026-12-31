@@ -22,14 +22,14 @@ use super::{ArrayPort, Design, Port};
 
 /// A value's VHDL type.
 #[derive(Clone, Copy, PartialEq)]
-enum Ty {
+pub enum Ty {
     Flag,
     S(u32),
     U(u32),
 }
 
 impl Ty {
-    fn text(self) -> String {
+    pub fn text(self) -> String {
         match self {
             Ty::Flag => "std_logic".to_string(),
             Ty::S(w) => format!("signed({} downto 0)", w - 1),
@@ -37,7 +37,7 @@ impl Ty {
         }
     }
 
-    fn zero(self) -> &'static str {
+    pub fn zero(self) -> &'static str {
         match self {
             Ty::Flag => "'0'",
             _ => "(others => '0')",
@@ -46,7 +46,7 @@ impl Ty {
 }
 
 /// A port's type: unsigned when its range starts at 0 or above.
-fn port_ty(kind: Kind) -> Ty {
+pub fn port_ty(kind: Kind) -> Ty {
     match kind {
         Kind::Flag => Ty::Flag,
         Kind::Num(lo, hi) if lo >= 0 => Ty::U(super::graph::unsigned_width(hi)),
@@ -195,7 +195,7 @@ pub fn id(name: &str) -> String {
 }
 
 /// A value of `ty` as a bit-string literal of `w` bits.
-fn bits(v: i128, w: u32) -> String {
+pub fn bits(v: i128, w: u32) -> String {
     let mut s = String::with_capacity(w as usize + 2);
     s.push('"');
     for k in (0..w).rev() {
@@ -217,7 +217,7 @@ fn as_signed(e: &str, from: Ty) -> (String, u32) {
 
 /// An expression of type `from` as one of type `to`: a number
 /// sign-extended or cut to its low bits, as Verilog assigns it.
-fn cast(e: &str, from: Ty, to: Ty) -> String {
+pub fn cast(e: &str, from: Ty, to: Ty) -> String {
     if from == to {
         return e.to_string();
     }
@@ -366,7 +366,7 @@ fn expr(d: &Design, m: &Machine, n: N) -> String {
 }
 
 /// The helpers every module uses, in its architecture.
-const HELPERS: &str =
+pub const HELPERS: &str =
     "    -- A value at w bits, as Verilog assigns it: sign-extended, or its low bits.
     function ext(x : signed; w : natural) return signed is
         variable t : signed(x'length - 1 downto 0) := x;
@@ -466,6 +466,59 @@ fn seg_roots(s: &Seg, out: &mut Vec<N>) {
     for (_, we, a, d) in &s.mem_writes {
         out.extend([*we, *a, *d]);
     }
+    for (_, en, d) in &s.events {
+        out.extend([*en, *d]);
+    }
+}
+
+/// A task step's outputs for its publications and sends (design notes
+/// 13.12): each flag set in the cycle the job makes one, with its value.
+fn events(d: &Design, v: &mut String) {
+    let m = &d.machine;
+    if m.events.is_empty() {
+        return;
+    }
+    let names: Vec<(String, String, Ty)> = m
+        .events
+        .iter()
+        .map(|e| {
+            let (f, data) = super::system::event_names(&d.conn_names[e.conn as usize], e);
+            (id(&f), id(&data), port_ty(e.kind))
+        })
+        .collect();
+    let seg_events = |s: &Seg, indent: &str| -> String {
+        let mut t = String::new();
+        for (port, en, data) in &s.events {
+            let (f, dn, ty) = &names[*port as usize];
+            let _ = writeln!(t, "{indent}{f} <= {};", node_as(m, *en, Ty::Flag));
+            let _ = writeln!(t, "{indent}{dn} <= {};", node_as(m, *data, *ty));
+        }
+        t
+    };
+    let _ = writeln!(v, "    process (all) begin");
+    for (f, dn, ty) in &names {
+        let _ = writeln!(v, "        {f} <= '0';");
+        let _ = writeln!(v, "        {dn} <= {};", ty.zero());
+    }
+    if d.sequential() {
+        let _ = writeln!(v, "        case state is");
+        let _ = writeln!(v, "            when STATE_IDLE =>");
+        let _ = writeln!(v, "                if {} = '1' then", id("start__flag"));
+        let _ = write!(v, "{}", seg_events(&m.entry, "                    "));
+        let _ = writeln!(v, "                end if;");
+        for (sname, s) in &m.states {
+            let text = seg_events(s, "                ");
+            if !text.is_empty() {
+                let _ = writeln!(v, "            when {} =>", id(sname));
+                let _ = write!(v, "{text}");
+            }
+        }
+        let _ = writeln!(v, "            when others => null;");
+        let _ = writeln!(v, "        end case;");
+    } else {
+        let _ = write!(v, "{}", seg_events(&m.entry, "        "));
+    }
+    let _ = writeln!(v, "    end process;");
 }
 
 /// The result's single values: the outputs, or an array result's
@@ -683,16 +736,10 @@ pub fn write(d: &Design) -> String {
             "-- Divider of one bit a cycle (asked with --divider serial): {s}."
         );
     }
-    let (levels, at) = d.depth();
-    let _ = writeln!(
-        v,
-        "-- Logic depth, estimated: {levels} level(s) at most, {} (a guide to the clock; nextpnr's report is the real one).",
-        match at {
-            Some(state) => format!("in {state}"),
-            None if seq => "in the cycle `start__flag` is set".to_string(),
-            None => "from the inputs to the result".to_string(),
-        }
-    );
+    let _ = writeln!(v, "-- {}", d.estimate());
+    for t in &d.timing {
+        let _ = writeln!(v, "-- {t}");
+    }
     if has_fault {
         let _ = writeln!(
             v,
@@ -768,6 +815,15 @@ pub fn write(d: &Design) -> String {
             port_ty(o.kind).text()
         ));
     }
+    for e in &m.events {
+        let (f, data) = super::system::event_names(&d.conn_names[e.conn as usize], e);
+        ports.push(format!("        {} : out std_logic", id(&f)));
+        ports.push(format!(
+            "        {} : out {}",
+            id(&data),
+            port_ty(e.kind).text()
+        ));
+    }
     if seq {
         ports.push(format!("        {} : out std_logic", id("busy__flag")));
         ports.push(format!("        {} : out std_logic", id("done__flag")));
@@ -838,6 +894,9 @@ pub fn write(d: &Design) -> String {
         roots.extend(m.entry.result.iter());
         if has_fault {
             roots.push(m.entry.fault);
+        }
+        for (_, en, data) in &m.entry.events {
+            roots.extend([*en, *data]);
         }
     }
     for (_, s) in &m.states {
@@ -911,6 +970,7 @@ pub fn write(d: &Design) -> String {
         let _ = writeln!(v, "    end process;");
     }
     memories(d, &mut v);
+    events(d, &mut v);
     if let (Some(a), Some(k)) = (&d.result_array, m.result_mem) {
         let mem = &m.mems[k as usize];
         let to = port_ty(a.kind);

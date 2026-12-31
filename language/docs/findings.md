@@ -80,19 +80,19 @@ sits in the section where it was registered, whatever its ID):
 | Advent of Code 2026 feedback | 1514-1951 | 15 | 9 | 9 | 53 | 1 | 0 | 1 | 88 |
 | Device registers build | 1870-1888 | 6 | 10 | 0 | 2 | 0 | 0 | 1 | 19 |
 | Declared commands build | 1850-1862 | 4 | 6 | 0 | 3 | 0 | 0 | 0 | 13 |
-| FPGA synthesis build | 1800-1809 | 4 | 5 | 0 | 1 | 0 | 0 | 0 | 10 |
+| FPGA synthesis build | 1800-1809 | 3 | 5 | 0 | 2 | 0 | 0 | 0 | 10 |
 | Regular expressions build | 1830-1839 | 1 | 6 | 0 | 2 | 0 | 0 | 1 | 10 |
 | Wrapping ranges and bounded fractions build | 1890-1970 | 3 | 9 | 0 | 0 | 0 | 0 | 0 | 12 |
 | Coreutils command migration | 2120-2127 | 1 | 5 | 0 | 2 | 0 | 0 | 0 | 8 |
 | Run-time patterns build | 2070-2082 | 4 | 9 | 0 | 0 | 0 | 0 | 0 | 13 |
-| FPGA phase 2 build | 2050-2060 | 2 | 8 | 0 | 1 | 0 | 0 | 0 | 11 |
+| FPGA phase 2 build | 2050-2063 | 2 | 9 | 0 | 2 | 0 | 0 | 1 | 14 |
 | Declared commands, part 2 | 2140-2159 | 6 | 8 | 0 | 6 | 0 | 0 | 0 | 20 |
 | Decided features build, 2026-12-30 | 2200-2211 | 3 | 9 | 0 | 0 | 0 | 0 | 0 | 12 |
 | Thumb-2 target build | 2000-2008 | 4 | 5 | 0 | 0 | 0 | 0 | 0 | 9 |
 | Native kernel build | 2240-2253 | 2 | 11 | 0 | 1 | 0 | 0 | 0 | 14 |
-| **Total** | | **376** | **152** | **107** | **549** | **9** | **1** | **5** | **1199** |
+| **Total** | | **375** | **153** | **107** | **551** | **9** | **1** | **6** | **1202** |
 
-Duplicates: LN-626 is a duplicate of LN-960, LN-1319 of LN-470, LN-1839 and LN-1888 of LN-1693, and LN-1951 of LN-1944. The register's counts are
+Duplicates: LN-626 is a duplicate of LN-960, LN-1319 of LN-470, LN-1839 and LN-1888 of LN-1693, LN-1951 of LN-1944, and LN-2063 of LN-2171. The register's counts are
 re-run whenever entries change status in bulk; if the table and the entries
 disagree, the entries are right.
 
@@ -14559,7 +14559,7 @@ so a port carries the same code as a CAN signal or a register field.
 Recommended: (a) inside, and (c) at ports where an encoding exists.
 
 #### LN-1804: Verilog first, VHDL later
-- Status: decision needed (built as (b) for one function, `lane fpga --vhdl`, e6e6747; a task system is Verilog only, L1210)
+- Status: decision needed (built as (b), `lane fpga --vhdl`: one function in e6e6747, a task system in b35b788, LN-2062)
 - Source: building LN-890, 2026-12-25
 - Rules: LN-890
 
@@ -14608,7 +14608,7 @@ states of its own, or a pipelined one. Euclid's algorithm in the tests
 has one.
 
 #### LN-1808: No clock target and no pipelining
-- Status: open (each module's header estimates its logic depth, LN-2059, 6b76fa0)
+- Status: fixed in part (b35b788, 310bff0): `--clock 50MHz` splits a cycle that the estimate finds too deep, makes a deep divider serial, gives a design with no loop a clock when it misses, and names the path that still misses (LN-2061); no design yet starts a new call every cycle
 - Source: building LN-890, 2026-12-25
 - Rules: LN-890
 
@@ -15499,20 +15499,31 @@ process runs when its inputs are ready); Bluespec and Clash leave a
 timer to the designer, as (a) does. Recommended: (c).
 
 #### LN-2057: The tasks the FPGA target doesn't build yet
-- Status: open (interrupts built, 6b76fa0)
+- Status: open (interrupts built, 6b76fa0; block RAM in a step and a record as a step's state, 07137d3; a record as a shared value or a channel's item, 38f3e21)
 - Source: building LN-1805, 2026-12-30
 - Rules: LN-500 to LN-512, LN-890
 
 `lane fpga` with no `--top` builds periodic tasks, event tasks on a
 channel, and interrupts (a handler started by `<task>__raise__flag`,
 keeping its separation, a raise while one waits told to the health
-step as on the VM, LN-507), but refuses (L1209): a device register
-(LN-561); a
-connection two tasks write (a channel's writers would need an order
-within a cycle, which the VM gets from priorities); a record or array
-as a step's state or item; block RAM in a step; a deadline longer than
-the period (two publications waiting at once); and `.dropped()` and
-`received` (L1201). Expected: each built as the kernel would do it,
+step as on the VM, LN-507). A step may hold a block RAM (a local array
+of 64 elements, its job's loop a few cycles a pass), and its state may
+be a record of single values: a register a field, each starting at its
+field of the `initial:` constant (`initial: START__TREND`), all taking
+the step's results together when a job ends. A shared value may hold a
+record of single values (`spot__spot_shared`): a shared value a field
+(`spot__spot_shared__x__count_i`), all published by one job and seen
+at its deadline together; a channel's item may be such a record too,
+a FIFO register a field, its fields sent and taken together. It
+refuses (L1209): a device register
+(LN-561); a channel two tasks send on (the sends would need an order
+within a cycle, which the VM gets from running jobs one at a time in
+priority order, and the circuit runs them side by side; a shared value
+has one writer in every build, L0856); an array as a step's state, a
+shared value or an item; a record from outside; and `.dropped()` and
+`received` (L1201). A deadline longer than the period, once on this
+list, is refused by the checker in every build (L0863), so the FPGA
+target never sees one. Expected: each built as the kernel would do it,
 device registers next.
 
 #### LN-2058: A job still running at the next tick isn't reported
@@ -15537,7 +15548,7 @@ started. The second option, working out each step's longest job in
 cycles, waits on LN-2056 (b).
 
 #### LN-2059: How the FPGA target reports timing
-- Status: decision needed (built as (a), 6b76fa0)
+- Status: decision needed (built as (a), 6b76fa0; (b), the recommendation, built too at the coordinator's request, b35b788: `--report`, falling back to (a) when the tools aren't there)
 - Source: building LN-1808, 2026-12-30
 - Rules: LN-890; related LN-1808
 
@@ -15580,6 +15591,71 @@ names would become one; (c) a spelled-out separator
 basic identifier, as (b) does; Vitis HLS adds `ap_` names of its own.
 Recommended: (a), as names are Lane's meaning, with (b) behind an
 option if a vendor tool refuses them.
+
+#### LN-2061: How a clock target is met
+- Status: decision needed (built as (a), b35b788 and 310bff0)
+- Source: building LN-1808, 2026-12-30
+- Rules: LN-890, LN-1808; related LN-2055, LN-2059
+
+`lane fpga --clock 50MHz` (or `20ns`) asks for a clock rate on a part
+(`--part`, the iCE40 UP5K by default). As built: the logic depth
+estimate (LN-2059) gives each cycle's delay as a fixed part and a part
+a level, fitted to nextpnr (8 ns and 2.9 ns a level on the UP5K, 3 ns
+and 1.2 ns on an ECP5), so 50 MHz allows 4 levels on the UP5K. Then:
+when the deepest path is a divider, the divisions are made serial
+(LN-2055); then, while a cycle is deeper than
+allowed, it is split at half its levels, the values the second half
+needs held in registers, each such pass a cycle longer; last, the
+header and standard error say whether the estimate meets the target
+and, if not, where the deepest path is and what takes it (`the loop at
+line 31 (STATE_LINE31_AT47), and 21 of its levels are a division of a
+7-bit value by a 7-bit value`). A design with no loop that misses gets
+a clock, `start__flag` and `done__flag`, its answer a few cycles after
+the start, as an HLS tool gives a function a latency; one that meets
+keeps its combinational interface. Measured, `weighted` at
+`--clock 50MHz` went from 35 to 67 MHz on the UP5K (89 to 153 MHz on
+an ECP5); at `--clock 100MHz` the estimate said 59.9 MHz, a miss, and
+nextpnr 61.8. The estimate is coarse all the same: the routing of a
+small design varies, which `--report` shows. Options: (a) as built, by the estimate; (b) by place and route:
+split, run nextpnr, and split again until the measured clock meets the
+target, slow but exact; (c) only report, never change the design.
+Vitis HLS schedules operations into cycles from delay tables to a
+target clock, as (a) does more coarsely; Bluespec, Chisel and Clash
+leave registers to the designer, as (c) does; Vivado and Quartus retime
+registers after placement, as (b) would. Recommended: (a), with (b) as
+`--clock ... --report` once it proves worth its time.
+
+#### LN-2062: A task system as VHDL
+- Status: fixed (b35b788)
+- Source: building LN-1804, 2026-12-30
+- Rules: LN-890, LN-1804, LN-2060
+
+`lane fpga --vhdl` refused a program's task system (L1210). It now
+writes the same circuit as VHDL-2008: each step an entity, the top an
+entity that instantiates them, a FIFO's next items worked out in
+variables in its clocked process (VHDL's signals in a process take
+their value only after it). Every task test runs the VHDL in GHDL on
+the gates' schedule and checks the same watched values at the same
+instants and the same overran, late and fault flags. Synthesized
+through GHDL and Yosys for an iCE40, the sensor and controller take
+101 LUT4, 53 carries and 120 FFs, as the Verilog does; the producer and
+consumer 293, 76 and 112, against 283, 73 and 112. L1210 is retired.
+
+#### LN-2063: The regex linear-time test fails when the machine is busy
+- Status: duplicate of LN-2171 (the same wall-time bounds failing under load; this entry adds the compiled pattern's test and `native::lldb_tests::lldb_runs_the_debugger_checks`, which the fix for LN-2171 covers too)
+- Source: building LN-2061, 2026-12-30
+- Rules: none
+
+`regex::tests::a_pathological_pattern_runs_in_linear_time` times a
+search of 2,000 characters and one of 20,000 and asks that the second
+take under 40 times as long plus 50 ms. With five builds and nextpnr
+runs sharing the machine, it failed once in a full `cargo test
+--release` and passed when run again alone. Later, with more sessions
+building, `regex::library_tests::a_compiled_pathological_pattern_runs_in_linear_time`
+failed the same way, and `native::lldb_tests::lldb_runs_the_debugger_checks`
+failed in a 20-minute suite; both passed alone. Expected: a check that
+counts steps (the matcher's work) rather than wall time, or a margin
+that holds under load.
 
 ## Declared commands, part 2
 
