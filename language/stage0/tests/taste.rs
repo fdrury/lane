@@ -470,3 +470,62 @@ fn native_object_coverage_reports_the_executables_branches() {
     let (_, err, code) = lane(d, &["taste", "main.lane", "--main", "t1", "--object"]);
     assert_eq!(code, 64, "{err}");
 }
+
+/// LN-361 under `lane taste --native`: a failed write to standard output
+/// stops the executable with exit status 1, as `lane run`, and the counts
+/// of the run so far are still written and read.
+#[test]
+fn a_native_run_whose_output_fails_keeps_its_counts() {
+    let dir = Folder::new("native-pipe");
+    let d = dir.0.as_path();
+    std::fs::write(
+        d.join("main.lane"),
+        "constant TIMES__COUNT_I := 200_000__count_i;
+procedure main(void) {
+    start loop_write if loop_write.restarts() < TIMES__COUNT_I {
+        write_output(\"a line of output\\n\");
+        restart loop_write;
+    } end loop_write;
+    write_error(\"finished\\n\");
+    return;
+} end main;
+",
+    )
+    .unwrap();
+    let mut child = Command::new(env!("CARGO_BIN_EXE_lane"))
+        .args([
+            "taste",
+            "main.lane",
+            "--main",
+            "main",
+            "--native",
+            "--report",
+            "none",
+            "--save",
+            "n.taste",
+        ])
+        .current_dir(d)
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped())
+        .spawn()
+        .expect("start");
+    drop(child.stdout.take());
+    let out = child.wait_with_output().expect("wait");
+    let err = String::from_utf8_lossy(&out.stderr);
+    assert_eq!((out.status.code(), err.as_ref()), (Some(1), ""));
+    let (_, report, code) = lane(
+        d,
+        &[
+            "taste",
+            "main.lane",
+            "--load",
+            "n.taste",
+            "--report",
+            "text",
+        ],
+    );
+    assert_eq!(code, 0, "{report}");
+    assert!(report.contains("program main.lane, 1 run\n"), "{report}");
+    // The loop ran, and the run stopped inside it.
+    assert!(report.contains("#####"), "{report}");
+}
