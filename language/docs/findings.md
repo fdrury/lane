@@ -88,13 +88,14 @@ sits in the section where it was registered, whatever its ID):
 | FPGA phase 2 build | 2050-2063 | 2 | 9 | 0 | 2 | 0 | 0 | 1 | 14 |
 | Declared commands, part 2 | 2140-2159 | 6 | 8 | 0 | 6 | 0 | 0 | 0 | 20 |
 | Decided features build, 2026-12-30 | 2200-2211 | 2 | 9 | 0 | 1 | 0 | 0 | 0 | 12 |
-| Thumb-2 target build | 2000-2009 | 5 | 5 | 0 | 0 | 0 | 0 | 0 | 10 |
-| WebAssembly target build | 2030-2310 | 4 | 8 | 0 | 2 | 0 | 0 | 0 | 14 |
+| Thumb-2 target build | 2000-2009 | 4 | 5 | 0 | 1 | 0 | 0 | 0 | 10 |
+| WebAssembly target build | 2030-2310 | 1 | 8 | 0 | 5 | 0 | 0 | 0 | 14 |
 | Stage 1 parser build | 2090-2102 | 9 | 1 | 0 | 3 | 0 | 0 | 0 | 13 |
 | Prover phase 3, part 2 | 2270-2274 | 2 | 0 | 0 | 2 | 0 | 0 | 1 | 5 |
 | Native kernel build | 2240-2253 | 1 | 11 | 0 | 2 | 0 | 0 | 0 | 14 |
 | Test and fuzz hygiene build, 2026-12-30 | 2300-2308 | 1 | 0 | 0 | 7 | 1 | 0 | 0 | 9 |
-| **Total** | | **384** | **166** | **107** | **576** | **10** | **1** | **8** | **1252** |
+| WebAssembly and Cortex-M round 2 build, 2026-12-31 | 2400-2403 | 0 | 2 | 0 | 2 | 0 | 0 | 0 | 4 |
+| **Total** | | **380** | **168** | **107** | **582** | **10** | **1** | **8** | **1256** |
 
 Duplicates: LN-626 is a duplicate of LN-960, LN-1319 of LN-470, LN-1581, LN-1839 and LN-1888 of LN-1693, LN-1951 of LN-1944, LN-2063 of LN-2171, and LN-2274 of LN-1580. The register's counts are
 re-run whenever entries change status in bulk; if the table and the entries
@@ -16418,7 +16419,7 @@ digits; Lane's product needs a delta, so one is taken. Recommended: (a).
 ## Thumb-2 target build
 
 #### LN-2000: The Cortex-M4 target compiles a subset of stage 0
-- Status: open (the subset built, 5fc31c6; binary32 floats and recursion, 05921ab; nullable values, views, conversions that divide and fixed point, 782fdf7; stores into views and filled record arrays, 08611a3; equality of records and texts and `--checks needed|all`, 813c030)
+- Status: open (the subset built, 5fc31c6; binary32 floats and recursion, 05921ab; nullable values, views, conversions that divide and fixed point, 782fdf7; stores into views and filled record arrays, 08611a3; equality of records and texts and `--checks needed|all`, 813c030; the text methods, views of text and through paths, views with gaps, and strides of parameters known only when running, f25b964; a proven build, 9f3dcb5)
 - Source: building LN-1879, 2026-12-30
 - Rules: R15, R53; LN-1879
 
@@ -16433,16 +16434,19 @@ array or a text, calls with the run-time checks the VM keeps
 calling line, shift counts, a bit pattern's width), binary32 floats on
 the FPU (LN-2004), recursion with its stated depth in the stack bound,
 unit conversions (those that divide too), fixed-point values with their
-exact decimal, nullable scalars and records, views whose elements are
-next to each other (stored into by a copy or a fill), text holes (with a format only when it changes
+exact decimal, nullable scalars and records, views (those with gaps
+copied, as the VM's are, and views through paths such as `a[i].b[first
+.. first + 2]`), views of text, parameters whose strides are known only
+when running, the text methods (`starts_with`, `find`, `find_last`,
+`parse_integer`), text holes (with a format only when it changes
 nothing, such as `exact`), `==` on records, texts and arrays, `--checks
-needed|all` (LN-2009), and the exit status. Everything else is
+needed|all|none` (LN-2009), and the exit status. Everything else is
 refused with L1300 naming what, never compiled wrong, and so is a kept
 check a template doesn't handle: binary64 floats (L1304), 128-bit whole
 numbers (which a `range ?` past 64 bits makes), a fixed-point product
-converted by a factor other than 1 or -1, collections, views with gaps,
-the text helpers and named text types, some lists of texts, tasks
-(LN-2005), files and the process built-ins.
+converted by a factor other than 1 or -1, collections, named text
+types, some lists of texts, tasks (LN-2005), files and the process
+built-ins.
 `programs_match_the_vm_on_the_cortex_m4` lists, each run, which test
 programs are built and which are refused and why. Expected: the subset
 grows to the x86-64 back end's, in that order of use: the text helpers
@@ -16581,7 +16585,7 @@ and its `k__count_i + 1__count_i` one `adds`, where (a) takes two. Recommended: 
 widths are built for every engine, then (b).
 
 #### LN-2009: A proven build isn't made for the Cortex-M4
-- Status: open (`needed` and `all` built, 813c030)
+- Status: fixed in 9f3dcb5 (`needed` and `all` built, 813c030)
 - Source: building LN-1879, 2026-12-30
 - Rules: R115; LN-1334, LN-2000
 
@@ -16591,8 +16595,16 @@ check the ranges proved stays out of the code, as on x86-64 (the VM
 audits it, L1090). `--checks none` is refused with a usage error: the
 x86-64 back end lists each check left in its compiled code (L0853) from
 its listing, and the Cortex-M4 back end writes no listing yet.
-Expected: the unproven checks listed from the IR sites this back end
-keeps, then the image written only when there are none.
+Built: `--checks none` makes a proven build. The code generator traces
+each failure path it leaves (a check's stub, a statement that stops each
+time it runs) as the x86-64 listing does, and the build lists each one
+left (L0853) through the same certification as x86-64
+(`native::certify_trace`), writing the image only when there are none.
+A view whose brackets and lengths are all known when compiling and
+inside its array is checked then and leaves no code, as x86-64 folds
+it. `a_proven_build_lists_the_checks_x86_64_lists` requires the two back
+ends to list the same codes at the same positions for every test
+program both build.
 
 ## WebAssembly target build
 
@@ -16611,7 +16623,7 @@ preview 2 came, so a Lane name for preview 2 would be needed anyway:
 `wasi2-wasm32`, say. Recommended: (a).
 
 #### LN-2031: The WebAssembly target has no bakery `target` block or `lane run --target`
-- Status: open
+- Status: fixed in 64a7a73
 - Source: building the WebAssembly back end, 2026-12-30
 - Rules: LN-524
 
@@ -16625,6 +16637,15 @@ from the bakery is small (no stack size: WebAssembly's call stack is the
 engine's; memory is laid out when compiling), so this is a short
 change to `native/target.rs` and the bakery's target list, left out here
 to keep this build's edits to shared files small.
+
+Built: a `target` block may name `system: "wasi-wasm32",`; `lane build
+--target web` and `lane run --target web` then build the module, the
+program checked as for the machine running the compiler. The block's
+`memory__mebibytes` bounds the module's memory (L1461), and its
+`stack__kibibytes` is the engine's call stack the module may use
+(LN-2034). `lane run --target wasi-wasm32` (or a block) builds the
+module and runs it under a WASI engine installed on the machine, with
+the program's folder as the module's (LN-2402).
 
 #### LN-2032: A nullable scalar in WebAssembly is two values
 - Status: decision needed (built as (a))
@@ -16668,7 +16689,7 @@ sizes its stack. (c) Copy the routine's objects out on each call and
 back on each return. Recommended: (b), when a program needs it.
 
 #### LN-2034: WebAssembly's call stack isn't sized from the program
-- Status: open
+- Status: fixed in 64a7a73 (built as LN-2401's (a))
 - Source: building the WebAssembly back end, 2026-12-30
 - Rules: R5
 
@@ -16679,9 +16700,13 @@ engine's choice (wasmtime's default is 512 KiB; browsers differ). A
 module checks each cycle's depth as the VM does, but a deep enough
 recursion with large frames could run out of the engine's stack first,
 which the engine reports as a trap (exit status 134 under
-`tools/wasm/run_wasi.py`), not as a coded Lane error. The bound the
-compiler knows could be written into the module's documentation, or
-checked against a host's stated limit: nothing does that yet.
+`tools/wasm/run_wasi.py`), not as a coded Lane error. Built: the
+compiler bounds the deepest stack the module can use by a stated frame
+model (`src/wasm/stack.rs`, LN-2401), writes it into the module (a
+`lane.stack` custom section), prints it on the build line, and refuses
+a module whose bound passes the target's stack (L1460): a bakery
+block's `stack__kibibytes`, or wasmtime's default 512 KiB. `lane run
+--target` gives the engine that stack.
 
 #### LN-2035: What the WebAssembly back end doesn't compile yet
 - Status: open
@@ -16698,8 +16723,7 @@ collection whose capacity is known only when running, and arrays of
 text or of a named text type; a file name made when running, arguments, standard input and
 the outcome built-ins; module-level nullable records, text and arrays,
 and arrays of nullable values; tasks. A proven build (`--checks none`)
-is refused with exit status 64: it lists the checks left in the code
-built, which only the native back ends can do yet.
+is built (LN-2403).
 `src/wasm/README.md` lists what is compiled. 128-bit whole numbers,
 fixed point's range checks, `to_float` and `to_fixed`, fixed-point
 products, conversions with an offset or a fraction, views, rows of
@@ -16709,7 +16733,13 @@ fields (LN-2038), text with holes kept as a value, views of text, the
 text methods, named text types, and `read_file` and `file_length`
 (LN-2039), queues, sets and maps (LN-2041), and `==` and `/=` of text
 were refused at first and are built now (see the commits
-that change this entry).
+that change this entry). The fuzz oracle now runs every random program
+as WebAssembly too (LN-2400): of 2,000 seeds, 1,882 build and agree
+with the VM and 42 are refused, 17 of them for `{ all := ... }` stored
+in an array whose size is known only when running, 6 for arrays of
+nullable values, 6 for for-each over such arrays, 7 for arrays and
+views of unknown size, 3 for `==` of records and 1 for a view in a
+routine that recurses.
 
 #### LN-2036: A 128-bit whole number in WebAssembly is 16 bytes in memory
 - Status: decision needed (built as (a))
@@ -16860,7 +16890,7 @@ the room it is laid out in is unchanged. Found by
 narrower runs before 9d8c399 didn't cover.
 
 #### LN-2310: Random program 34 builds WebAssembly that wasmtime refuses
-- Status: fixed (see the commit that changes this entry)
+- Status: fixed in 9dd0b93
 - Source: merging the test and fuzz hygiene build with main, 2026-12-30 (`wasm::tests::fuzz_seeds_agree_with_the_vm`)
 - Rules: LN-2035; LN-2302
 
@@ -17704,3 +17734,83 @@ folder first and `disassemble` removes it after, so when the two ran
 at once one failed writing its code ("The system cannot find the path
 specified"). Both passed alone. Fixed: each call of `scratch` gets a
 folder of its own.
+
+## WebAssembly and Cortex-M round 2 build, 2026-12-31
+
+#### LN-2400: Random programs didn't run as WebAssembly in the fuzz tests
+- Status: fixed in d395499
+- Source: WebAssembly and Cortex-M round 2 build, 2026-12-31
+- Rules: LN-2035; LN-324, LN-430
+
+The fuzz oracle (`src/fuzz/oracle.rs`) ran each random program on the
+VM, with `--audit-checks`, natively on Windows and natively on Linux;
+the WebAssembly back end saw only a slice of 300 seeds, in its own
+test. Now WebAssembly is an engine of the oracle: each program that
+runs on the VM is built as a module and run under wasmtime, in batches
+of 400 a process, and its output, error and exit status must be the
+VM's (`wasm`, and `wasm-build` for a build that stops where the VM
+doesn't, are mismatches, reduced and saved as any other). A program the
+back end refuses (L1320) is counted in the summary by reason, as native
+code's refusals are, and fails nothing. `LANE_FUZZ_WASM=0` leaves the
+engine out; without wasmtime's Python bindings the modules are built
+and not run. The first run found LN-2310 and seed 588's like fault.
+
+#### LN-2401: How a WebAssembly module's call stack is bounded
+- Status: decision needed (built as (a))
+- Source: building LN-2034, 2026-12-31
+- Rules: R5; LN-2034
+
+The engine owns the call stack, and its frames are the engine's machine
+code's, so no compiler can know their exact size. Options: (a) as
+built: a stated frame model (64 bytes a frame and 16 a value, for each
+parameter and local and 16 operands, plus 8 KiB for the runtime and a
+WASI call) along the deepest chain of calls, with each recursion cycle
+at its stated depth; the bound is written into the module (`lane.stack`)
+and must fit the target's `stack__kibibytes` (512 KiB, wasmtime's
+default, when not written), else L1460. (b) Count only calls: the
+deepest chain's number of calls, written into the module for the host
+to compare with its own limit; nothing refused. (c) A check in the
+module itself: a global counting the values in use, stopping with a
+coded Lane error before the engine's stack would run out. For example,
+`factorial__count_i` with `-- recursion <= 100_000;` needs about
+100,001 frames of 336 bytes, 33 MB: with (a) `lane build --target
+wasi-wasm32` refuses it (L1460) unless a bakery target gives
+`stack__kibibytes: 40_000`; with (b) it builds and may trap; with (c)
+it builds and stops with a Lane error where the engine would trap.
+Compared: Clang, Rust and Emscripten size only their shadow stacks in
+linear memory and leave the engine's to the engine. Recommended: (a),
+with the model checked against wasmtime's frames as the target matures.
+
+#### LN-2402: `lane run --target wasi-wasm32` uses an engine installed on the machine
+- Status: decision needed (built as (a))
+- Source: building LN-2031, 2026-12-31
+- Rules: R52; LN-2031
+
+`lane run` of a WebAssembly target needs a WASI engine, which the
+compiler doesn't carry (it has no dependencies). Options: (a) as built:
+the first of `LANE_WASM_RUNNER` (a command), the `wasmtime` command,
+and Python's wasmtime bindings running the runner the tests use
+(`tools/wasm/run_wasi.py`, carried in `lane`); with none, a message
+saying what to install, exit status 69. (b) An interpreter of
+WebAssembly written into `lane`: no installation, but a second engine
+to qualify, and slower. (c) No `lane run` for the target: build, then
+run the module by hand. For example, `lane run day01.lane --target
+web` on a machine with wasmtime runs `wasmtime run -W
+max-wasm-stack=262144 --dir <folder>::. <module>`. Compared: `cargo
+run --target wasm32-wasip1` uses the runner `.cargo/config.toml` names;
+Zig's `zig build run -fwasmtime` uses wasmtime. Recommended: (a).
+
+#### LN-2403: A proven build isn't made for WebAssembly
+- Status: fixed in 64a7a73
+- Source: WebAssembly and Cortex-M round 2 build, 2026-12-31
+- Rules: R115; LN-1334, LN-2035, LN-2009
+
+`lane build --target wasi-wasm32 --checks none` was refused with exit
+status 64: the module's code wasn't traced, so the checks left in it
+couldn't be listed. Now the back end traces each failure path it writes
+(every stop goes through one routine, `FnGen::stop`), and a proven
+build lists each one left (L0853) through the native back ends'
+certification (`native::certify_trace`, as the Cortex-M4 does), writing
+the module only when none is left. `a_proven_build_lists_the_checks_x86_64_lists`
+in `wasm/tests.rs` requires the same codes at the same positions as
+x86-64 for every test program both build.
