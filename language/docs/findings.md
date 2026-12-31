@@ -54,7 +54,7 @@ sits in the section where it was registered, whatever its ID):
 
 | Area | IDs (lowest to highest) | open | decision needed | decided | fixed | wontfix | deferred | duplicate | Total |
 |------|-----|-----:|----------------:|--------:|------:|--------:|---------:|----------:|------:|
-| Language design | 001-1944 | 101 | 21 | 63 | 226 | 7 | 1 | 2 | 421 |
+| Language design | 001-1944 | 98 | 21 | 63 | 228 | 7 | 1 | 3 | 421 |
 | Consistency audit, 2026-11-29 | 987-1144 | 8 | 0 | 2 | 25 | 0 | 0 | 0 | 35 |
 | Compiler and checker | 079-1386 | 18 | 0 | 0 | 21 | 0 | 0 | 0 | 39 |
 | Engines and native | 106-1182 | 17 | 0 | 1 | 13 | 0 | 0 | 0 | 31 |
@@ -74,7 +74,7 @@ sits in the section where it was registered, whatever its ID):
 | Fixed point | 920-1346 | 9 | 0 | 0 | 5 | 0 | 0 | 0 | 14 |
 | Advent of Code starter kit | 1100-1415 | 3 | 5 | 0 | 7 | 0 | 0 | 0 | 15 |
 | Stage 1 | 1120-1417 | 14 | 1 | 1 | 9 | 0 | 0 | 0 | 25 |
-| Concurrency build | 1260-2172 | 16 | 18 | 7 | 8 | 0 | 0 | 0 | 49 |
+| Concurrency build | 1260-2172 | 15 | 18 | 7 | 9 | 0 | 0 | 0 | 49 |
 | Text type build | 1200-1210 | 6 | 0 | 2 | 3 | 0 | 0 | 0 | 11 |
 | Help audit, 2026-11-30 | 1450-1538 | 6 | 5 | 1 | 51 | 0 | 0 | 0 | 63 |
 | Advent of Code 2026 feedback | 1514-1951 | 15 | 9 | 9 | 53 | 1 | 0 | 1 | 88 |
@@ -93,9 +93,10 @@ sits in the section where it was registered, whatever its ID):
 | Stage 1 parser build | 2090-2102 | 9 | 1 | 0 | 3 | 0 | 0 | 0 | 13 |
 | Prover phase 3, part 2 | 2270-2274 | 2 | 0 | 0 | 2 | 0 | 0 | 1 | 5 |
 | Native kernel build | 2240-2248 | 1 | 7 | 0 | 1 | 0 | 0 | 0 | 9 |
-| **Total** | | **386** | **162** | **107** | **565** | **9** | **1** | **7** | **1237** |
+| Test and fuzz hygiene build, 2026-12-30 | 2300-2308 | 1 | 0 | 0 | 7 | 1 | 0 | 0 | 9 |
+| **Total** | | **383** | **162** | **107** | **575** | **10** | **1** | **8** | **1246** |
 
-Duplicates: LN-626 is a duplicate of LN-960, LN-1319 of LN-470, LN-1839 and LN-1888 of LN-1693, LN-1951 of LN-1944, LN-2063 of LN-2171, and LN-2274 of LN-1580. The register's counts are
+Duplicates: LN-626 is a duplicate of LN-960, LN-1319 of LN-470, LN-1581, LN-1839 and LN-1888 of LN-1693, LN-1951 of LN-1944, LN-2063 of LN-2171, and LN-2274 of LN-1580. The register's counts are
 re-run whenever entries change status in bulk; if the table and the entries
 disagree, the entries are right.
 
@@ -4895,7 +4896,7 @@ about such values, but nothing wrong. To do: 256-bit intervals in the
 checker too.
 
 #### LN-1579: The timing analysis counts a 128-bit operation as a 64-bit one
-- Status: open
+- Status: fixed (6672f2a): an instruction whose result is a 128-bit number costs its opcode's cycles 128 times for a product, a quotient, `rem`, `mod` or a conversion (one step per bit of its routine), and twice for a sum, a difference or a negation (12.3); `timing::tests::a_128_bit_product_costs_its_routine`
 - Source: building LN-1403, 2026-12-02
 - Rules: 12.3; LN-1403
 
@@ -4906,7 +4907,7 @@ computes in 128 bits gets an estimate below its real time. To do: cost
 the 128-bit routines (or refuse 128-bit arithmetic in a task's step).
 
 #### LN-1580: A row of a constant array, passed with its dimensions named, isn't built natively
-- Status: open
+- Status: fixed (6672f2a): the constant is a view held by a constant (LN-1103), and the lowering's search for parameters that take views with steps (`ir::analysis::strided_params`) followed parameters and for-each items, not constants holding views; now a constant whose value may be a view with steps of its own counts too, so its rows and columns are passed with their steps (`native::differential::rows_of_a_held_view_pass_with_their_steps`, on Windows and Linux). Seed 1793 fails this way on main (3a57a8a) and not on other commits because a seed names another program wherever the generator or the checker differs (LN-2302), not from nondeterminism
 - Source: fuzzing while building LN-1403 (seed 1793 of seeds 1000 to 4999), 2026-12-02
 - Rules: R84, R56
 
@@ -4920,7 +4921,7 @@ compiler too, so not from 128-bit numbers. To do: find the cause, and
 keep the program as a test.
 
 #### LN-1581: Seeds from 1000 on leave failures the checker refuses
-- Status: open
+- Status: duplicate of LN-1693 (the same L0625 and L0724 rejections by the generator; fixed there, 6672f2a)
 - Source: fuzzing while building LN-1403, 2026-12-02
 - Rules: LN-1505
 
@@ -12061,7 +12062,7 @@ so a test can try both ends, as a bus's jitter needs. A real bus is
 never instant. Recommended: (a), with (c) later.
 
 #### LN-2171: A regex test's 60-second bound fails on a loaded machine
-- Status: open
+- Status: fixed (6672f2a), as recommended (a): the matcher counts its steps on each thread when testing (`regex::run::steps`), and this test, `tests_patterns`'s twin and `regex::tests::a_pathological_pattern_runs_in_linear_time` (which compared two times, and failed on main under load) bound the count by `2 * k * (n + 1)` for a program of `k` instructions on `n` characters, and the last checks that ten times the text takes at most ten times the steps; no test of the patterns reads a clock (LN-2301; other waits, LN-2303 and LN-2304); `native::lldb_tests::lldb_runs_the_debugger_checks`, which LN-2063 adds, runs a session the backstop stops again, up to three times (LN-2307, 2655e84)
 - Source: links build, 2026-12-30 (the full suite, with several builds running at once)
 - Rules: LN-1837
 
@@ -13875,7 +13876,7 @@ help from the program's names, or one that says "another reading" in
 words.
 
 #### LN-1693: The fuzzer writes programs the checker refuses, past seed 200
-- Status: fixed in part (e7e2083): a number written by `write_output` that the checker can work out (a constant, or one made with a capacity) is now a leaf, so it is never constant arithmetic past 64 bits or a division by zero (seed 568 of 600 after LN-028's generator); constant arguments outside a parameter's range remain: after the 2026-12-26 merges (eeb4466) five of 2,000 seeds are still refused, 675 and 1398 (L0625) and 892, 1589 and 1745 (L0724), and every program that runs agrees on every engine. LN-1839 and LN-1888 are duplicates of this entry
+- Status: fixed (6672f2a): the generator works out what the checker folds (literals, module constants, capacities, and local constants that fold themselves) with the engines' arithmetic, keeps a local constant only if its value folds within 64 bits with no zero divisor, gives a folded expression its one value as its interval, and bounds a quotient from the corners of its operands and `rem` and `mod` by the dividend where it is smaller than the divisor; a number written in a hole is a node of the tree, so the repair reaches an argument there (LN-2300). `LANE_FUZZ_SEEDS=2000 cargo test --release fuzz` passes with no exemptions: 0 rejected, every engine agreeing, 1,924 programs run natively on Windows and on Linux (12.2 says what the generator guarantees). Seeds 2000 to 6999 on the VM and the audit (`LANE_FUZZ_NATIVE=0`): none rejected, none disagreeing, but seed 6633, a valid program on which the checker overflows its stack (LN-2306). Of the earlier causes: seeds 675 and 1398 (L0625) were local constants of capacities and constants the generator didn't know were folded; 892, 1589 and 1745 (L0724) were quotients whose intervals the generator over-widened, in holes the repair couldn't reach. LN-1839, LN-1888 and LN-1581 are duplicates of this entry
 - Source: running `LANE_FUZZ_SEEDS=2000 cargo test --release fuzz` for LN-1655, 2026-12-25
 - Rules: L0625, L0724; the compiler-core tier of CONTRIBUTING.md
 
@@ -14273,7 +14274,7 @@ checked, and nothing uses them. Expected: the program's memory, and DMA
 buffers (R62, 11.3a), placed in the regions that allow them.
 
 #### LN-1888: The 2000-seed fuzz run fails: the generator writes programs the checker rejects
-- Status: duplicate of LN-1693 (the same nine seeds, found again while building device registers)
+- Status: duplicate of LN-1693 (the same nine seeds, found again while building device registers; fixed there, 6672f2a)
 - Source: device registers build, 2026-12-25; `LANE_FUZZ_SEEDS=2000 cargo test --release fuzz`
 - Rules: L0724, L0625
 
@@ -14801,7 +14802,7 @@ case-insensitive matching (`grep -i`); (5) `sed`'s replacement text,
 `&` and `\1` to `\9`, from the groups; (6) GNU's extensions (LN-1833).
 
 #### LN-1839: The fuzz run of 2000 seeds writes programs the checker refuses
-- Status: duplicate of LN-1693 (the same generator rejections, found again while building LN-476; seed 1793's L0728 no longer occurs after e7e2083)
+- Status: duplicate of LN-1693 (the same generator rejections, found again while building LN-476; seed 1793's L0728 no longer occurs after e7e2083; fixed there, 6672f2a)
 - Source: building LN-476, 2026-12-26
 - Rules: LN-980
 
@@ -17183,7 +17184,7 @@ owner's call. Recommended: (c) for the context as a whole, with (b) as
 well if programs need a per-arm fact.
 
 #### LN-2274: Fuzz seed 1793 isn't built natively (L0701, a view with steps as an argument)
-- Status: duplicate of LN-1580 (the same seed and the same L0701; its fix, in `ir/analysis.rs`'s `strided_params`, is on the fuzz-hygiene branch, not yet merged)
+- Status: duplicate of LN-1580 (the same seed and the same L0701; its fix, in `ir/analysis.rs`'s `strided_params`, is merged with the fuzz-hygiene branch)
 - Source: `LANE_FUZZ_SEEDS=2000 cargo test --release fuzz`, prover phase 3, part 2, 2026-12-30
 - Rules: related LN-980
 
@@ -17425,3 +17426,140 @@ can rely on, and would also give `lane timing` its unit. `--real-time`
 on anything but a test program is L1402. Its output differs from the
 VM's wherever a measured fault appears, so the differential tests
 compare it with the faults left out (`native/kernel/tests.rs`).
+
+## Test and fuzz hygiene build, 2026-12-30
+
+#### LN-2300: A repair can't reach an argument inside a `write_output` hole
+- Status: fixed (6672f2a)
+- Source: test and fuzz hygiene build, 2026-12-30 (seeds 892, 1589 and 1745 of LN-1693)
+- Rules: L0724, LN-1240; LN-1693
+
+The random programs clamp a store or an argument the checker finds
+always outside its range (`reduce::repair`), but a number written in a
+hole (`write_output("{f__count_i(x, y)}")`) was kept as raw text, so the
+repair found no expression to clamp, and the program stayed rejected.
+Fixed: a hole of one value is a node of the tree (`E::Hole`), so the
+repair and the reducer reach inside it.
+
+#### LN-2301: A second regex test bounds its pattern search by wall time
+- Status: fixed (6672f2a)
+- Source: test and fuzz hygiene build, 2026-12-30; LN-2171
+- Rules: LN-2171
+
+`tests_patterns::a_pathological_pattern_runs_in_linear_time_on_every_engine`
+had the same 60-second bound as LN-2171's test, and
+`regex::tests::a_pathological_pattern_runs_in_linear_time` compared two
+times (the long search within 40 times the short one, plus 50
+milliseconds), which failed on main under load. Fixed as LN-2171: each
+counts the matcher's steps instead.
+
+#### LN-2302: Seed numbers name a different program on another commit
+- Status: wontfix (a seed's program is saved where it fails)
+- Source: test and fuzz hygiene build, 2026-12-30; LN-1580
+- Rules: LN-324
+
+A seed fixes the random choices, not the program: any change to the
+generator changes what most seeds make from the first choice that
+differs, and the oracle's repairs (`reduce::repair`) follow the
+checker's diagnostics, so a change to the ranges changes the program
+too. So seed 1793 was LN-1580's held view on one branch and a passing
+program on another, with no nondeterminism (`the_generator_is_deterministic`
+holds, and the same commit gives the same program every run). The
+program that fails is saved with its seed in `target/lane-fuzz/`, and a
+finding keeps its reduced program, so nothing depends on the number.
+
+#### LN-2303: Tests' backstops against a hang are short enough to fail under load
+- Status: fixed (6672f2a)
+- Source: test and fuzz hygiene build, 2026-12-30; LN-2171
+- Rules: LN-2171
+
+Three waits only stop a test that would otherwise hang: the debugger
+tests wait 60 seconds for a message from the server
+(`debug/tests.rs`), the LLDB tests 120 seconds for a session
+(`native/lldb_tests.rs`), and the random programs 30 seconds for a
+native program (`fuzz/oracle.rs`). Each can pass on a loaded machine
+(LN-2171's test ran past 60 seconds that way), failing a test that
+would have passed. Fixed: 600 seconds for the debugger, 300 for a
+native program, and 300 for an LLDB session, tried up to three times
+(LN-2307, 2655e84), still finite so a real hang fails.
+
+#### LN-2304: The reducer's test gives the reduction 15 seconds
+- Status: fixed (6672f2a)
+- Source: test and fuzz hygiene build, 2026-12-30; LN-2171
+- Rules: LN-2171
+
+`fuzz::the_reducer_shrinks_a_program` reduced a program for at most 15
+seconds of wall time and then required it a third of its size; on a
+loaded machine the reduction could stop early and fail. The reduction
+ends by itself when no candidate is smaller, so the time is only a
+backstop: now 600 seconds.
+
+#### LN-2305: A seed that ends the process leaves no program behind
+- Status: fixed (6672f2a)
+- Source: test and fuzz hygiene build, 2026-12-30 (seed 6633, LN-2306)
+- Rules: LN-324
+
+The random programs saved a program only after its seed had run, so one
+that ended the whole test process, as a stack overflow does, left
+nothing to reproduce it with but its seed (LN-2302). Fixed: each
+program and its recipe are written to
+`target/lane-fuzz/running-N.lane` and `running-N.recipe` while it is
+checked and run, and removed after.
+
+#### LN-2306: The checker overflows its stack on a division by a loop's passes under a condition on them
+- Status: open
+- Source: test and fuzz hygiene build, 2026-12-30 (seed 6633 of seeds 2000 to 6999, reduced by hand)
+- Rules: R100, L0727; LN-2305
+
+`lane check` ends with "thread 'lane' has overflowed its stack" on:
+
+```lane
+constant SIX__COUNT_I := 6__count_i;
+procedure main(void) {
+    variable v__count_i range 0 .. 10__count_i := 0;
+    start loop_c {
+        start context_d if loop_c.restarts() <= v__count_i {
+            v__count_i := (v__count_i / SIX__COUNT_I).round_toward_zero() + (0 / loop_c.restarts()).round_toward_zero();
+            leave loop_c;
+        } end context_d;
+        restart loop_c if loop_c.restarts() < SIX__COUNT_I;
+        leave loop_c;
+    } end loop_c;
+    return;
+} end main;
+```
+
+Each part is needed: without the condition `loop_c.restarts() <=
+v__count_i`, without either quotient, or with a constant in place of
+`v__count_i` in the condition, it checks. A sound checker gives a
+diagnostic or none, never a crash. Not from the generator: the
+program is valid, and its divisor may be 0 at run time (L1002). Left
+for the ranges and the prover, which another build is changing; the
+random programs meet it once in 5,000 seeds (6633).
+
+#### LN-2307: An LLDB session can stop at `run` in a loaded full test run
+- Status: fixed in part (2655e84): a session the backstop stops, now after 300 seconds, is run again, up to three times, so a session that hangs once no longer fails the test (LN-2063 records the same failure); why LLDB stops answering is still unknown
+- Source: test and fuzz hygiene build, 2026-12-30 (the full suite after merging e625fe1, with a 2,000-seed fuzz run and the coreutils comparison running at once)
+- Rules: LN-2303
+
+`native::lldb_tests::lldb_runs_the_debugger_checks` failed once: the
+session for `fails.exe` (PDB) printed `(lldb) run` and nothing more
+until its backstop, 600 seconds since LN-2303 (120 before), ended it.
+Run alone on the same build it passes in 237 seconds; the full run
+before the merge passed too. Either LLDB hangs now and then when
+running a program that stops at a failed check, or its sessions run
+far slower under load than any bound would allow. Unknown which: to
+find out, keep the session's output on a timeout and rerun under load.
+
+#### LN-2308: Two Cortex-M4 tests share one scratch folder and remove each other's files
+- Status: fixed (4bd7340)
+- Source: test and fuzz hygiene build, 2026-12-30 (the full suite after merging 859cda5)
+- Rules: LN-1879
+
+`native::thumb::tests::the_encoder_agrees_with_capstone` and
+`branches_reach_their_labels` each disassemble with Capstone in
+`scratch("capstone")`, one folder per process; `scratch` empties the
+folder first and `disassemble` removes it after, so when the two ran
+at once one failed writing its code ("The system cannot find the path
+specified"). Both passed alone. Fixed: each call of `scratch` gets a
+folder of its own.

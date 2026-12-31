@@ -66,8 +66,25 @@ fn lldb() -> Command {
 
 /// LLDB's output (both streams) for `commands` on `exe`, run in batch
 /// mode, going on past a command that fails; `None` if LLDB doesn't
-/// start. A session still running after two minutes is stopped.
+/// start. A session the backstop stops (`attempt`) is run again, up to
+/// three times in all: on a loaded machine LLDB has been seen to print
+/// `(lldb) run` and then nothing until stopped, though the same session
+/// passes alone (LN-2063, LN-2171, LN-2307).
 fn session(exe: &Path, commands: &[&str]) -> Option<String> {
+    let mut last = None;
+    for _ in 0..3 {
+        match attempt(exe, commands)? {
+            (text, true) => return Some(text),
+            (text, false) => last = Some(text),
+        }
+    }
+    last
+}
+
+/// One LLDB session: its output, and whether it ended by itself before
+/// the backstop, five minutes, far above the time a session takes (well
+/// under a minute alone).
+fn attempt(exe: &Path, commands: &[&str]) -> Option<(String, bool)> {
     let mut c = lldb();
     c.arg("-b")
         .arg("-O")
@@ -82,9 +99,11 @@ fn session(exe: &Path, commands: &[&str]) -> Option<String> {
         .stderr(Stdio::piped());
     let mut child = c.spawn().ok()?;
     let start = Instant::now();
+    let mut ended = true;
     while child.try_wait().ok()?.is_none() {
-        if start.elapsed() > Duration::from_secs(120) {
+        if start.elapsed() > Duration::from_secs(300) {
             let _ = child.kill();
+            ended = false;
             break;
         }
         std::thread::sleep(Duration::from_millis(50));
@@ -100,7 +119,7 @@ fn session(exe: &Path, commands: &[&str]) -> Option<String> {
     if !text.contains("(lldb) target create") {
         return None;
     }
-    Some(text)
+    Some((text, ended))
 }
 
 /// `program` built both ways into `dir`: `pdb/NAME.exe` with `NAME.pdb`

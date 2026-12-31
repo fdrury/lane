@@ -227,17 +227,24 @@ fn a_pathological_pattern_runs_in_linear_time() {
     let p = compile(b"(a*)*b", E, false, INSTRUCTIONS_MAX).unwrap();
     let short = "a".repeat(2_000);
     let long = "a".repeat(20_000);
-    let t0 = std::time::Instant::now();
+    // Counted in steps, not timed, so a loaded machine can't fail it
+    // (LN-2171).
+    let s0 = run::steps();
     assert_eq!(p.search(short.as_bytes()), None);
-    let t1 = t0.elapsed();
-    let t0 = std::time::Instant::now();
+    let s1 = run::steps() - s0;
+    let s0 = run::steps();
     assert_eq!(p.search(long.as_bytes()), None);
-    let t2 = t0.elapsed();
-    // Ten times the text takes about ten times as long, never a hundred.
+    let s2 = run::steps() - s0;
+    // Ten times the text takes at most ten times the steps (a fixed cost
+    // and one per character), never a hundred; and each search keeps
+    // within the bound a search that never backtracks has.
     assert!(
-        t2 < t1 * 40 + std::time::Duration::from_millis(50),
-        "{t1:?} for 2,000 characters, {t2:?} for 20,000"
+        s2 <= s1 * 10,
+        "{s1} steps for 2,000 characters, {s2} for 20,000"
     );
+    assert!(s1 > 2_000 && s2 > 20_000, "{s1} {s2}");
+    let k = p.insts.len() as u64;
+    assert!(s2 <= 2 * k * 20_001, "{s2} steps, {k} instructions");
     // And the backtracking search gives up within its budget.
     assert_eq!(
         p.search_backtracking(short.as_bytes(), 1_000_000),

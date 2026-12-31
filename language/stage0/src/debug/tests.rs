@@ -138,7 +138,9 @@ impl Client {
     }
 
     fn receive(&mut self) -> Json {
-        match self.rx.recv_timeout(Duration::from_secs(60)) {
+        // Only a backstop for a server that never answers: far above any
+        // wait a loaded machine makes (LN-2303).
+        match self.rx.recv_timeout(Duration::from_secs(600)) {
             Ok(m) => m,
             Err(RecvTimeoutError::Timeout) => panic!(
                 "no message from the server; events so far: {:?}",

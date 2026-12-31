@@ -257,9 +257,17 @@ fn a_pathological_pattern_runs_in_linear_time_on_every_engine() {
     return;
 } end main;
 "#;
-    let t0 = std::time::Instant::now();
+    // Counted in the matcher's steps, not timed, so a loaded machine
+    // can't fail it (LN-2171): the VM searches twice (the program, then
+    // its IR read back), each within a bound linear in the text.
+    let s0 = crate::regex::search_steps();
     assert_eq!(run_in(&[], src, "main", ".".into()).unwrap(), "none\n");
-    assert!(t0.elapsed() < std::time::Duration::from_secs(60));
+    let steps = crate::regex::search_steps() - s0;
+    assert!(steps >= 200_000, "{steps}");
+    assert!(
+        steps <= crate::regex::pathological_bound(200_000, 2),
+        "{steps} steps"
+    );
 }
 
 #[test]

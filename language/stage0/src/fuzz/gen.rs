@@ -105,6 +105,9 @@ pub enum E {
     Len(Box<E>, Option<String>),
     /// `x.used()`.
     Size(Box<E>),
+    /// `"{x}"`: a text of one hole holding `x` as it is (LN-1240), kept
+    /// as a tree so a repair reaches an argument inside it (LN-1693).
+    Hole(Box<E>),
 }
 
 /// One dimension of a bracket: its name (two or more dimensions), its
@@ -379,6 +382,7 @@ impl E {
             E::Len(x, None) => format!("{}.capacity()", x.primary()),
             E::Len(x, Some(d)) => format!("{}.{d}.capacity()", x.primary()),
             E::Size(x) => format!("{}.used()", x.primary()),
+            E::Hole(x) => format!("\"{{{}}}\"", x.render()),
         }
     }
 
@@ -400,7 +404,12 @@ impl E {
     pub fn children(&self) -> Vec<&E> {
         match self {
             E::Raw(_) => vec![],
-            E::Un(_, x) | E::Field(x, _) | E::IsNull(x, _) | E::Len(x, _) | E::Size(x) => {
+            E::Un(_, x)
+            | E::Field(x, _)
+            | E::IsNull(x, _)
+            | E::Len(x, _)
+            | E::Size(x)
+            | E::Hole(x) => {
                 vec![x]
             }
             E::Bin(_, a, b) | E::Div(a, b, _) => vec![a, b],
@@ -425,7 +434,12 @@ impl E {
     pub fn children_mut(&mut self) -> Vec<&mut E> {
         match self {
             E::Raw(_) => vec![],
-            E::Un(_, x) | E::Field(x, _) | E::IsNull(x, _) | E::Len(x, _) | E::Size(x) => {
+            E::Un(_, x)
+            | E::Field(x, _)
+            | E::IsNull(x, _)
+            | E::Len(x, _)
+            | E::Size(x)
+            | E::Hole(x) => {
                 vec![x]
             }
             E::Bin(_, a, b) | E::Div(a, b, _) => vec![a, b],
@@ -774,6 +788,8 @@ pub struct Gen {
     next_name: u32,
     next_id: u32,
     consts: Vec<(String, i128, String)>,
+    /// Local constants the checker works out, and their values (LN-1693).
+    known: Vec<(String, i128)>,
     bits_consts: Vec<(String, u32, u64)>,
     recs: Vec<RecDef>,
     choices: Vec<ChoiceDef>,
@@ -890,6 +906,53 @@ fn overlaps(a: Iv, b: Iv) -> bool {
     a.0 <= b.1 && b.0 <= a.1
 }
 
+/// `a / b` rounded toward negative infinity, and toward positive.
+fn floor_div(a: i128, b: i128) -> i128 {
+    let q = a / b;
+    if a % b != 0 && ((a < 0) != (b < 0)) {
+        q - 1
+    } else {
+        q
+    }
+}
+
+fn ceil_div(a: i128, b: i128) -> i128 {
+    let q = a / b;
+    if a % b != 0 && ((a < 0) == (b < 0)) {
+        q + 1
+    } else {
+        q
+    }
+}
+
+/// The quotients of a dividend in `a` by a divisor in `b` other than 0,
+/// by any rounding: a quotient moves one way as each side does while the
+/// divisor keeps its sign, so the least and the greatest are at corners,
+/// one on each side of 0 when the divisor may have either sign.
+fn quotients(a: Iv, b: Iv) -> Iv {
+    let mut parts = Vec::new();
+    if b.0 < 0 {
+        parts.push((b.0, b.1.min(-1)));
+    }
+    if b.1 > 0 {
+        parts.push((b.0.max(1), b.1));
+    }
+    let (mut lo, mut hi) = (i128::MAX, i128::MIN);
+    for (d0, d1) in parts {
+        for x in [a.0, a.1] {
+            for d in [d0, d1] {
+                lo = lo.min(floor_div(x, d));
+                hi = hi.max(ceil_div(x, d));
+            }
+        }
+    }
+    if lo > hi {
+        (0, 0)
+    } else {
+        (lo, hi)
+    }
+}
+
 fn int_range_text(r: Iv) -> String {
     format!(" range {} .. {}", lit(r.0), lit(r.1))
 }
@@ -901,6 +964,7 @@ impl Gen {
             next_name: 1,
             next_id: 1,
             consts: Vec::new(),
+            known: Vec::new(),
             bits_consts: Vec::new(),
             recs: Vec::new(),
             choices: Vec::new(),
@@ -1140,7 +1204,19 @@ impl Gen {
         (self.k(v), (v, v))
     }
 
+    /// A whole-number expression and its interval. What the checker works
+    /// out exactly, constant arithmetic and capacities, has its one value
+    /// as its interval, so an argument or a store the checker finds always
+    /// outside is never made (L0724, LN-1693).
     pub(crate) fn int_expr(&mut self, depth: u32) -> (E, Iv) {
+        let (e, i) = self.int_node(depth);
+        match self.folded(&e) {
+            Some(Ok(v)) => (e, (v, v)),
+            _ => (e, i),
+        }
+    }
+
+    fn int_node(&mut self, depth: u32) -> (E, Iv) {
         if depth == 0 {
             return self.int_leaf();
         }
@@ -1194,31 +1270,48 @@ impl Gen {
                     b = E::raw("1__count_i");
                 }
                 let m = *self.rng.pick(ROUNDINGS);
-                let big = ai.0.abs().max(ai.1.abs());
-                let r = if bi.0 > 0 || bi.1 < 0 {
-                    let small = bi.0.abs().min(bi.1.abs()).max(1);
-                    let q = big / small + 1;
-                    (-q, q)
+                let bi = if b == E::raw("1__count_i") {
+                    (1, 1)
                 } else {
-                    (-big, big)
+                    bi
                 };
+                let r = quotients(ai, bi);
                 (E::Div(Box::new(a), Box::new(b), m), iv(r.0, r.1))
             }
             53..=59 => {
                 let (a, ai) = self.int_expr(d);
                 let (b, bi) = self.divisor(d);
                 let bmax = bi.0.abs().max(bi.1.abs());
+                // The least size a divisor other than 0 may have.
+                let bmin = if bi.0 > 0 {
+                    bi.0
+                } else if bi.1 < 0 {
+                    -bi.1
+                } else {
+                    1
+                };
+                let amax = ai.0.abs().max(ai.1.abs());
                 if self.rng.chance(50) {
-                    let r = if ai.0 >= 0 {
+                    // With the dividend's sign; the dividend itself when
+                    // smaller than every divisor.
+                    let r = if amax < bmin {
+                        ai
+                    } else if ai.0 >= 0 {
                         (0, ai.1.min(bmax - 1))
                     } else if ai.1 <= 0 {
                         (ai.0.max(-(bmax - 1)), 0)
                     } else {
-                        (-(bmax - 1), bmax - 1)
+                        (ai.0.max(-(bmax - 1)), ai.1.min(bmax - 1))
                     };
                     (E::Bin("rem", Box::new(a), Box::new(b)), iv(r.0, r.1))
                 } else {
-                    let r = if bi.0 > 0 {
+                    // With the divisor's sign; the dividend itself when it
+                    // has that sign and is smaller than every divisor.
+                    let r = if bi.0 > 0 && ai.0 >= 0 && ai.1 < bi.0 {
+                        ai
+                    } else if bi.1 < 0 && ai.1 <= 0 && ai.0 > bi.1 {
+                        ai
+                    } else if bi.0 > 0 {
                         (0, bi.1 - 1)
                     } else if bi.1 < 0 {
                         (bi.0 + 1, 0)
@@ -2057,6 +2150,7 @@ impl Gen {
                 let digits = digits.split_once("__").map_or(digits, |(d, _)| d);
                 (!digits.is_empty() && digits.chars().all(|c| c.is_ascii_digit() || c == '_'))
                     || self.consts.iter().any(|(n, _, _)| n == s)
+                    || self.known.iter().any(|(n, _)| n == s)
                     || self.bits_consts.iter().any(|(n, _, _)| n == s)
             }
             E::Un(_, _) | E::Bin(..) | E::Chain(..) | E::Div(..) => {
@@ -2075,6 +2169,90 @@ impl Gen {
                 e.children().into_iter().all(|c| self.maybe_constant(c))
             }
             _ => self.is_constant(e),
+        }
+    }
+
+    /// What the checker works out for `e` when checking (`fold_constant`,
+    /// LN-1693): `None` if it isn't constant arithmetic of literals,
+    /// constants and capacities; `Some(Err(()))` if a step leaves 64 bits
+    /// or divides by 0, which is L0625 in a constant's value; otherwise
+    /// its value, with the engines' arithmetic (`semantics`).
+    fn folded(&self, e: &E) -> Option<Result<i128, ()>> {
+        use crate::ast::{BinOp, Rounding};
+        let fits = |v: i128| i64::try_from(v).is_ok();
+        let step = |op: BinOp, a: i128, b: i128| -> Result<i128, ()> {
+            if !fits(a) || !fits(b) {
+                return Err(());
+            }
+            match crate::semantics::binary(op, a as i64, b as i64) {
+                Some(Ok(v)) => Ok(i128::from(v)),
+                _ => Err(()),
+            }
+        };
+        match e {
+            E::Raw(s) => {
+                if let Some((_, v, _)) = self.consts.iter().find(|(n, _, _)| n == s) {
+                    return Some(if fits(*v) { Ok(*v) } else { Err(()) });
+                }
+                if let Some((_, v)) = self.known.iter().find(|(n, _)| n == s) {
+                    return Some(Ok(*v));
+                }
+                let (neg, rest) = match s.strip_prefix('-') {
+                    Some(r) => (true, r),
+                    None => (false, s.as_str()),
+                };
+                let digits = rest.split_once("__").map_or(rest, |(d, _)| d);
+                if digits.is_empty() || !digits.chars().all(|c| c.is_ascii_digit() || c == '_') {
+                    return None;
+                }
+                let v: i128 = digits.replace('_', "").parse().ok()?;
+                Some(Ok(if neg { -v } else { v }))
+            }
+            E::Len(..) => self
+                .int_leaves()
+                .into_iter()
+                .find(|(x, _)| x == e)
+                .and_then(|(_, i)| (i.0 == i.1 && i.1 < BIG).then_some(Ok(i.0))),
+            E::Un("-", x) => Some(self.folded(x)?.and_then(|v| {
+                let n = -v;
+                if fits(v) && fits(n) {
+                    Ok(n)
+                } else {
+                    Err(())
+                }
+            })),
+            E::Bin(op, a, b) => {
+                let op = match *op {
+                    "-" => BinOp::Sub,
+                    "rem" => BinOp::Rem,
+                    "mod" => BinOp::Mod,
+                    _ => return None,
+                };
+                let (a, b) = (self.folded(a)?, self.folded(b)?);
+                Some(a.and_then(|a| b.and_then(|b| step(op, a, b))))
+            }
+            E::Chain(op, xs) => {
+                let op = match *op {
+                    "+" => BinOp::Add,
+                    "*" => BinOp::Mul,
+                    _ => return None,
+                };
+                let mut vals = Vec::new();
+                for x in xs {
+                    vals.push(self.folded(x)?);
+                }
+                let mut acc = vals[0];
+                for v in &vals[1..] {
+                    acc = acc.and_then(|a| v.and_then(|b| step(op, a, b)));
+                }
+                Some(acc)
+            }
+            E::Div(a, b, m) => {
+                let r = Rounding::from_method(m)?;
+                let (a, b) = (self.folded(a)?, self.folded(b)?);
+                Some(a.and_then(|a| b.and_then(|b| step(BinOp::Div(r), a, b))))
+            }
+            _ => None,
         }
     }
 
@@ -2148,7 +2326,7 @@ impl Gen {
         if hole_holds(&text) {
             return S::Write {
                 id,
-                value: E::raw(format!("\"{{{text}}}\"")),
+                value: E::Hole(Box::new(e)),
             };
         }
         let n = self.fresh();
@@ -2417,21 +2595,27 @@ impl Gen {
                 }
             }
             38..=45 => {
-                // A local constant, computed when the program runs.
-                // Not constant arithmetic, which is folded when checking
-                // (an overflow or a zero divisor there is L0625).
+                // A local constant, computed when the program runs, or
+                // worked out when checking: constant arithmetic and
+                // capacities are folded then, where a step past 64 bits
+                // or a zero divisor is L0625 (LN-1693), so only one that
+                // folds is kept.
                 let (mut e, mut i) = self.int_expr(3);
                 for _ in 0..6 {
-                    if !self.is_constant(&e) {
+                    if !self.maybe_constant(&e) || matches!(self.folded(&e), Some(Ok(_))) {
                         break;
                     }
                     (e, i) = self.int_expr(3);
                 }
-                if self.is_constant(&e) {
+                if self.maybe_constant(&e) && !matches!(self.folded(&e), Some(Ok(_))) {
                     let v = self.pick_value();
                     (e, i) = (self.k(v), (v, v));
                 }
                 let name = format!("C{n}__COUNT_I");
+                if let Some(Ok(v)) = self.folded(&e) {
+                    self.known.push((name.clone(), v));
+                    i = (v, v);
+                }
                 // A constant of a value with no calculated range has none.
                 let i = if self.unbounded(&e) { (-BIG, BIG) } else { i };
                 self.add_var(name.clone(), Ty::Int(i), false);

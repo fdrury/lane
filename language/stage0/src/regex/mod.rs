@@ -32,7 +32,19 @@ mod run;
 mod tests;
 
 pub use resolve::resolve;
+#[cfg(test)]
+pub(crate) use run::steps as search_steps;
 pub use run::Spent;
+
+/// The most steps the VM's searches may take for `(a*)*b`, never
+/// backtracking, on `n` characters, `runs` times (`run::steps`): a bound
+/// linear in `n`, for the tests that a pathological pattern costs no
+/// more (LN-2171).
+#[cfg(test)]
+pub(crate) fn pathological_bound(n: u64, runs: u64) -> u64 {
+    let p = compile(b"(a*)*b", Flavour::Extended, false, INSTRUCTIONS_MAX).unwrap();
+    runs * 2 * p.insts.len() as u64 * (n + 1)
+}
 
 /// How a pattern is written: POSIX basic (`grep`, `sed`, `expr`) or
 /// extended (`grep -E`, `awk`) syntax.

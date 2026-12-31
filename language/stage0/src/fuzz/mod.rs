@@ -73,6 +73,20 @@ pub(crate) fn sample(
 /// intervals reject, and run it (Linux in a later batch).
 fn prepare(seed: u64, engines: Engines) -> Case {
     let mut prog = Gen::program(seed);
+    // Saved while it is checked and run, so a program that ends the
+    // process (a stack overflow, LN-2305) leaves itself behind.
+    let running = save_dir(seed).with_file_name(format!("running-{seed}.lane"));
+    let _ = std::fs::create_dir_all(running.parent().unwrap());
+    let recipe = running.with_extension("recipe");
+    let _ = std::fs::write(&running, prog.render());
+    let _ = std::fs::write(&recipe, &prog.recipe);
+    let case = prepare_saved(seed, prog, engines);
+    let _ = std::fs::remove_file(&running);
+    let _ = std::fs::remove_file(&recipe);
+    case
+}
+
+fn prepare_saved(seed: u64, mut prog: Prog, engines: Engines) -> Case {
     let mut repairs = 0;
     for _ in 0..8 {
         let src = prog.render();
@@ -615,7 +629,9 @@ fn the_reducer_shrinks_a_program() {
     let recipe = prog.recipe.clone();
     let mut still = |p: &Prog| checks(p, &recipe);
     assert!(still(&prog));
-    let (small, _) = reduce::reduce(prog.clone(), &mut still, Duration::from_secs(15));
+    // The reduction ends when no candidate is smaller; the time is only a
+    // backstop, far above what a loaded machine takes (LN-2304).
+    let (small, _) = reduce::reduce(prog.clone(), &mut still, Duration::from_secs(600));
     assert!(still(&small));
     assert!(
         small.render().lines().count() * 3 < prog.render().lines().count(),

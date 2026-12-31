@@ -48,7 +48,11 @@ fn capstone() -> Option<&'static Vec<String>> {
 }
 
 fn scratch(name: &str) -> PathBuf {
-    let dir = std::env::temp_dir().join(format!("lane-thumb-{}-{name}", std::process::id()));
+    // One folder per call: two tests running at once that ask for the
+    // same name must not remove each other's files (LN-2308).
+    static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    let n = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let dir = std::env::temp_dir().join(format!("lane-thumb-{}-{name}-{n}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
     dir
