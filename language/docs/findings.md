@@ -54,7 +54,7 @@ sits in the section where it was registered, whatever its ID):
 
 | Area | IDs (lowest to highest) | open | decision needed | decided | fixed | wontfix | deferred | duplicate | Total |
 |------|-----|-----:|----------------:|--------:|------:|--------:|---------:|----------:|------:|
-| Language design | 001-1944 | 98 | 20 | 64 | 228 | 7 | 1 | 3 | 421 |
+| Language design | 001-1944 | 98 | 20 | 63 | 229 | 7 | 1 | 3 | 421 |
 | Consistency audit, 2026-11-29 | 987-1144 | 8 | 0 | 2 | 25 | 0 | 0 | 0 | 35 |
 | Compiler and checker | 079-1386 | 18 | 0 | 0 | 21 | 0 | 0 | 0 | 39 |
 | Engines and native | 106-1182 | 17 | 0 | 1 | 13 | 0 | 0 | 0 | 31 |
@@ -98,7 +98,8 @@ sits in the section where it was registered, whatever its ID):
 | Kernel round 3 build, 2026-12-31 | 2340-2355 | 0 | 9 | 0 | 4 | 0 | 0 | 1 | 14 |
 | C interoperability build, 2026-12-31 | 2320-2339 | 8 | 11 | 0 | 0 | 0 | 0 | 1 | 20 |
 | Taster round 2 build, 2026-12-31 | 2380-2394 | 4 | 3 | 0 | 5 | 0 | 0 | 0 | 12 |
-| **Total** | | **390** | **194** | **108** | **597** | **10** | **1** | **10** | **1310** |
+| Wider whole numbers build, 2026-12-31 | 2450-2453 | 2 | 2 | 0 | 0 | 0 | 0 | 0 | 4 |
+| **Total** | | **392** | **196** | **107** | **598** | **10** | **1** | **10** | **1314** |
 
 Duplicates: LN-626 is a duplicate of LN-960, LN-1319 of LN-470, LN-1581, LN-1839 and LN-1888 of LN-1693, LN-1951 of LN-1944, LN-2063 of LN-2171, LN-2274 of LN-1580, and LN-2339 and LN-2347 of LN-2310. The register's counts are
 re-run whenever entries change status in bulk; if the table and the entries
@@ -4694,7 +4695,8 @@ two 64-bit numbers, a running total of such products in a bounded loop
 works too, and a local computed from one takes 128 bits (LN-1570).
 Stored into a declared 64-bit range it is checked there (L1020), and
 where only 64 bits will do (an index) it is L0866, as any 128-bit value.
-A range calculated beyond 128 bits is L0723, naming the range (LN-1940).
+A range calculated beyond 128 bits is held in 256, and one beyond 256
+is L0723, naming the range (LN-1940).
 
 #### LN-1573: A fixed-point value stays within 64 bits
 - Status: fixed (a3da725): a fixed-point range beyond 64 bits of steps is held in 128 bits on both engines: stored, summed, compared, rescaled (a conversion, exact in 256 bits, LN-1574), shown, made a float and range-checked (decided by the owner, 2026-12-25: (b))
@@ -4713,7 +4715,7 @@ until a program needs it. Built (b): `variable total__metres_q range
 rescales exactly (LN-1746).
 
 #### LN-1940: A 128-bit `range ?` local whose calculated range passes 128 bits
-- Status: decided (owner, 2026-12-31): (b), whole numbers wider than 128 bits, chosen by range like 128-bit ones
+- Status: fixed (112ed7a): a whole number whose range goes beyond 128 bits is held in 256 on the VM and natively, chosen by its range (declared, calculated by `range ?`, or a literal's) as a 128-bit one is; beyond 256 bits is L0723 or L0106, naming the widest (decided by the owner, 2026-12-31: (b))
 - Source: building LN-1753, 2026-12-29
 - Rules: R86, R98; LN-1570, LN-1753
 
@@ -4730,6 +4732,27 @@ checked, L1020, and the arithmetic stops past 128 bits, L1009). Options:
 a value past 128 bits stops when the program runs. Ada declares every
 object's range; SPARK proves no overflow when compiling. Recommended:
 (a), one rule for both widths, found when compiling.
+
+Built (b): the widths are 64, 128 and 256 bits, the smallest that
+holds the range, fixed when compiling (`types::Width`). `variable
+q__count_i range ? := p__count_i * p__count_i * p__count_i;` with
+`p__count_i` up to 2^64 holds the exact cube in 256 bits; a declared
+range, a literal (to 2^255 - 1, in hex or binary too, and in the stage 1
+lexer) and a constant beyond 128 bits are 256-bit too. Everything a
+128-bit number does a 256-bit one does: arithmetic stopping on overflow
+(L1009), comparisons, `minimum`, `maximum`, `absolute_value`, every
+rounding of `/`, `rem` and `mod`, range checks, holes, `parse_integer()`
+(the destination decides the width, LN-1571), `to_float` (binary64; a
+binary32 place is L0866), narrowing where stored into a narrower range
+(checked, L1020), L0866 where 64 bits are needed, and a unit conversion
+exact inside (512 bits on the VM, five words natively). The values are
+`int::Int`, a fixed-width two's complement number with no heap; the
+ranges keep their bounds in 576 bits. Natively a sum, a difference, a
+negation and a comparison are inline carry chains four words long; a
+product, a quotient, a conversion, text, parsing and a float are
+routines (`huge_runtime.rs`). WebAssembly (L1320), Cortex-M (L1300) and
+the FPGA (L1204) refuse a 256-bit number by name. The widest width is
+LN-2450; fixed point stays at 128 bits (LN-2451).
 
 #### LN-1941: A fixed-point bound written as a decimal whose digits pass 128 bits is "not a number"
 - Status: open
@@ -18879,3 +18902,89 @@ Rather than reporting a gap the run did not leave, `lane taste
 The executable opens its counts file with `CreateFileA`, which reads
 the path in the system code page; when the temporary folder's path is
 not plain ASCII, the counts file now goes beside the executable.
+
+## Wider whole numbers build, 2026-12-31
+
+#### LN-2450: How wide the widest whole number is
+- Status: decision needed (built as (a): 256 bits)
+- Source: Wider whole numbers build (LN-1940), 2026-12-31
+- Rules: R86; LN-1403, LN-1940
+
+A whole number is held in the smallest of 64, 128 and 256 bits that
+holds its range; a range beyond the widest is L0723 (or L0106 for a
+literal), and the message gives the range and the widest. The widest is
+one constant (`semantics::MAX_BITS`), so changing it is a small
+change; the cost is what each operation takes when a number is that
+wide. Every operation's time is fixed by the width, never by the value,
+so the worst case stays known. Measured here on x86-64 (a laptop, ten million passes of a loop
+whose body is a product and an addition, the best of several runs): a
+pass takes about 42 ns with 256-bit numbers against 22 ns with 128-bit
+ones natively, and about 490 ns against 310 ns on the VM; the 256-bit
+routines are about 4.7 KB of code (the 128-bit ones about 2.7 KB),
+emitted only into programs that use them.
+Options:
+- (a) 256 bits, about 77 decimal digits (built). Enough for 57! (255
+  bits), 2^200, the cube of a 64-bit number, or a product of four 64-bit
+  numbers. A product takes sixteen word multiplications; a quotient
+  shifts all 256 bits.
+- (b) 1024 bits, about 308 digits. Adds 100! (525 bits), Project Euler's
+  2^1000, Fibonacci(1000) (694 bits), and RSA-1024-sized modular
+  arithmetic. A product takes 256 word multiplications (16 times (a)), a
+  quotient 16 times (a)'s steps (four times the bits, four times the
+  words); its routines are loops rather than written out, a few KB.
+- (c) 4096 bits, about 1233 digits. Adds 500! (3768 bits) and
+  RSA-4096-sized arithmetic. A product takes 4096 word multiplications
+  (256 times (a)), a quotient 256 times (a)'s steps; a value is 512
+  bytes on the stack, so deep recursion on them needs a larger stack.
+
+C23's `_BitInt(N)` lets a program name any width up to an
+implementation's limit (Clang: 8,388,608 bits); Zig names `u256` or
+`i4096` freely; Rust stops at 128 and leaves the rest to crates; Ada's
+widest base type in GNAT is 128 bits. Recommended: (a) until a program
+needs more: a doubling ladder past 256 costs nothing until used, and a
+program needing exact numbers of thousands of bits wants an
+arbitrary-precision library rather than a fixed ceiling.
+
+#### LN-2451: Fixed point stays within 128 bits
+- Status: decision needed (built as (a): 128 bits)
+- Source: Wider whole numbers build (LN-1940), 2026-12-31
+- Rules: R86; LN-1573, LN-1746, LN-1940
+
+A fixed-point value (`_q`) whose stored numbers go beyond 64 bits is
+held in 128 bits (LN-1573); one beyond 128 bits is still an error
+(L0722), though a whole number now goes to 256. A fixed-point product
+converted where it is stored is exact in 320 bits (LN-1746); at 256
+bits it would need about 576. Options:
+- (a) as built: fixed point to 128 bits, whole numbers to 256.
+  `range 0.0 .. 1_000_000_000_000_000_000_000_000_000_000_000.0__metres_q
+  delta 0.01` (10^35 steps) works; 10^40 metres at 0.01 does not.
+- (b) fixed point to 256 bits like whole numbers: every fixed-point
+  routine (products and quotients rescaled, exact decimal text, floats)
+  made for four words, with products exact in about 576 bits.
+Recommended: (a) until a program needs it: a quantity beyond 10^36 of
+its smallest step is rare, and a coarser delta or a float covers it.
+
+#### LN-2452: A 256-bit product or quotient of small numbers takes the long way natively
+- Status: open
+- Source: Wider whole numbers build (LN-1940), 2026-12-31
+- Rules: LN-1577, LN-1940
+
+Natively a 128-bit product or quotient whose operands fit 64 bits takes
+one `imul` or `idiv` inline (LN-1577); a 256-bit one always calls its
+routine (sixteen `mul`s, or a 256-step division), whatever the values.
+The result is the same and the time is fixed; only speed differs. A
+fast path when both operands fit 64 (or 128) bits would make the common
+case faster, at the cost of a time that depends on the values (as the
+128-bit fast path already does).
+
+#### LN-2453: WebAssembly, Cortex-M and the FPGA refuse a 256-bit whole number
+- Status: open
+- Source: Wider whole numbers build (LN-1940), 2026-12-31
+- Rules: LN-1940, LN-2036
+
+A program that holds a 256-bit whole number is refused by name on
+WebAssembly (L1320), Cortex-M (L1300, as it refuses a 128-bit one) and
+the FPGA (L1204), never built wrongly. WebAssembly holds 128-bit numbers
+(LN-2036), so 256 bits there is the same work again: a carry chain four
+words long inline, and the routines of `huge_runtime.rs` written in
+WebAssembly.
