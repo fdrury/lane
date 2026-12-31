@@ -601,3 +601,81 @@ fn object_branches_are_counted_and_change_nothing_else() {
         .filter(|(b, _)| b.span.line == 0)
         .all(|(b, _)| !b.routine.is_empty()));
 }
+
+/// A run a check stops part-way through a tree (LN-2391): the checks of
+/// the tree compiled in place that ran before it, which count at the
+/// tree's end, are counted by the failure stub or before a call that
+/// stops the run, as the VM counts them.
+const STOPS_IN_PLACE: &str = "function pick__count_i(x__count_i range 0 .. 100__count_i, y__count_i range 0 .. 100__count_i) range 0 .. 100__count_i {
+    return x__count_i - y__count_i;
+} end pick__count_i;
+
+procedure args(void) {
+    variable a__count_i range 0 .. 100__count_i := 40__count_i;
+    variable b__count_i range 0 .. 100__count_i := 50__count_i;
+    variable t__count_i range 0 .. 100__count_i := pick__count_i(a__count_i + b__count_i, a__count_i + b__count_i + a__count_i);
+    write_output(\"{t__count_i}\\n\");
+    return;
+} end args;
+
+procedure callee(void) {
+    variable a__count_i range 0 .. 100__count_i := 40__count_i;
+    variable b__count_i range 0 .. 100__count_i := 50__count_i;
+    variable t__count_i range 0 .. 100__count_i := a__count_i + b__count_i + pick__count_i(a__count_i, b__count_i);
+    write_output(\"{t__count_i}\\n\");
+    return;
+} end callee;
+
+procedure list(void) {
+    variable a__count_i range 0 .. 100__count_i := 40__count_i;
+    variable b__count_i range 0 .. 100__count_i := 50__count_i;
+    variable v__count_i[3__count_i] range 0 .. 100__count_i := {
+        a__count_i + b__count_i,
+        a__count_i - b__count_i + 60__count_i,
+        a__count_i + b__count_i + b__count_i,
+    };
+    write_output(\"{v__count_i[first]}\\n\");
+    return;
+} end list;
+
+procedure cond(void) {
+    variable a__count_i range 0 .. 100__count_i := 40__count_i;
+    variable b__count_i range 0 .. 100__count_i := 50__count_i;
+    start context_c if ((a__count_i + b__count_i) > 10__count_i) and ((a__count_i + b__count_i + a__count_i) > 120__count_i) {
+        write_output(\"yes\\n\");
+        leave context_c;
+    } end context_c;
+    return;
+} end cond;
+
+procedure chain(void) {
+    variable a__count_i range 0 .. 100__count_i := 40__count_i;
+    variable b__count_i range 0 .. 100__count_i := 50__count_i;
+    variable c__count_i range 0 .. 100__count_i := 30__count_i;
+    variable t__count_i range 0 .. 100__count_i := a__count_i + b__count_i;
+    t__count_i := (a__count_i + b__count_i) - c__count_i + b__count_i + c__count_i;
+    write_output(\"{t__count_i}\\n\");
+    return;
+} end chain;
+
+procedure past_end(void) {
+    variable a__count_i[3__count_i] range 0 .. 9__count_i := { all := 1__count_i };
+    variable k__count_i range 0 .. 9__count_i := 1__count_i;
+    variable t__count_i range 0 .. 99__count_i := a__count_i[first + k__count_i] + a__count_i[first + k__count_i + 1__count_i] + a__count_i[first + k__count_i + 2__count_i];
+    write_output(\"{t__count_i}\\n\");
+    return;
+} end past_end;
+";
+
+#[test]
+fn a_run_stopped_inside_a_tree_counts_the_checks_before() {
+    let (model, hits) = agree(
+        "stops-in-place",
+        STOPS_IN_PLACE,
+        &[],
+        &["args", "callee", "list", "cond", "chain", "past_end"],
+        false,
+    );
+    let failed = hits.checks.iter().filter(|h| h[1] > 0).count();
+    assert_eq!(failed, 5, "{:?}", model.checks.len());
+}

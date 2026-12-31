@@ -640,6 +640,8 @@ struct Stub {
     /// Where the code was when the check asked for it (for the debug
     /// information's scopes).
     site: usize,
+    /// Under `lane taste --native`: the checks it counts as passed.
+    cover: Option<cover::StubCover>,
 }
 
 /// Per-function compilation state.
@@ -2201,6 +2203,7 @@ impl<'p> Cg<'p> {
         let record = self.record(d);
         let label = self.a.new_label();
         let site = self.a.offset();
+        let cover = self.cover_stub(d.code, d.span);
         self.f.stubs.push(Stub {
             label,
             record,
@@ -2209,6 +2212,7 @@ impl<'p> Cg<'p> {
             code: d.code,
             span: d.span,
             site,
+            cover,
         });
         label
     }
@@ -2280,6 +2284,9 @@ impl<'p> Cg<'p> {
                         self.a.alu_rr(Alu::Sub, W64, R8, Rdx);
                     }
                 }
+            }
+            if let Some(sc) = &s.cover {
+                self.cover_stub_counts(sc);
             }
             self.a.lea(Rcx, Mem::Symbol(s.record, 0));
             self.a.call(s.routine);
@@ -4239,6 +4246,7 @@ impl<'p> Cg<'p> {
                 .store_imm(W64, Mem::Symbol(self.rt.call_line, 0), span.line as i32);
             self.untag(old);
         }
+        self.cover_before_call();
         self.a.call(self.funcs[idx].label);
         // A call inside the cycle counts in the cycle's stack (R5, LN-065).
         if self.f.cycle.is_none() || self.f.cycle != self.funcs[idx].info.cycle {

@@ -32,6 +32,14 @@
 //!   the error is one its kind reports). A failure no check's record
 //!   names is charged, as on the VM, to the last check that ran, if the
 //!   error is one of its kind's.
+//!   The checks of instructions a template compiles in place (a chain of
+//!   `+`, a list's items) count at the end of the tree that holds them
+//!   (LN-2391), and before it jumps away; when the run stops inside that
+//!   tree, its failure stub counts those that ran before the failing
+//!   check (`cover_stub`), and before a call of one of the program's
+//!   routines, which may stop the run itself, the ones before the call
+//!   count (`cover_before_call`). The tree's operands run in the order of
+//!   the instructions, as on the VM (both stop at the same check).
 //!
 //! The counters: one word per statement, entry, branch-point outcome and
 //! inserted check (run and passed); the last inserted check that passed
@@ -317,7 +325,23 @@ pub(super) struct Cover {
     /// The probes compiled into code.
     fired: HashSet<u32>,
     records: Vec<(Symbol, &'static str, Option<u32>)>,
-    /// The instructions whose trees are being compiled, innermost last.
+    /// The instructions whose trees are being compiled, innermost last,
+    /// each with the number of its compilation (`opened`).
+    open: Vec<(u32, u32)>,
+    opened: u32,
+    /// The compilation whose code counts a check's probe: the tree's,
+    /// whose code ends with it (0 for none).
+    firing: u32,
+    fired_by: HashMap<u32, u32>,
+}
+
+/// What a failure stub counts before it reports (LN-2391): the checks of
+/// the trees being compiled when the stub was asked for that had run
+/// before the failing one, compiled in place and counted at their tree's
+/// end, which the failure keeps the program from reaching.
+pub(super) struct StubCover {
+    probes: Vec<u32>,
+    /// The compilations open then.
     open: Vec<u32>,
 }
 
@@ -364,6 +388,9 @@ impl Cover {
             fired: HashSet::new(),
             records: Vec::new(),
             open: Vec::new(),
+            opened: 0,
+            firing: 0,
+            fired_by: HashMap::new(),
         })
     }
 
@@ -465,7 +492,8 @@ impl Cg<'_> {
     /// Instruction `x`'s tree starts compiling.
     pub(super) fn cover_enter(&mut self, x: X) {
         if let Some(c) = &mut self.cover {
-            c.open.push(x);
+            c.opened += 1;
+            c.open.push((x, c.opened));
         }
     }
 
@@ -475,7 +503,8 @@ impl Cg<'_> {
     /// gave, now in rax.
     pub(super) fn cover_exit(&mut self, x: X, sc: Option<Sc>) {
         let Some(c) = &mut self.cover else { return };
-        c.open.pop();
+        let (_, id) = c.open.pop().unwrap_or((x, 0));
+        c.firing = id;
         // The checks of the tree's instructions compiled in place, inside
         // this one's template (a chain of `+`, a list's items), and its own.
         let lo = c.lo.get(&x).copied().unwrap_or(x);
@@ -497,8 +526,11 @@ impl Cg<'_> {
     /// arm's condition): the probes of the checks of its tree compiled so
     /// far in place, which passed. Keeps every register and the stack.
     pub(super) fn cover_flush(&mut self) {
-        let Some(c) = &self.cover else { return };
-        let Some(&x) = c.open.last() else { return };
+        let Some(c) = &mut self.cover else { return };
+        let Some(&(x, id)) = c.open.last() else {
+            return;
+        };
+        c.firing = id;
         let lo = c.lo.get(&x).copied().unwrap_or(x);
         let probes: Vec<u32> = c
             .site_probes
@@ -511,9 +543,41 @@ impl Cg<'_> {
         }
     }
 
+    /// Before a call of a routine of the program, which can stop the run
+    /// itself: the probes of the checks compiled in place in the trees
+    /// being compiled that ran before it (before the call's instruction),
+    /// as `cover_flush`. Keeps every register and the stack.
+    pub(super) fn cover_before_call(&mut self) {
+        let Some(c) = &mut self.cover else { return };
+        let Some(&(x, id)) = c.open.last() else {
+            return;
+        };
+        c.firing = id;
+        let mut probes: Vec<u32> = Vec::new();
+        for &(y, _) in &c.open {
+            let lo = c.lo.get(&y).copied().unwrap_or(y);
+            let end = x.min(y);
+            if lo < end {
+                probes.extend(
+                    c.site_probes
+                        .range(lo..end)
+                        .filter(|p| !c.fired.contains(p)),
+                );
+            }
+        }
+        probes.sort_unstable();
+        probes.dedup();
+        for p in probes {
+            self.cover_probe(p);
+        }
+    }
+
     /// A probe the walk over the instructions meets: a statement's, an
     /// entry's, an `on` branch's.
     pub(super) fn cover_between(&mut self, at: X) {
+        if let Some(c) = &mut self.cover {
+            c.firing = 0;
+        }
         if self.cover.is_some()
             && matches!(
                 self.op(at),
@@ -545,7 +609,7 @@ impl Cg<'_> {
     pub(super) fn cover_record(&mut self, s: Symbol, code: &'static str, span: Span) {
         let ir = self.ir;
         let Some(c) = &mut self.cover else { return };
-        let Some(&x) = c.open.last() else {
+        let Some(&(x, _)) = c.open.last() else {
             c.records.push((s, code, None));
             return;
         };
@@ -567,12 +631,76 @@ impl Cg<'_> {
         c.records.push((s, code, site));
     }
 
+    /// A failure stub asked for (`Cg::stub`): the probes of the checks of
+    /// the trees being compiled that run before the failing one (at the
+    /// stub's position whose kind reports `code`, or the innermost
+    /// instruction's own), not yet counted. Those whose counting code
+    /// another tree's end gives, one compiled after, run before the stub
+    /// and are dropped when the stub is placed (`cover_stub_counts`).
+    pub(super) fn cover_stub(&self, code: &'static str, span: Span) -> Option<StubCover> {
+        let c = self.cover.as_ref()?;
+        let &(x, _) = c.open.last()?;
+        let lo = c.lo.get(&x).copied().unwrap_or(x);
+        let matches = |p: u32| match self.ir.code[p as usize] {
+            Op::CovSite(id) => {
+                let (at, kind) = c.check_info[id as usize];
+                at == span && kind.codes().contains(&code)
+            }
+            _ => false,
+        };
+        let failing = c
+            .site_probes
+            .range(lo..x)
+            .copied()
+            .find(|&p| matches(p))
+            .or_else(|| c.sites.get(&x)?.first().copied())?;
+        let mut probes: Vec<u32> = Vec::new();
+        for &(y, _) in &c.open {
+            let lo = c.lo.get(&y).copied().unwrap_or(y);
+            let end = failing.min(y);
+            if lo < end {
+                probes.extend(
+                    c.site_probes
+                        .range(lo..end)
+                        .filter(|p| !c.fired.contains(p)),
+                );
+            }
+        }
+        probes.sort_unstable();
+        probes.dedup();
+        Some(StubCover {
+            probes,
+            open: c.open.iter().map(|&(_, id)| id).collect(),
+        })
+    }
+
+    /// In a failure stub (`cover_stub`): count the checks that ran before
+    /// the failing one and whose counting code comes after it, at the end
+    /// of a tree open when the stub was asked for.
+    pub(super) fn cover_stub_counts(&mut self, sc: &StubCover) {
+        let Some(c) = &self.cover else { return };
+        let at = c.layout.checks;
+        let counters: Vec<Mem> = sc
+            .probes
+            .iter()
+            .filter(|p| c.fired_by.get(p).is_some_and(|by| sc.open.contains(by)))
+            .filter_map(|&p| match self.ir.code[p as usize] {
+                Op::CovSite(id) => Some(Mem::Symbol(c.block, (at + 8 * id) as i32)),
+                _ => None,
+            })
+            .collect();
+        for m in counters {
+            self.a.add_mem_imm8(W64, m, 1);
+        }
+    }
+
     /// The code of probe `p`, once.
     fn cover_probe(&mut self, p: u32) {
         let c = self.cover.as_mut().expect("coverage");
         if !c.fired.insert(p) {
             return;
         }
+        c.fired_by.insert(p, c.firing);
         let (block, scratch, save) = (c.block, c.scratch, c.save);
         let counter = |at: u32, k: u32| Mem::Symbol(block, (at + 8 * k) as i32);
         match self.ir.code[p as usize] {
