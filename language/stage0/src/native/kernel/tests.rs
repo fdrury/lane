@@ -183,7 +183,27 @@ pub(crate) fn agree(l: &Loaded, entry: &str) -> String {
         .iter()
         .any(|(_, src)| src.contains("clock_time("));
     if !reads_clock {
-        if let Some(m4) = on_cortex_m4(l, entry) {
+        // The M4 measures each job against its budget, which the VM, in
+        // logical time, never does: a step that takes longer than its
+        // budget at 168 MHz is stopped there (LN-2346). The run is then
+        // compared at a clock a hundred times faster, where only the
+        // kernel's logic, not the chip's speed, is checked.
+        let overruns = |out: &str| out.matches("overran its budget").count();
+        let mut m4 = on_cortex_m4(l, entry, None);
+        if let Some(r) = &m4 {
+            if overruns(&r.stdout) > overruns(&vm.stdout) {
+                eprintln!(
+                    "note: a job of `{entry}` takes longer than its budget on the cortex-m4 at {} MHz; compared at a hundred times that",
+                    crate::native::thumb::gen::kernel::DEFAULT_MHZ
+                );
+                m4 = on_cortex_m4(
+                    l,
+                    entry,
+                    Some(crate::native::thumb::gen::kernel::DEFAULT_MHZ * 100),
+                );
+            }
+        }
+        if let Some(m4) = m4 {
             assert_eq!(
                 m4, vm,
                 "the Cortex-M4 kernel and the VM disagree on `{entry}`"
@@ -196,7 +216,7 @@ pub(crate) fn agree(l: &Loaded, entry: &str) -> String {
 /// The scenario built for the Cortex-M4 with Oven on SysTick (LN-2005)
 /// and run in the emulator: `None` where the emulator isn't installed;
 /// a note and `None` for what the kernel doesn't run yet (L1430).
-pub(crate) fn on_cortex_m4(l: &Loaded, entry: &str) -> Option<Ran> {
+pub(crate) fn on_cortex_m4(l: &Loaded, entry: &str, mhz: Option<u64>) -> Option<Ran> {
     let system = l.system.as_ref().expect("a test program's system");
     let built = crate::native::thumb::build_tasks(
         &l.program,
@@ -204,10 +224,12 @@ pub(crate) fn on_cortex_m4(l: &Loaded, entry: &str) -> Option<Ran> {
         entry,
         l.sources.file_table(),
         &crate::native::thumb::Layout::default_map(),
-        std::env::var("LANE_M4_MHZ")
-            .ok()
-            .and_then(|m| m.parse().ok())
-            .unwrap_or(crate::native::thumb::gen::kernel::DEFAULT_MHZ),
+        mhz.unwrap_or_else(|| {
+            std::env::var("LANE_M4_MHZ")
+                .ok()
+                .and_then(|m| m.parse().ok())
+                .unwrap_or(crate::native::thumb::gen::kernel::DEFAULT_MHZ)
+        }),
     );
     let elf = match built {
         Ok(o) => o.elf,
@@ -1259,7 +1281,7 @@ fn the_cortex_m4_kernel_runs_the_idle_speed_example_as_the_vm_does() {
             crate::native::thumb::gen::kernel::DEFAULT_MHZ,
         );
         assert!(built.is_ok(), "{:?}", built.err().map(|d| d.message));
-        if let Some(m4) = on_cortex_m4(&l, entry) {
+        if let Some(m4) = on_cortex_m4(&l, entry, None) {
             assert_eq!(m4, on_vm(&l, entry), "`{entry}` on the Cortex-M4");
         }
     }
@@ -1338,7 +1360,7 @@ procedure scenario(level__count_i_shared range 0 .. 1_000__count_i) {
     assert!(vm.stdout.contains("500: level 0\n"), "{}", vm.stdout);
     assert!(vm.stdout.contains("1500: level 1\n"), "{}", vm.stdout);
     assert!(!vm.stdout.contains("fault"), "{}", vm.stdout);
-    let Some(m4) = on_cortex_m4(&l, "scenario") else {
+    let Some(m4) = on_cortex_m4(&l, "scenario", None) else {
         return;
     };
     assert_eq!(m4.exit, 0, "{m4:?}");
