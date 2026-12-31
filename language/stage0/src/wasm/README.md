@@ -372,7 +372,8 @@ Each is refused with L1320:
 - tasks and connections.
 
 A proven build, `--checks none`, lists each run-time check left in the
-module (L0853), the same as x86-64 lists, and writes the module only
+module (L0853), every one x86-64 lists and some fit checks
+x86-64 leaves out (LN-2404), and writes the module only
 when none is left (LN-2403).
 
 Of 2,000 random programs, 1,882 build and agree with the VM, and 42

@@ -94,8 +94,8 @@ sits in the section where it was registered, whatever its ID):
 | Prover phase 3, part 2 | 2270-2274 | 2 | 0 | 0 | 2 | 0 | 0 | 1 | 5 |
 | Native kernel build | 2240-2253 | 1 | 11 | 0 | 2 | 0 | 0 | 0 | 14 |
 | Test and fuzz hygiene build, 2026-12-30 | 2300-2308 | 1 | 0 | 0 | 7 | 1 | 0 | 0 | 9 |
-| WebAssembly and Cortex-M round 2 build, 2026-12-31 | 2400-2403 | 0 | 2 | 0 | 2 | 0 | 0 | 0 | 4 |
-| **Total** | | **380** | **168** | **107** | **582** | **10** | **1** | **8** | **1256** |
+| WebAssembly and Cortex-M round 2 build, 2026-12-31 | 2400-2404 | 1 | 2 | 0 | 2 | 0 | 0 | 0 | 5 |
+| **Total** | | **381** | **168** | **107** | **582** | **10** | **1** | **8** | **1257** |
 
 Duplicates: LN-626 is a duplicate of LN-960, LN-1319 of LN-470, LN-1581, LN-1839 and LN-1888 of LN-1693, LN-1951 of LN-1944, LN-2063 of LN-2171, and LN-2274 of LN-1580. The register's counts are
 re-run whenever entries change status in bulk; if the table and the entries
@@ -17812,5 +17812,24 @@ couldn't be listed. Now the back end traces each failure path it writes
 build lists each one left (L0853) through the native back ends'
 certification (`native::certify_trace`, as the Cortex-M4 does), writing
 the module only when none is left. `a_proven_build_lists_the_checks_x86_64_lists`
-in `wasm/tests.rs` requires the same codes at the same positions as
-x86-64 for every test program both build.
+in `wasm/tests.rs` requires every check x86-64 lists to be listed, at
+the same position, for every test program both build; WebAssembly lists
+some fit checks x86-64 leaves out (LN-2404), so it refuses more than it
+needs to, never less.
+
+#### LN-2404: WebAssembly keeps a text's or array's fit check that x86-64 leaves out
+- Status: open
+- Source: `wasm::tests::a_proven_build_lists_the_checks_x86_64_lists`, building LN-2403, 2026-12-31
+- Rules: R100, R115; LN-2403
+
+`variable t__text[5__count_i] := "abc";` stores text of 3 into room for
+5: the lengths are known when compiling, so x86-64 writes no check and a
+proven build of it passes. The WebAssembly back end writes the fit
+check (L1011) at every store of text or an array into a variable
+(`arrays.rs`, `store_object`), so its proven build lists that store and
+refuses the module. In 8 of the 20 test programs compared, WebAssembly
+lists such stores and x86-64 doesn't; it never lists fewer checks than
+x86-64, so a proven module is never claimed with a check missing. The
+test requires that, and counts the extra L1011s. Expected: leave the
+check out where both lengths are known when compiling and fit, as
+x86-64 does; then the two lists are equal.

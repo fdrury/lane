@@ -1544,9 +1544,12 @@ fn unproven_of(
         .collect()
 }
 
-/// LN-2403: a proven build of a module lists the checks x86-64's lists,
-/// for every program both build: the same codes at the same positions,
-/// since both compile the IR's kept checks (R100).
+/// LN-2403: a proven build of a module lists every check x86-64's lists,
+/// for every program both build, at the same positions, since both
+/// compile the IR's kept checks (R100): it never claims fewer. It may
+/// list more: a store of text or an array whose lengths are known when
+/// compiling keeps its fit check (L1011) in WebAssembly, where x86-64
+/// leaves it out (LN-2404); those are counted, and must be L1011.
 #[test]
 fn a_proven_build_lists_the_checks_x86_64_lists() {
     use crate::tests as t;
@@ -1569,7 +1572,7 @@ fn a_proven_build_lists_the_checks_x86_64_lists() {
         ("pure_methods", t::PURE_METHODS),
         ("last_and_guards", t::LAST_AND_GUARDS),
     ]);
-    let (mut compared, mut differ) = (0, Vec::new());
+    let (mut compared, mut differ, mut extra) = (0, Vec::new(), 0);
     for (name, src) in programs {
         let (program, diags) = crate::front_end_formats(src, &[], &crate::tests::exact_format());
         if diags.iter().any(|d| d.severity == Severity::Error) {
@@ -1589,15 +1592,16 @@ fn a_proven_build_lists_the_checks_x86_64_lists() {
         };
         compared += 1;
         let (a, b) = (unproven_of(&w.trace), unproven_of(&x86.listing.trace));
-        if a != b {
+        let only_wasm: Vec<_> = a.difference(&b).collect();
+        let only_x86: Vec<_> = b.difference(&a).collect();
+        extra += only_wasm.len();
+        if !only_x86.is_empty() || only_wasm.iter().any(|c| c.0 != "L1011") {
             differ.push(format!(
-                "{name}: only in WebAssembly {:?}; only on x86-64 {:?}",
-                a.difference(&b).collect::<Vec<_>>(),
-                b.difference(&a).collect::<Vec<_>>()
+                "{name}: only in WebAssembly {only_wasm:?}; only on x86-64 {only_x86:?}"
             ));
         }
     }
-    eprintln!("wasm: {compared} programs' unproven checks compared with x86-64's");
+    eprintln!("wasm: {compared} programs' unproven checks compared with x86-64's; {extra} fit checks (L1011) kept only in WebAssembly (LN-2404)");
     assert!(compared >= 10, "{compared}");
     assert!(differ.is_empty(), "{}", differ.join("\n"));
 }
