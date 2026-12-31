@@ -94,8 +94,8 @@ sits in the section where it was registered, whatever its ID):
 | Prover phase 3, part 2 | 2270-2274 | 2 | 0 | 0 | 2 | 0 | 0 | 1 | 5 |
 | Native kernel build | 2240-2253 | 1 | 11 | 0 | 2 | 0 | 0 | 0 | 14 |
 | Test and fuzz hygiene build, 2026-12-30 | 2300-2308 | 1 | 0 | 0 | 7 | 1 | 0 | 0 | 9 |
-| C interoperability build, 2026-12-31 | 2320-2338 | 8 | 11 | 0 | 0 | 0 | 0 | 0 | 19 |
-| **Total** | | **391** | **177** | **107** | **576** | **10** | **1** | **8** | **1270** |
+| C interoperability build, 2026-12-31 | 2320-2339 | 9 | 11 | 0 | 0 | 0 | 0 | 0 | 20 |
+| **Total** | | **392** | **177** | **107** | **576** | **10** | **1** | **8** | **1271** |
 
 Duplicates: LN-626 is a duplicate of LN-960, LN-1319 of LN-470, LN-1581, LN-1839 and LN-1888 of LN-1693, LN-1951 of LN-1944, LN-2063 of LN-2171, and LN-2274 of LN-1580. The register's counts are
 re-run whenever entries change status in bulk; if the table and the entries
@@ -17864,7 +17864,10 @@ Linux only when every object is marked for it (Lane's object isn't, so
 the program runs without them). There a stop would fault. To build: pop
 the shadow stack to the entry point's frame (`rdsspq`, `incsspq`) before
 returning, and mark the ELF object for shadow stacks, or document that a
-C program linking Lane opts out.
+C program linking Lane opts out. The example linked `/CETCOMPAT` passes
+on this build's machine, whose processor has no shadow stacks, so the
+fault is unverified here: the fix needs a processor that has them to
+test on.
 
 #### LN-2330: The Cortex-M4 builds no library yet
 - Status: open
@@ -17998,3 +18001,20 @@ Windows, a signal handler that unwinds on Linux), so the process ends.
 Lane's own stops never fault: they return STOPPED. To build: the unwind
 tables an executable's `--debug-info` already writes (LN-1586), for the
 object's code, and the stack switch described in them.
+
+#### LN-2339: WebAssembly fuzz seed 34 gives an invalid module
+- Status: open
+- Source: C interoperability build, 2026-12-31 (the full test suite)
+- Rules: R31
+
+`wasm::tests::fuzz_seeds_agree_with_the_vm` fails at seed 34 (of the
+default 286 built): the module doesn't validate, "type mismatch:
+expected i64, found i32" in `main`, where the VM stops with L1002 at
+`variable n8__count_i_n range -10__count_i .. 10__count_i := (a4__count_i
+/ a3__count_i).round_nearest_even();`, a nullable variable given the
+rounded quotient of two whole numbers. The WebAssembly back end, the IR
+and the fuzzer are untouched by this build, so it comes from main; to
+reproduce, `LANE_WASM_FUZZ_START=34 LANE_WASM_FUZZ_SEEDS=1 cargo test
+--release fuzz_seeds_agree_with_the_vm`. Likely the value stored into
+the nullable slot is the 32-bit result of a rounding helper where the
+slot holds an `i64`.
