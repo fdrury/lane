@@ -77,7 +77,7 @@ use std::rc::Rc;
 use crate::ast::*;
 use crate::diag::{Diagnostic, Severity};
 use crate::names::{self, CollKind};
-use crate::semantics;
+use crate::semantics::{self, Huge};
 use crate::span::Span;
 use crate::typed::{SymbolId, Table};
 use crate::units::show;
@@ -95,13 +95,30 @@ mod solve;
 /// The "array" `argument_count()` is the length of, in relational bounds.
 const ARGUMENTS: usize = usize::MAX;
 
-/// Beyond any whole number a program holds, 128 bits included (LN-1403):
-/// an interval bound this large is unbounded. Bounds are `Big`s, so the
-/// arithmetic on two 128-bit bounds is exact up to here.
-pub const INF: Big = Big::pow2(200);
+/// Beyond any whole number a program holds, the widest included
+/// (`semantics::MAX_BITS`, LN-1940): an interval bound this large is
+/// unbounded. Bounds are `Big`s (twice the widest and a word), so the
+/// arithmetic on two bounds of the widest numbers, their product
+/// included, is exact up to here.
+pub const INF: Big = Big::pow2(INF_BITS);
 
-/// The bits beyond which a bound saturates.
-const INF_BITS: u32 = 200;
+/// The bits beyond which a bound saturates: above the product of two of
+/// the widest whole numbers, below `Big`'s own limit.
+const INF_BITS: u32 = 2 * semantics::MAX_BITS + 8;
+
+/// A whole number's value as a bound.
+pub fn big(v: Huge) -> Big {
+    v.widen()
+}
+
+/// A bound as a whole number, clamped to the widest.
+pub fn clamp_huge(b: Big) -> Huge {
+    b.resize().unwrap_or(if b.is_negative() {
+        Huge::MIN
+    } else {
+        Huge::MAX
+    })
+}
 
 fn sat(x: Big) -> Big {
     x.clamp(-INF, INF)
@@ -177,9 +194,10 @@ impl Iv {
         Iv::new(semantics::MIN, semantics::MAX)
     }
 
-    /// Every 128-bit whole number (LN-1403).
-    fn i128_full() -> Iv {
-        Iv::new(i128::MIN, i128::MAX)
+    /// Every whole number of `bits` bits (LN-1403, LN-1940).
+    fn bits_full(bits: u32) -> Iv {
+        let half = Big::pow2(bits - 1);
+        Iv::new(-half, half - Big::ONE)
     }
 
     pub fn hull(self, o: Iv) -> Iv {
@@ -205,7 +223,19 @@ impl Iv {
 
     /// Does every value fit 128 bits (LN-1403)?
     pub fn fits128(self) -> bool {
-        self.lo.to_i128().is_some() && self.hi.to_i128().is_some()
+        self.fits(128)
+    }
+
+    /// Does every value fit `bits` bits (LN-1940)?
+    pub fn fits(self, bits: u32) -> bool {
+        self.lo.fits(bits) && self.hi.fits(bits)
+    }
+
+    /// The narrowest width beyond 64 bits that holds every value: `None`
+    /// if 64 bits do, `Some(None)` if none does (LN-1940).
+    pub fn wide_width(self) -> Option<Option<crate::types::Width>> {
+        let need = self.lo.min_width().max(self.hi.min_width());
+        (need > 64).then(|| crate::types::Width::holding(need))
     }
 
     /// The bounds as `i128`s, if they are (a declared range's always are).
@@ -334,8 +364,12 @@ impl Iv {
         if !self.bounded() {
             return "-";
         }
+        if !self.fits(semantics::MAX_BITS) {
+            return "over 256 bits";
+        }
+        // Held in 256 bits, signed (LN-1940).
         if !self.fits128() {
-            return "over 128 bits";
+            return "signed 256";
         }
         if self.lo >= 0 {
             match self.hi {
@@ -510,17 +544,18 @@ fn record_unit(norm: &str) -> Option<String> {
 
 /// Fold a constant expression (R22: range bounds are folded when
 /// compiling). `consts` gives a constant's value by its name.
-pub(crate) fn fold(e: &Expr, consts: &dyn Fn(&Name) -> Option<i128>) -> Option<i128> {
+/// Exact within the widest whole number (LN-1940); `None` beyond.
+pub(crate) fn fold(e: &Expr, consts: &dyn Fn(&Name) -> Option<Huge>) -> Option<Huge> {
     match &e.kind {
-        ExprKind::Int(s) => s.parse::<i128>().ok(),
+        ExprKind::Int(s) => semantics::huge::literal(s),
         // `-170_141_183_460_469_231_731_687_303_715_884_105_728`: the
-        // smallest 128-bit number, whose digits alone don't fit.
+        // smallest number of a width, whose digits alone don't fit it.
         ExprKind::Unary {
             op: UnOp::Neg,
             operand,
         } => match &operand.kind {
-            ExprKind::Int(s) => semantics::wide::negative_literal(s),
-            _ => fold(operand, consts).and_then(i128::checked_neg),
+            ExprKind::Int(s) => semantics::huge::negative_literal(s),
+            _ => fold(operand, consts).and_then(Huge::checked_neg),
         },
         // A chain from its left end, in a loop (LN-758).
         ExprKind::Binary { .. } => {
@@ -544,17 +579,14 @@ pub(crate) fn fold(e: &Expr, consts: &dyn Fn(&Name) -> Option<i128>) -> Option<i
     }
 }
 
-/// One operator of a constant expression.
-fn fold_op(op: BinOp, a: i128, b: i128) -> Option<i128> {
-    match op {
-        BinOp::Add => a.checked_add(b),
-        BinOp::Sub => a.checked_sub(b),
-        BinOp::Mul => a.checked_mul(b),
-        BinOp::Div(rounding) => semantics::wide::divide(a, b, rounding).ok(),
-        BinOp::Rem => semantics::wide::remainder(a, b).ok(),
-        BinOp::Mod => semantics::wide::modulo(a, b).ok(),
-        _ => None,
-    }
+/// One operator of a constant expression, exact within the widest.
+fn fold_op(op: BinOp, a: Huge, b: Huge) -> Option<Huge> {
+    semantics::huge::binary(op, a, b, semantics::MAX_BITS)?.ok()
+}
+
+/// A folded constant as a 128-bit number, where one is needed (a size).
+fn small(v: Option<Huge>) -> Option<i128> {
+    v?.to_i128()
 }
 
 // ----- the program's signatures ----------------------------------------------
@@ -604,7 +636,7 @@ struct Globals {
     fns: HashMap<String, FnSig>,
     records: HashMap<String, HashMap<String, FieldSig>>,
     vars: HashMap<String, GVar>,
-    consts: HashMap<String, i128>,
+    consts: HashMap<String, Huge>,
     /// The module's float constants never below zero (`never_negative`),
     /// for `square_root` (LN-906).
     nonneg_floats: HashSet<String>,
@@ -736,7 +768,7 @@ pub enum Why {
     UnboundedInput,
     /// Computed from another `?` that couldn't be calculated.
     Depends,
-    /// Calculated, but wider than 128 bits (LN-1753).
+    /// Calculated, but wider than the widest (LN-1753, LN-1940).
     TooWide,
 }
 
@@ -747,7 +779,7 @@ impl Why {
             Why::Growth => "grows by other than `+` or `-` (such as `x * 10`)",
             Why::UnboundedInput => "stores a value with no bound (such as an array parameter's length)",
             Why::Depends => "is computed from a value with no bound (another `?` that couldn't be calculated, or a constant with no bound)",
-            Why::TooWide => "calculated, but wider than 128 bits",
+            Why::TooWide => "calculated, but wider than 256 bits",
         }
     }
 }
@@ -777,10 +809,11 @@ pub struct Report {
     /// Each `-- requires` at each call, and each `-- ensures`, shown by
     /// the ranges or not (LN-206).
     pub contracts: Vec<ContractEntry>,
-    /// The 64-bit `range ?` locals (their names' spans) whose calculated
-    /// range passes 64 bits and fits 128 (LN-1753): the program is
-    /// checked again with them held in 128 bits (`ast::Program::wide_calculated`).
-    pub widen: Vec<Span>,
+    /// The `range ?` locals (their names' spans) whose calculated range
+    /// passes what they hold and fits a wider width, with the narrowest
+    /// that does (LN-1753, LN-1940): the program is checked again with
+    /// them held so (`ast::Program::wide_calculated`).
+    pub widen: Vec<(Span, crate::types::Width)>,
 }
 
 /// Which contract a `ContractEntry` is about.
@@ -994,8 +1027,8 @@ pub struct ProofEntry {
 /// For `--audit-checks`, the stores proved in range too, with the proof.
 #[derive(Debug, Default)]
 pub struct Plan {
-    at: HashMap<usize, (i128, i128, String)>,
-    proved: HashMap<usize, (i128, i128, String, String)>,
+    at: HashMap<usize, (Huge, Huge, String)>,
+    proved: HashMap<usize, (Huge, Huge, String, String)>,
 }
 
 static AUDIT: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
@@ -1344,8 +1377,9 @@ struct Var<'p> {
     /// The contexts around the declaration.
     outer: Vec<usize>,
     sites: Vec<usize>,
-    /// Its whole numbers are held in 128 bits (LN-1403).
-    wide: bool,
+    /// The bits its whole numbers are held in: 64, 128 or 256 (LN-1403,
+    /// LN-1940).
+    bits: u32,
 }
 
 #[derive(Debug, Clone)]
@@ -1401,7 +1435,7 @@ struct Fa<'p, 'g> {
     sym_vars: HashMap<SymbolId, usize>,
     sym_ctxs: HashMap<SymbolId, usize>,
     /// Local constants' values, by symbol.
-    consts: HashMap<SymbolId, i128>,
+    consts: HashMap<SymbolId, Huge>,
     stack: Vec<usize>,
     r: Vec<Option<Iv>>,
     frozen: Vec<bool>,
@@ -1473,13 +1507,13 @@ struct Fa<'p, 'g> {
     /// Reading conditions for L0728: an array parameter's sizes are what
     /// the routine states, not what its callers pass.
     modular: std::cell::Cell<bool>,
-    /// Working out which 64-bit `range ?` locals need 128 bits (LN-1753):
-    /// arithmetic is exact, as it is once they hold 128 bits and the
-    /// calculations stored into them are done in 128 (LN-1572).
+    /// Working out which `range ?` locals need more bits (LN-1753,
+    /// LN-1940): arithmetic is exact, as it is once they hold more and
+    /// the calculations stored into them are done in as many (LN-1572).
     exact: std::cell::Cell<bool>,
-    /// The 64-bit `range ?` locals (their names' spans) whose calculated
-    /// range passes 64 bits and fits 128: they hold 128 bits (LN-1753).
-    widen: Vec<Span>,
+    /// The `range ?` locals (their names' spans) whose calculated range
+    /// passes what they hold, and the narrowest width that holds it.
+    widen: Vec<(Span, crate::types::Width)>,
     /// The range calculated for each local found too wide, for its message.
     too_wide_ranges: HashMap<usize, Iv>,
 }
@@ -1563,14 +1597,21 @@ impl<'p, 'g> Fa<'p, 'g> {
         }
     }
 
-    fn const_of(&self, n: &Name) -> Option<i128> {
+    fn const_of(&self, n: &Name) -> Option<Huge> {
         if let Some(v) = self.table.symbol_of(n).and_then(|s| self.consts.get(&s)) {
             return Some(*v);
         }
         self.g.consts.get(&n.norm).copied()
     }
 
+    /// A constant expression's value, if it is one within 128 bits (a
+    /// size, a shift, a divisor ...).
     fn fold(&self, e: &Expr) -> Option<i128> {
+        small(self.fold_huge(e))
+    }
+
+    /// A constant expression's value (LN-1940).
+    fn fold_huge(&self, e: &Expr) -> Option<Huge> {
         fold(e, &|n| self.const_of(n))
     }
 
@@ -1578,13 +1619,13 @@ impl<'p, 'g> Fa<'p, 'g> {
     /// folds to a constant, if any: worked out from the left end in one
     /// pass, not once for each node (LN-758).
     fn folding_prefix(&self, base: &Expr, nodes: &[&Expr]) -> Option<usize> {
-        let mut acc = self.fold(base);
+        let mut acc = self.fold_huge(base);
         let mut best = None;
         for (i, n) in nodes.iter().enumerate() {
             let ExprKind::Binary { op, rhs, .. } = &n.kind else {
                 break;
             };
-            acc = match (acc, self.fold(rhs)) {
+            acc = match (acc, self.fold_huge(rhs)) {
                 (Some(a), Some(b)) => fold_op(*op, a, b),
                 _ => None,
             };
@@ -2282,7 +2323,7 @@ impl<'p, 'g> Fa<'p, 'g> {
                     .unwrap_or_else(|| vec![Len::Iv(Iv::new(0, INF)); p.dims.len()]),
                 outer: Vec::new(),
                 sites: Vec::new(),
-                wide: self.holds_wide(&p.name),
+                bits: self.held_bits(&p.name),
             };
             self.declare(var);
         }
@@ -2442,7 +2483,7 @@ impl<'p, 'g> Fa<'p, 'g> {
             lens,
             outer: self.stack.clone(),
             sites: Vec::new(),
-            wide: self.holds_wide(&d.name),
+            bits: self.held_bits(&d.name),
         };
         // The initializer is read before the name exists.
         let id = self.vars.len();
@@ -2466,17 +2507,17 @@ impl<'p, 'g> Fa<'p, 'g> {
         }
         if d.is_const && d.dims.is_empty() {
             if let (Some(Init::Expr(e)), Some(s)) = (&d.init, sym) {
-                if let Some(v) = self.fold(e) {
+                if let Some(v) = self.fold_huge(e) {
                     self.consts.insert(s, v);
                 }
             }
         }
     }
 
-    /// A declared range's bounds: within 128 bits (LN-1403).
+    /// A declared range's bounds: within the widest (LN-1403, LN-1940).
     fn bounds(&self, low: &Expr, high: &Expr) -> Option<Iv> {
-        let (l, h) = (self.fold(low)?, self.fold(high)?);
-        (l <= h).then(|| Iv::new(l, h))
+        let (l, h) = (self.fold_huge(low)?, self.fold_huge(high)?);
+        (l <= h).then(|| Iv::new(big(l), big(h)))
     }
 
     /// The local variable a place stores into, if any: the root of
@@ -2752,7 +2793,7 @@ impl<'p, 'g> Fa<'p, 'g> {
                 lens,
                 outer: self.stack.clone(),
                 sites: Vec::new(),
-                wide: self.holds_wide(&fe.item),
+                bits: self.held_bits(&fe.item),
             };
             self.declare(var);
             if let Some(b) = default {
@@ -4087,8 +4128,8 @@ impl<'p, 'g> Fa<'p, 'g> {
 
     fn eval_exact(&self, e: &Expr, facts: &[Fact]) -> Option<Iv> {
         match &e.kind {
-            ExprKind::Int(s) => s.parse::<i128>().ok().map(Iv::point),
-            // The smallest 128-bit number (LN-1403).
+            ExprKind::Int(s) => semantics::huge::literal(s).map(Iv::point),
+            // The smallest number of a width (LN-1403, LN-1940).
             ExprKind::Unary {
                 op: UnOp::Neg,
                 operand,
@@ -4096,7 +4137,7 @@ impl<'p, 'g> Fa<'p, 'g> {
                 let ExprKind::Int(s) = &operand.kind else {
                     unreachable!("a literal")
                 };
-                semantics::wide::negative_literal(s).map(Iv::point)
+                semantics::huge::negative_literal(s).map(Iv::point)
             }
             ExprKind::Name(n) => self.name_iv(n, facts),
             ExprKind::Index { base, .. } => {
@@ -4130,7 +4171,7 @@ impl<'p, 'g> Fa<'p, 'g> {
                     return iv;
                 }
                 match crate::builtins::Method::find(&method.norm) {
-                    Some(m) => self.method_iv(receiver, m, args, facts, self.wide(e)),
+                    Some(m) => self.method_iv(receiver, m, args, facts, self.bits(e)),
                     None => self.fn_result(&method.norm),
                 }
             }
@@ -4225,9 +4266,7 @@ impl<'p, 'g> Fa<'p, 'g> {
             }
             ExprKind::RangeCheck {
                 value, low, high, ..
-            } => self
-                .eval(value, facts)?
-                .meet(Iv::new(*low as i128, *high as i128)),
+            } => self.eval(value, facts)?.meet(Iv::new(*low, *high)),
             _ => None,
         }
     }
@@ -4244,7 +4283,7 @@ impl<'p, 'g> Fa<'p, 'g> {
         let part = |x: &Expr| none(x) && self.unknown(x, facts);
         match &e.kind {
             ExprKind::Null => false,
-            ExprKind::Int(s) => s.parse::<i128>().is_err(),
+            ExprKind::Int(s) => semantics::huge::literal(s).is_none(),
             ExprKind::Name(n) => self.name_unknown(n),
             ExprKind::Index { base, .. } => self.name_unknown(base),
             ExprKind::Element { base, .. }
@@ -4438,26 +4477,32 @@ impl<'p, 'g> Fa<'p, 'g> {
         }
     }
 
-    /// Does the name hold 128-bit whole numbers (LN-1403)?
-    fn holds_wide(&self, n: &Name) -> bool {
+    /// The bits the name holds its whole numbers in: 64, 128 or 256
+    /// (LN-1403, LN-1940).
+    fn held_bits(&self, n: &Name) -> u32 {
         self.table
             .sym(n)
-            .is_some_and(|s| crate::typed::holds_wide(&s.ty))
+            .and_then(|s| crate::typed::wide_width(&s.ty))
+            .map_or(64, |w| w.bits())
     }
 
-    /// Is `e` a 128-bit whole number, or a nullable one (LN-1403)?
-    fn wide(&self, e: &Expr) -> bool {
-        *self.table.ty(e).present() == crate::types::Type::Wide
+    /// The bits `e`, a whole number or a nullable one, is worked out in:
+    /// 64, 128 or 256 (LN-1403, LN-1940).
+    fn bits(&self, e: &Expr) -> u32 {
+        match self.table.ty(e).present() {
+            crate::types::Type::Wide(w) => w.bits(),
+            _ => 64,
+        }
     }
 
-    /// `wide`: the call gives 128 bits where it is stored (LN-1403).
+    /// `bits`: the call gives as many bits where it is stored (LN-1403).
     fn method_iv(
         &self,
         receiver: &Expr,
         m: crate::builtins::Method,
         args: &[Expr],
         facts: &[Fact],
-        wide: bool,
+        bits: u32,
     ) -> Option<Iv> {
         use crate::builtins::Method;
         match m {
@@ -4475,8 +4520,8 @@ impl<'p, 'g> Fa<'p, 'g> {
                 let len = self.length(receiver, facts);
                 Some(Iv::new(0, add_b(len.hi, -1).max(Big::ZERO)))
             }
-            // 128 bits where its static type is (LN-1403).
-            Method::ParseInteger if wide => Some(Iv::i128_full()),
+            // As many bits as its static type has (LN-1403, LN-1940).
+            Method::ParseInteger if bits > 64 => Some(Iv::bits_full(bits)),
             Method::ParseInteger => Some(Iv::i64_full()),
             Method::Contains | Method::StartsWith => None,
             // A record, whose fields have their declared ranges (LN-476).
@@ -4633,12 +4678,13 @@ impl<'p, 'g> Fa<'p, 'g> {
                     Ok(_) => (Why::Growth, self.vars[v].sites.last().copied(), None),
                 };
                 self.fail(v, site, why, ctx);
-            } else if !(if self.vars[v].wide || self.exact.get() {
-                r.fits128()
+            } else if !r.fits(if self.exact.get() {
+                semantics::MAX_BITS
             } else {
-                r.fits64()
+                self.vars[v].bits
             }) {
-                // Beyond what it holds: 64 bits, or 128 (LN-1403, LN-1753).
+                // Beyond what it holds: 64 bits, 128 or 256 (LN-1403,
+                // LN-1753, LN-1940); calculated exactly, beyond the widest.
                 let last = self.vars[v].sites.last().copied();
                 self.fail(v, last, Why::TooWide, None);
             }
@@ -4946,7 +4992,15 @@ impl<'p, 'g> Fa<'p, 'g> {
                     "declare a range, `variable {name} range LOW .. HIGH := ...;`; the value is then checked where it is stored (the length of an array parameter isn't known when compiling, and a value from outside, such as `parse_integer()`, can be any 64-bit number)"
                 ),
             ),
-            (Why::TooWide, _) => too_wide(&name, calculated, var.wide || self.exact.get()),
+            (Why::TooWide, _) => too_wide(
+                &name,
+                calculated,
+                if self.exact.get() {
+                    semantics::MAX_BITS
+                } else {
+                    var.bits
+                },
+            ),
             (_, None) => (
                 format!("the range of `{name}` (line {decl_line}) can't be calculated"),
                 format!("declare a range: `variable {name} range LOW .. HIGH := ...;`"),
@@ -4958,13 +5012,15 @@ impl<'p, 'g> Fa<'p, 'g> {
         }
     }
 
-    /// The 64-bit `range ?` locals whose range couldn't be calculated, or
-    /// passes 64 bits, calculated again with every calculation exact, as
-    /// it is once a local holds 128 bits and what is stored into it is
-    /// done in 128 (LN-1753, LN-1572, LN-1745). One whose range then
-    /// passes 64 bits and fits 128 holds 128 bits (`widen`: the program is
-    /// checked again with it so); one whose range is then calculated but
-    /// passes 128 bits is said to. The ranges are put back after.
+    /// The `range ?` locals narrower than the widest whose range couldn't
+    /// be calculated, or passes what they hold, calculated again with
+    /// every calculation exact, as it is once a local holds more bits and
+    /// what is stored into it is done in as many (LN-1753, LN-1572,
+    /// LN-1745, LN-1940). One whose range then passes what it holds and
+    /// fits a wider width holds the narrowest that holds it (`widen`: the
+    /// program is checked again with it so); one whose range is then
+    /// calculated but passes the widest is said to. The ranges are put
+    /// back after.
     fn speculate_wide(&mut self) {
         let failed: Vec<usize> = self
             .failures
@@ -4972,7 +5028,7 @@ impl<'p, 'g> Fa<'p, 'g> {
             .map(|(v, _)| *v)
             .filter(|&v| {
                 let var = &self.vars[v];
-                matches!(var.kind, VarKind::Calc) && !var.is_const && !var.wide
+                matches!(var.kind, VarKind::Calc) && !var.is_const && var.bits < semantics::MAX_BITS
             })
             .collect();
         if failed.is_empty() {
@@ -4997,7 +5053,11 @@ impl<'p, 'g> Fa<'p, 'g> {
         for &v in &failed {
             let why = self.failures.iter().find(|(w, _)| *w == v).map(|f| f.1);
             match (why, self.r[v]) {
-                (None, Some(r)) if !r.fits64() => self.widen.push(self.vars[v].name.span),
+                (None, Some(r)) if !r.fits(self.vars[v].bits) => {
+                    if let Some(Some(w)) = r.wide_width() {
+                        self.widen.push((self.vars[v].name.span, w));
+                    }
+                }
                 (Some(Why::TooWide), _) => {
                     if let Some(iv) = self.too_wide_ranges.get(&v) {
                         beyond.push((v, *iv));
@@ -5015,11 +5075,11 @@ impl<'p, 'g> Fa<'p, 'g> {
         self.diags.truncate(n);
         self.quiet = quiet;
         self.ub_cache.borrow_mut().clear();
-        // Calculated exactly, but beyond 128 bits: said so, rather than
+        // Calculated exactly, but beyond the widest: said so, rather than
         // that it couldn't be calculated at 64.
         for (v, iv) in beyond {
             let name = self.vars[v].name.clone();
-            let (msg, help) = too_wide(&name.text, Some(iv), true);
+            let (msg, help) = too_wide(&name.text, Some(iv), semantics::MAX_BITS);
             if let Some(d) = self
                 .diags
                 .iter_mut()
@@ -5811,12 +5871,12 @@ impl<'p, 'g> Fa<'p, 'g> {
                     }
                 };
             let text = shown(e);
-            // The width the operation is done in (LN-1403).
-            let wide = self.wide(e);
-            let (bits, least) = if wide {
-                (128, Big::from(i128::MIN))
+            // The width the operation is done in (LN-1403, LN-1940).
+            let bits = self.bits(e);
+            let least = if bits > 64 {
+                -Big::pow2(bits - 1)
             } else {
-                (64, Big::from(i64_min))
+                Big::from(i64_min)
             };
             match &e.kind {
                 ExprKind::Binary { op, lhs, rhs } => {
@@ -5847,7 +5907,7 @@ impl<'p, 'g> Fa<'p, 'g> {
                                 BinOp::Sub => a.sub(b),
                                 _ => a.mul(b),
                             };
-                            self.fits_verdict(r, &[(lhs, a), (rhs, b)], facts, wide)
+                            self.fits_verdict(r, &[(lhs, a), (rhs, b)], facts, bits)
                         }
                     };
                     if matches!(op, BinOp::Add | BinOp::Sub | BinOp::Mul | BinOp::Div(_)) {
@@ -5885,7 +5945,7 @@ impl<'p, 'g> Fa<'p, 'g> {
                     }
                 }
                 ExprKind::Unary { operand, .. } => {
-                    let verdict = self.negate_verdict(operand, facts, wide);
+                    let verdict = self.negate_verdict(operand, facts, bits);
                     report.add_proof(entry(Obligation::Fits, e.span, text, verdict));
                 }
                 ExprKind::Call { callee, args } if callee.norm == "argument" => {
@@ -5924,13 +5984,13 @@ impl<'p, 'g> Fa<'p, 'g> {
                 }
                 ExprKind::Call { args, .. } => {
                     let Some(arg) = args.first() else { continue };
-                    let verdict = self.negate_verdict(arg, facts, wide);
+                    let verdict = self.negate_verdict(arg, facts, bits);
                     report.add_proof(entry(Obligation::Fits, e.span, text, verdict));
                 }
                 ExprKind::Convert { value, .. } => {
                     let verdict = match (self.convert_operand(e, value, facts), self.eval(e, facts))
                     {
-                        (Some(v), Some(r)) => self.fits_verdict(r, &[(value, v)], facts, wide),
+                        (Some(v), Some(r)) => self.fits_verdict(r, &[(value, v)], facts, bits),
                         _ => Err(self.unknown_why(value, facts)),
                     };
                     report.add_proof(entry(Obligation::Fits, e.span, text, verdict));
@@ -6052,20 +6112,16 @@ impl<'p, 'g> Fa<'p, 'g> {
         }
     }
 
-    /// Whether a result of interval `r` fits 64 bits (128, `wide`),
+    /// Whether a result of interval `r` fits `bits` bits (64, 128 or 256),
     /// computed from these operands.
     fn fits_verdict(
         &self,
         r: Iv,
         operands: &[(&Expr, Iv)],
         facts: &[Fact],
-        wide: bool,
+        bits: u32,
     ) -> Result<String, String> {
-        let (fits, bits) = if wide {
-            (r.fits128(), 128)
-        } else {
-            (r.fits64(), 64)
-        };
+        let fits = r.fits(bits);
         if fits {
             return Ok(format!(
                 "the result is {}, inside {bits} bits (`lane ranges`)",
@@ -6073,7 +6129,7 @@ impl<'p, 'g> Fa<'p, 'g> {
             ));
         }
         for (x, iv) in operands {
-            if !(if wide { iv.fits128() } else { iv.fits64() }) {
+            if !iv.fits(bits) {
                 return Err(format!(
                     "`{}` may be {}: {}",
                     show(x),
@@ -6094,13 +6150,9 @@ impl<'p, 'g> Fa<'p, 'g> {
     }
 
     /// Unary minus or `absolute_value` of `x`: only the most negative
-    /// 64-bit number has no 64-bit negation (128, `wide`).
-    fn negate_verdict(&self, x: &Expr, facts: &[Fact], wide: bool) -> Result<String, String> {
-        let (least, bits) = if wide {
-            (Big::from(i128::MIN), 128)
-        } else {
-            (Big::from(semantics::MIN), 64)
-        };
+    /// number of `bits` bits has no negation of as many.
+    fn negate_verdict(&self, x: &Expr, facts: &[Fact], bits: u32) -> Result<String, String> {
+        let least = -Big::pow2(bits - 1);
         match self.eval(x, facts) {
             Some(v) if v.lo > least => Ok(format!(
                 "`{}` is {}: its negation fits {bits} bits",
@@ -6332,8 +6384,8 @@ impl<'p, 'g> Fa<'p, 'g> {
                 plan.at.insert(
                     site.value as *const Expr as usize,
                     (
-                        range.lo.clamp_i128(),
-                        range.hi.clamp_i128(),
+                        clamp_huge(range.lo),
+                        clamp_huge(range.hi),
                         site.what.clone(),
                     ),
                 );
@@ -6356,8 +6408,8 @@ impl<'p, 'g> Fa<'p, 'g> {
                 plan.proved.insert(
                     site.value as *const Expr as usize,
                     (
-                        range.lo.clamp_i128(),
-                        range.hi.clamp_i128(),
+                        clamp_huge(range.lo),
+                        clamp_huge(range.hi),
                         site.what.clone(),
                         proof,
                     ),
@@ -6558,12 +6610,12 @@ fn bits_width(e: &Expr) -> u32 {
 
 struct Validator<'a> {
     diags: Vec<Diagnostic>,
-    consts: &'a HashMap<String, i128>,
-    local: Vec<HashMap<String, i128>>,
+    consts: &'a HashMap<String, Huge>,
+    local: Vec<HashMap<String, Huge>>,
 }
 
 impl Validator<'_> {
-    fn const_of(&self, n: &str) -> Option<i128> {
+    fn const_of(&self, n: &str) -> Option<Huge> {
         self.local
             .iter()
             .rev()
@@ -6590,9 +6642,9 @@ impl Validator<'_> {
         crate::check::constant_divisions(low, &mut divisions);
         crate::check::constant_divisions(high, &mut divisions);
         for e in divisions {
-            if let Some(mut d) =
-                crate::check::unproved_division(e, &|n: &Name| self.const_of(&n.norm))
-            {
+            if let Some(mut d) = crate::check::unproved_division(e, &|n: &Name| {
+                self.const_of(&n.norm).and_then(|v| v.to_i128())
+            }) {
                 d.file.clone_from(file);
                 self.diags.push(d);
             }
@@ -6618,8 +6670,8 @@ impl Validator<'_> {
             );
             return None;
         }
-        // Within 128 bits: `fold` gives none beyond (LN-1403).
-        Some(Iv::new(l, h))
+        // Within the widest: `fold` gives none beyond (LN-1940).
+        Some(Iv::new(big(l), big(h)))
     }
 
     fn err(
@@ -6867,7 +6919,7 @@ pub fn check(program: &Program, quiet: bool) -> (Vec<Diagnostic>, Report, Plan) 
             );
         }
         if let Item::TextType(t) = item {
-            if let Some(size) = fold(&t.size, &|_: &Name| None) {
+            if let Some(size) = small(fold(&t.size, &|_: &Name| None)) {
                 g.text_sizes.insert(t.name.norm.clone(), size);
             }
         }
@@ -6933,7 +6985,7 @@ pub fn check(program: &Program, quiet: bool) -> (Vec<Diagnostic>, Report, Plan) 
                     let dims: Vec<Option<i128>> = f
                         .dims
                         .iter()
-                        .map(|d| fold(d, &|n: &Name| v.const_of(&n.norm)))
+                        .map(|d| small(fold(d, &|n: &Name| v.const_of(&n.norm))))
                         .collect();
                     // Text's length is its characters in use (LN-195).
                     let dims = if text_named(&f.name.norm, &g.text_sizes) {
@@ -6969,7 +7021,7 @@ pub fn check(program: &Program, quiet: bool) -> (Vec<Diagnostic>, Report, Plan) 
                         } else {
                             d.dims
                                 .iter()
-                                .map(|x| fold(x, &|n: &Name| v.const_of(&n.norm)))
+                                .map(|x| small(fold(x, &|n: &Name| v.const_of(&n.norm))))
                                 .collect()
                         },
                         coll: is_coll(&d.name.norm),
@@ -7056,7 +7108,7 @@ pub fn check(program: &Program, quiet: bool) -> (Vec<Diagnostic>, Report, Plan) 
                 .result_dims
                 .as_ref()
                 .and_then(|d| d.first())
-                .and_then(|x| fold(x, &|n: &Name| g.consts.get(&n.norm).copied()));
+                .and_then(|x| small(fold(x, &|n: &Name| g.consts.get(&n.norm).copied())));
             if let Some(n) = n {
                 g.result_lens.insert(f.name.norm.clone(), n);
             }
@@ -7291,7 +7343,7 @@ fn cycle_depths(
         }) else {
             continue;
         };
-        let Some(depth) = fold(line, &|n: &Name| g.consts.get(&n.norm).copied()) else {
+        let Some(depth) = small(fold(line, &|n: &Name| g.consts.get(&n.norm).copied())) else {
             continue;
         };
         let text_of = |m: &str| funcs.get(m).map_or(m.to_string(), |f| f.name.text.clone());
@@ -7569,12 +7621,18 @@ fn infer_param_lens(program: &Program, g: &mut Globals) {
 }
 
 /// L0723's message and help for a `range ?` local whose calculated range
-/// is wider than it can hold: 64 bits, or 128 (`wide`, LN-1753).
-fn too_wide(name: &str, calculated: Option<Iv>, wide: bool) -> (String, String) {
+/// is wider than it can hold: 64 bits, 128, or the widest (`bits`,
+/// LN-1753, LN-1940).
+fn too_wide(name: &str, calculated: Option<Iv>, bits: u32) -> (String, String) {
     let range = calculated.map_or("?".into(), |x| x.show());
-    if wide {
+    if bits >= semantics::MAX_BITS {
         (
-            format!("the calculated range of `{name}`, {range}, is wider than 128 bits"),
+            format!("the calculated range of `{name}`, {range}, is wider than {bits} bits, the widest a whole number is held in"),
+            format!("declare a narrower range, `variable {name} range LOW .. HIGH := ...;`, checked where it is stored, or work it out in smaller steps; a whole number is held in 64, 128 or {bits} bits, the narrowest that holds its range (LN-1940)"),
+        )
+    } else if bits > 64 {
+        (
+            format!("the calculated range of `{name}`, {range}, is wider than {bits} bits"),
             format!("declare a narrower range, `variable {name} range LOW .. HIGH := ...;`, checked where it is stored, or work it out in smaller steps"),
         )
     } else {
@@ -7611,9 +7669,9 @@ pub fn apply(program: &mut Program, plan: &Plan, dens: &HashMap<usize, u64>) {
         return;
     }
     /// A proved range check: low, high, destination, and the proof.
-    type Proved = (i128, i128, String, String);
+    type Proved = (Huge, Huge, String, String);
     struct Wrap<'a> {
-        at: &'a HashMap<usize, (i128, i128, String)>,
+        at: &'a HashMap<usize, (Huge, Huge, String)>,
         proved: Option<&'a HashMap<usize, Proved>>,
         dens: &'a HashMap<usize, u64>,
         keep: bool,
@@ -7865,8 +7923,8 @@ pub fn listing(report: &Report, file_of: &dyn Fn(Span) -> String) -> String {
 
 /// The program's whole-number constants that fold to a number (its own and
 /// its imports'), by lowercased name.
-pub fn constants(program: &Program) -> HashMap<String, i128> {
-    let mut consts: HashMap<String, i128> = HashMap::new();
+pub fn constants(program: &Program) -> HashMap<String, Huge> {
+    let mut consts: HashMap<String, Huge> = HashMap::new();
     for item in program
         .imported
         .iter()
@@ -7908,9 +7966,9 @@ pub fn fold_signatures(program: &Program, mut items: Vec<Item>) -> Vec<Item> {
     // functions there carries that function's declared range, as a range
     // check that can't fail (the importer may not import the function).
     struct Consts<'c> {
-        consts: &'c HashMap<String, i128>,
+        consts: &'c HashMap<String, Huge>,
         own: HashSet<String>,
-        results: &'c HashMap<String, (i128, i128)>,
+        results: &'c HashMap<String, (Huge, Huge)>,
     }
     impl crate::walk::VisitMut for Consts<'_> {
         fn expr(&mut self, e: &mut Expr) {
@@ -7946,7 +8004,7 @@ pub fn fold_signatures(program: &Program, mut items: Vec<Item>) -> Vec<Item> {
             }
         }
     }
-    let mut results: HashMap<String, (i128, i128)> = HashMap::new();
+    let mut results: HashMap<String, (Huge, Huge)> = HashMap::new();
     for item in &program.items {
         if let Item::Function(f) = item {
             if let Some(RangeSpec::Bounds { low, high, .. }) = &f.result_range {

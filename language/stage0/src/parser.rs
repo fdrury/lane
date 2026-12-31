@@ -4817,22 +4817,21 @@ impl<'a> Parser<'a> {
         }
     }
 
-    /// LN-1343, LN-1403: a whole number written in decimal is at most
-    /// 2^127 - 1, or 2^127 straight after a unary `-` (the least whole
-    /// number); one beyond 64 bits is a 128-bit one. One beyond 128 bits
-    /// is L0106 when checking, never a stop when the program runs; it is
-    /// read as `0` so nothing else reports it.
+    /// LN-1343, LN-1403, LN-1940: a whole number written in decimal is
+    /// at most 2^255 - 1, or 2^255 straight after a unary `-` (the least
+    /// whole number); one beyond 64 bits is held in 128 bits, one beyond
+    /// 128 in 256. One beyond 256 bits is L0106 when checking, never a
+    /// stop when the program runs; it is read as `0` so nothing else
+    /// reports it.
     fn whole_literal(&mut self, digits: Num, negated: bool, span: Span) -> Num {
-        const LEAST: u128 = 1 << 127;
+        use crate::semantics::huge;
         let plain = digits.replace('_', "");
         // Not digits alone (`1f`): the lexer has reported it already.
         if !plain.bytes().all(|b| b.is_ascii_digit()) {
             return digits;
         }
-        let fits = match plain.parse::<u128>() {
-            Ok(v) => v < LEAST || (negated && v == LEAST),
-            Err(_) => false,
-        };
+        let fits = huge::literal(&plain).is_some()
+            || (negated && huge::negative_literal(&plain).is_some());
         if fits {
             return digits;
         }
@@ -4846,7 +4845,7 @@ impl<'a> Parser<'a> {
                 ),
             )
             .with_help(
-                "a whole number is at most 128 bits: -170_141_183_460_469_231_731_687_303_715_884_105_728 to 170_141_183_460_469_231_731_687_303_715_884_105_727 (LN-1343, LN-1403); a larger quantity needs a larger unit (`kilometres` for `metres`), or a float (`_f`)",
+                "a whole number is at most 256 bits: -2^255 to 2^255 - 1, about 5.8 * 10^76 either way (LN-1343, LN-1403, LN-1940); a larger quantity needs a larger unit (`kilometres` for `metres`), or a float (`_f`)",
             ),
         );
         Num {

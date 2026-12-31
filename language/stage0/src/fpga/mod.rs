@@ -219,7 +219,13 @@ struct PortInfo<'a> {
 
 impl PortInfo<'_> {
     fn fold(&self, e: &crate::ast::Expr) -> Option<i128> {
-        let value_of = |n: &crate::ast::Name| self.ast.typed.sym(n).and_then(|s| s.value);
+        let value_of = |n: &crate::ast::Name| {
+            self.ast
+                .typed
+                .sym(n)
+                .and_then(|s| s.value)
+                .and_then(|v| v.to_i128())
+        };
         crate::check::fold_constant(e, &value_of).and_then(|r| r.ok())
     }
 
@@ -474,6 +480,15 @@ pub fn synthesize(
                 "`{}` gives {what}, which is not supported on the FPGA target yet",
                 func.name
             ),
+        });
+    }
+    // Whole numbers up to 128 bits are held (LN-1403), not wider ones
+    // (LN-1940).
+    if let Some((span, w)) = prog.wider_than(crate::types::Width::W128) {
+        return Err(Refusal {
+            code: "L1200",
+            span,
+            message: format!("a {w}-bit whole number is not supported on the FPGA target yet"),
         });
     }
     // Every type the reachable code computes with must be one the target

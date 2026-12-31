@@ -730,7 +730,11 @@ impl Checker {
     /// positions that differ, or a position or range outside the other's
     /// range.
     fn apart(&self, a: &[Part], b: &[Part]) -> bool {
-        let value_of = |n: &Name| self.lookup(&n.norm).and_then(|s| s.int_value);
+        let value_of = |n: &Name| {
+            self.lookup(&n.norm)
+                .and_then(|s| s.int_value)
+                .and_then(|v| v.to_i128())
+        };
         let konst = |e: &Expr| -> Option<i128> {
             match &e.kind {
                 ExprKind::First => Some(0),

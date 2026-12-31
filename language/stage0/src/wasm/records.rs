@@ -63,7 +63,7 @@ impl Kind {
     pub fn of_elem(elem: &Type) -> Kind {
         match elem {
             Type::Record(r) => Kind::Object(Shape::Record(r.clone())),
-            Type::Wide => Kind::Object(Shape::Record(Rc::from(WIDE))),
+            Type::Wide(_) => Kind::Object(Shape::Record(Rc::from(WIDE))),
             t => Kind::Scalar(t.clone()),
         }
     }
@@ -161,8 +161,10 @@ fn lay_out(ir: &Ir, norm: &str, within: &mut Vec<String>) -> Result<Rc<Layout>, 
             let t = unit_type(ir, unit).ok_or_else(|| what("this kind of field"))?;
             // A field whose range goes beyond 64 bits (LN-1403).
             let t = match t {
-                Type::Whole if decl.wide.get(k).copied().unwrap_or(false) => Type::Wide,
-                t if decl.wide.get(k).copied().unwrap_or(false) => {
+                Type::Whole if decl.wide.get(k).copied().flatten().is_some() => {
+                    Type::Wide(crate::types::Width::W128)
+                }
+                t if decl.wide.get(k).copied().flatten().is_some() => {
                     return Err(what(&format!("128-bit {}", super::gen::describe(&t))))
                 }
                 t => t,
@@ -256,13 +258,13 @@ fn field_kind(
             Kind::Object(s) => Ok(Kind::NullObject(s)),
             _ => Err("nullable records, text or arrays".into()),
         },
-        Type::Wide => {
+        Type::Wide(_) => {
             let r: Rc<str> = Rc::from(WIDE);
             if dims.is_empty() {
                 Ok(Kind::Object(Shape::Record(r)))
             } else {
                 Ok(Kind::Object(Shape::Array(
-                    Type::Wide,
+                    Type::Wide(crate::types::Width::W128),
                     dims.into_iter().map(Some).collect(),
                 )))
             }

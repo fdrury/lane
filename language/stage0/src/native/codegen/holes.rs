@@ -175,25 +175,26 @@ impl<'p> Cg<'p> {
                         self.a.call(self.rt.out_text);
                     }
                 }
-                // A 128-bit whole number's decimal (LN-1403), or a
+                // A whole number's decimal beyond 64 bits (LN-1403, LN-1940), or a
                 // fixed-point one's exact decimal (LN-1573); a nullable
                 // one's `null` when it is null (LN-1531).
-                HolePart::Value(h, den) if self.ir.ty(h).present() == &Type::Wide => {
+                HolePart::Value(h, den) if matches!(self.ir.ty(h).present(), Type::Wide(_)) => {
                     let (null, done) = (self.a.new_label(), self.a.new_label());
-                    let nullable = *self.ir.ty(h) != Type::Wide;
+                    let nullable = !matches!(self.ir.ty(h), Type::Wide(_));
+                    let width = self.width_at(h).unwrap_or(crate::types::Width::W128);
+                    let w = self.wide_sc_of(width);
                     let o = if nullable {
                         let o = self.obj(h)?;
                         self.addr_of(Rax, o.base);
-                        self.a.load_u8(Rcx, Mem::Base(Rax, 16));
+                        self.a.load_u8(Rcx, Mem::Base(Rax, w.size() as i32));
                         self.a.test_rr(W32, Rcx, Rcx);
                         self.a.jcc(Cond::E, null);
-                        let w = self.wide_sc();
                         ObjRef {
                             base: o.base,
                             sc: w,
                         }
                     } else {
-                        self.wide_obj(h)?
+                        self.wide_obj_in(h, width)?
                     };
                     self.wide_shown(&o, den);
                     self.a.mov_rr(W64, Rcx, Rax);
@@ -467,25 +468,26 @@ impl<'p> Cg<'p> {
                     self.a.load(W64, Rsi, p.mem(0));
                     self.a.load(W64, Rcx, n.mem(0));
                 }
-                // A 128-bit whole number's decimal (LN-1403), or a
+                // A whole number's decimal beyond 64 bits (LN-1403, LN-1940), or a
                 // fixed-point one's exact decimal (LN-1573); a nullable
                 // one's `null` when it is null (LN-1531).
-                HolePart::Value(h, den) if self.ir.ty(h).present() == &Type::Wide => {
+                HolePart::Value(h, den) if matches!(self.ir.ty(h).present(), Type::Wide(_)) => {
                     let (null, done) = (self.a.new_label(), self.a.new_label());
-                    let nullable = *self.ir.ty(h) != Type::Wide;
+                    let nullable = !matches!(self.ir.ty(h), Type::Wide(_));
+                    let width = self.width_at(h).unwrap_or(crate::types::Width::W128);
+                    let w = self.wide_sc_of(width);
                     let o = if nullable {
                         let o = self.obj(h)?;
                         self.addr_of(Rax, o.base);
-                        self.a.load_u8(Rcx, Mem::Base(Rax, 16));
+                        self.a.load_u8(Rcx, Mem::Base(Rax, w.size() as i32));
                         self.a.test_rr(W32, Rcx, Rcx);
                         self.a.jcc(Cond::E, null);
-                        let w = self.wide_sc();
                         ObjRef {
                             base: o.base,
                             sc: w,
                         }
                     } else {
-                        self.wide_obj(h)?
+                        self.wide_obj_in(h, width)?
                     };
                     self.wide_shown(&o, den);
                     self.a.mov_rr(W64, Rsi, Rax);

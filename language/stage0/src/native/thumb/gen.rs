@@ -468,7 +468,7 @@ impl<'a> Gen<'a> {
         let Some(rt) = self.ir.record_types.iter().find(|r| r.name.norm == name) else {
             return Err(unsupported(span, format!("the record `{name}`")));
         };
-        if rt.wide.iter().any(|w| *w) {
+        if rt.wide.iter().any(|w| w.is_some()) {
             return Err(unsupported(span, "a record with 128-bit fields"));
         }
         let mut fields = Vec::new();
@@ -563,7 +563,7 @@ impl<'a> Gen<'a> {
                 Ok(Lay::Arr(Box::new(elem), ds))
             }
             Type::Float | Type::Float32 => Err(unsupported(span, "floats")),
-            Type::Wide => Err(unsupported(span, "128-bit whole numbers")),
+            Type::Wide(w) => Err(unsupported(span, format!("{w}-bit whole numbers"))),
             Type::Nullable(t) => match self.lay_of(t, span)? {
                 inner @ (Lay::Sc(_) | Lay::Rec(_)) => Ok(Lay::Null(Box::new(inner))),
                 _ => Err(unsupported(span, "a nullable array or text")),
@@ -1850,6 +1850,7 @@ impl<'a> Gen<'a> {
             }
             Op::RangeCheck(id) => {
                 let (low, high, dest, audit, den) = self.ir.ranges[id as usize].clone();
+                let (low, high) = (low.clamp_i128(), high.clamp_i128());
                 if audit.is_some() {
                     // `--checks all`: a check the ranges proved stays out
                     // of native code, as on x86-64 (the VM audits it).
@@ -2125,6 +2126,7 @@ impl<'a> Gen<'a> {
                 V::Agg(Place::Static(s, 0), lay)
             }
             Value::Wide(_) => return Err(unsupported(span, "128-bit whole numbers")),
+            Value::Huge(_) => return Err(unsupported(span, "256-bit whole numbers")),
             Value::Float32(x) => V::Imm(i64::from(x.to_bits()), Sc::F32),
             Value::Float(_) => return Err(unsupported(span, "binary64 floats")),
             Value::Null => V::Null,

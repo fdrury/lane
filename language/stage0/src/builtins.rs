@@ -780,14 +780,18 @@ pub fn run(id: Id, args: Vec<Value>, world: World, span: Span) -> R<Option<Value
     }
     let mut args = args.into_iter();
     let mut next = || args.next().expect("checked argument count");
-    let int = |v: Value| -> R<i64> {
-        match v {
+    let int =
+        |v: Value| -> R<i64> {
+            match v {
             Value::Int(i) => Ok(i),
             // LN-1403: as `types::builtin` says.
-            Value::Wide(_) => Err(rt(
+            Value::Wide(_) | Value::Huge(_) => Err(rt(
                 "L1010",
                 span,
-                "expected a 64-bit number, found one of 128 bits",
+                format!(
+                    "expected a 64-bit number, found one of {} bits",
+                    if matches!(v, Value::Wide(_)) { 128 } else { crate::semantics::MAX_BITS }
+                ),
             )
             .with_help(
                 "store it where a range of 64 bits is declared first, which checks that it fits",
@@ -798,7 +802,7 @@ pub fn run(id: Id, args: Vec<Value>, world: World, span: Span) -> R<Option<Value
                 format!("expected a number, found a {}", v.kind()),
             )),
         }
-    };
+        };
     match id {
         Id::ReadFile | Id::FileLength => {
             let path = next().display();
@@ -864,6 +868,7 @@ pub fn run(id: Id, args: Vec<Value>, world: World, span: Span) -> R<Option<Value
             // A whole number in any unit: the same number, as a count.
             Value::Int(n) => Ok(Some(Value::Int(n))),
             Value::Wide(n) => Ok(Some(Value::Wide(n))),
+            Value::Huge(n) => Ok(Some(Value::Huge(n))),
             v => Err(rt(
                 "L1010",
                 span,
@@ -878,6 +883,13 @@ pub fn run(id: Id, args: Vec<Value>, world: World, span: Span) -> R<Option<Value
                         .map(|v| Some(Value::Wide(v)))
                         .map_err(|f| rt(f.code(), span, f.message()))
                 }
+                // LN-1940: in the widest (the VM passes it so where the
+                // instruction is wider than 128 bits).
+                Value::Huge(h) => {
+                    return crate::semantics::huge::absolute(*h, crate::semantics::MAX_BITS)
+                        .map(|v| Some(Value::of_whole(v)))
+                        .map_err(|f| rt(f.code(), span, f.message()))
+                }
                 v => int(v)?,
             };
             crate::semantics::absolute(a)
@@ -887,10 +899,18 @@ pub fn run(id: Id, args: Vec<Value>, world: World, span: Span) -> R<Option<Value
         // A 128-bit one too (LN-1575), rounded once to the nearest float.
         Id::ToFloat => match next() {
             Value::Wide(w) => Ok(Some(Value::Float(crate::floats::from_wide(w)))),
+            // Beyond 128 bits too (LN-1940), rounded once.
+            Value::Huge(h) => Ok(Some(Value::Float(h.to_f64()))),
             v => Ok(Some(Value::Float(crate::floats::from_whole(int(v)?)))),
         },
         Id::ToFloat32 => match next() {
             Value::Wide(w) => Ok(Some(Value::Float32(crate::floats::from_wide32(w)))),
+            // Refused when compiling beyond 128 bits (L0866); a value
+            // held so that fits 128 bits is one.
+            Value::Huge(h) => match h.to_i128() {
+                Some(w) => Ok(Some(Value::Float32(crate::floats::from_wide32(w)))),
+                None => Err(rt("L1009", span, "arithmetic overflow")),
+            },
             v => Ok(Some(Value::Float32(crate::floats::from_whole32(int(v)?)))),
         },
         Id::FixedToFloat | Id::FixedToFloat32 => {

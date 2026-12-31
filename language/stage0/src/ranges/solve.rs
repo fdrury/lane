@@ -130,6 +130,7 @@ impl<'a, 'p, 'g> Tr<'a, 'p, 'g> {
         self.fa
             .const_of(n)
             .or_else(|| self.fa.g.consts.get(&n.norm).copied())
+            .and_then(|k| k.to_i128())
     }
 
     /// The text that names `e`'s value, or `None` if it reads something
@@ -568,8 +569,8 @@ impl<'a, 'p, 'g> Tr<'a, 'p, 'g> {
                 value, low, high, ..
             } => {
                 let x = self.tr(value, env, kind, d + 1)?;
-                let lo = Lin::konst(i128::from(*low)).plus(&x, -1)?;
-                let hi = x.plus(&Lin::konst(i128::from(*high)), -1)?;
+                let lo = Lin::konst(low.to_i128()?).plus(&x, -1)?;
+                let hi = x.plus(&Lin::konst(high.to_i128()?), -1)?;
                 self.side.push((
                     Formula::And(vec![Formula::le(lo), Formula::le(hi)]),
                     format!("`{}` is in {low} to {high}", super::shown(value)),

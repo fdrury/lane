@@ -28,6 +28,22 @@ pub const MIN: i64 = i64::MIN;
 /// The largest whole number.
 pub const MAX: i64 = i64::MAX;
 
+/// The widest whole number a program may hold (LN-1940): a whole number
+/// is held in 64 bits, or in the narrowest of 128 and 256 that holds its
+/// range (`types::Width`), fixed when compiling, so every operation on it
+/// takes a bounded number of steps and no memory beyond its own. A range
+/// beyond this is L0723 (calculated) or L0722 (declared). One constant,
+/// so a wider limit is this line and the tests (LN-2450).
+pub const MAX_BITS: u32 = 256;
+
+/// The 64-bit words of the widest whole number.
+pub const MAX_WORDS: usize = (MAX_BITS / 64) as usize;
+
+/// A whole number as wide as the widest a program may hold: the values
+/// beyond 128 bits on the VM, the constants the checker folds, the
+/// bounds of a range check.
+pub type Huge = crate::int::Int<MAX_WORDS>;
+
 /// Why an operation has no result.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Fault {
@@ -158,11 +174,6 @@ pub mod wide {
     /// A literal's digits as a 128-bit whole number.
     pub fn literal(digits: &str) -> Option<i128> {
         digits.replace('_', "").parse::<i128>().ok()
-    }
-
-    /// `-digits`, where `2^127` gives `MIN`.
-    pub fn negative_literal(digits: &str) -> Option<i128> {
-        format!("-{}", digits.replace('_', "")).parse::<i128>().ok()
     }
 
     /// `a / b`, rounded as written (R104). Only `MIN / -1` overflows.
@@ -308,6 +319,116 @@ pub mod wide {
         } else {
             i128::try_from(q).map_err(|_| Fault::Overflow)
         }
+    }
+}
+
+/// Whole numbers wider than 128 bits (LN-1940): held in `bits` bits (256,
+/// up to `MAX_BITS`), with the same operators and the same faults, every
+/// intermediate fitting `bits` bits. They are worked out in `Huge`, the
+/// widest, and a result is checked to fit its width. A narrower value
+/// meeting a wider one is widened first, which is exact.
+pub mod huge {
+    use super::{Fault, Huge};
+    use crate::ast::{BinOp, Rounding};
+
+    /// Twice the widest: a conversion's product, exact inside.
+    type Double = crate::int::Int<{ 2 * super::MAX_WORDS }>;
+
+    /// `v` if it fits `bits` bits.
+    pub fn fit(v: Huge, bits: u32) -> Result<Huge, Fault> {
+        if v.fits(bits) {
+            Ok(v)
+        } else {
+            Err(Fault::Overflow)
+        }
+    }
+
+    /// A literal's digits as the widest whole number.
+    pub fn literal(digits: &str) -> Option<Huge> {
+        Huge::parse(digits)
+    }
+
+    /// `-digits`, where `2^(MAX_BITS - 1)` gives the smallest.
+    pub fn negative_literal(digits: &str) -> Option<Huge> {
+        Huge::parse(&format!("-{digits}"))
+    }
+
+    /// `a / b`, rounded as written (R104). Only the smallest number of
+    /// the width divided by -1 overflows.
+    pub fn divide(a: Huge, b: Huge, rounding: Rounding, bits: u32) -> Result<Huge, Fault> {
+        if b.is_zero() {
+            return Err(Fault::DivideByZero);
+        }
+        fit(
+            Huge::checked_divide(a, b, rounding).ok_or(Fault::Overflow)?,
+            bits,
+        )
+    }
+
+    /// A whole-number operator on two whole numbers of `bits` bits. `None`
+    /// for an operator that isn't arithmetic.
+    pub fn binary(op: BinOp, a: Huge, b: Huge, bits: u32) -> Option<Result<Huge, Fault>> {
+        let zero = || {
+            if b.is_zero() {
+                Err(Fault::DivideByZero)
+            } else {
+                Ok(())
+            }
+        };
+        Some(match op {
+            BinOp::Add => a
+                .checked_add(b)
+                .ok_or(Fault::Overflow)
+                .and_then(|v| fit(v, bits)),
+            BinOp::Sub => a
+                .checked_sub(b)
+                .ok_or(Fault::Overflow)
+                .and_then(|v| fit(v, bits)),
+            BinOp::Mul => a
+                .checked_mul(b)
+                .ok_or(Fault::Overflow)
+                .and_then(|v| fit(v, bits)),
+            BinOp::Div(rounding) => divide(a, b, rounding, bits),
+            // A remainder is never larger than its operands.
+            BinOp::Rem => zero().map(|_| Huge::remainder(a, b)),
+            BinOp::Mod => zero().map(|_| Huge::modulo(a, b)),
+            _ => return None,
+        })
+    }
+
+    pub fn negate(a: Huge, bits: u32) -> Result<Huge, Fault> {
+        a.checked_neg()
+            .ok_or(Fault::Overflow)
+            .and_then(|v| fit(v, bits))
+    }
+
+    pub fn absolute(a: Huge, bits: u32) -> Result<Huge, Fault> {
+        a.checked_abs()
+            .ok_or(Fault::Overflow)
+            .and_then(|v| fit(v, bits))
+    }
+
+    /// A unit conversion of a value of `bits` bits: `(x * num + add) /
+    /// den`, exact inside, as a 64-bit one's is in 128 bits (LN-1574): the
+    /// product and the sum are worked out in twice the widest (a value of
+    /// 256 bits times a 64-bit factor is below 2^320 in size), and only
+    /// the result, rounded once as written, must fit `bits` bits.
+    /// Natively the routine `huge_convert` does the same. `den` is
+    /// positive.
+    pub fn convert(
+        x: Huge,
+        num: i64,
+        add: i64,
+        den: i64,
+        rounding: Rounding,
+        bits: u32,
+    ) -> Result<Huge, Fault> {
+        if den <= 0 {
+            return Err(Fault::DivideByZero);
+        }
+        let p: Double = x.widen() * Double::from(num) + Double::from(add);
+        let q = Double::divide(p, Double::from(den), rounding);
+        fit(q.resize().ok_or(Fault::Overflow)?, bits)
     }
 }
 

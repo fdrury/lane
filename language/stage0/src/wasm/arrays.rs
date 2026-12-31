@@ -113,7 +113,7 @@ pub fn elem_size(t: &Type) -> Option<u32> {
         Type::Bits(16) => Some(2),
         Type::Character | Type::Flag | Type::Byte | Type::Bits(8) => Some(1),
         Type::Record(r) => super::records::layout(r).map(|l| l.size),
-        Type::Wide => Some(16),
+        Type::Wide(_) => Some(16),
         _ => None,
     }
 }
@@ -152,7 +152,7 @@ pub fn shape_of(t: &Type) -> Option<Shape> {
             Some(Shape::Record(r.clone()))
         }
         // 16 bytes, as a record of its own (`wide.rs`).
-        Type::Wide => Some(Shape::Record(std::rc::Rc::from(super::records::WIDE))),
+        Type::Wide(_) => Some(Shape::Record(std::rc::Rc::from(super::records::WIDE))),
         // A collection, as a record of its own (`colls.rs`).
         Type::Collection(c) => super::colls::layout(c).map(|l| Shape::Record(l.name.clone())),
         _ => None,
@@ -213,7 +213,7 @@ impl FnGen<'_, '_> {
     /// is its value).
     pub(super) fn load_elem(&mut self, elem: &Type) {
         match elem {
-            Type::Record(_) | Type::Wide => return,
+            Type::Record(_) | Type::Wide(_) => return,
             Type::Float => return self.code.f64_load(0),
             Type::Float32 => return self.code.f32_load(0),
             _ => {}
@@ -230,7 +230,7 @@ impl FnGen<'_, '_> {
     /// Store the value on the stack at the address under it (a record is
     /// copied).
     pub(super) fn store_elem(&mut self, elem: &Type) {
-        if let Type::Record(_) | Type::Wide = elem {
+        if let Type::Record(_) | Type::Wide(_) = elem {
             self.code
                 .i32_const(elem_size(elem).expect("laid out") as i32);
             self.code.memory_copy();
@@ -582,7 +582,7 @@ impl FnGen<'_, '_> {
             (_, f) => f.clone(),
         };
         let Some(v) = super::gen::val_of(&elem).or_else(|| match &elem {
-            Type::Record(_) | Type::Wide => super::gen::held(&elem),
+            Type::Record(_) | Type::Wide(_) => super::gen::held(&elem),
             _ => None,
         }) else {
             return Err(unsupported(span, format!("arrays of {}", describe(&elem))));
@@ -709,7 +709,7 @@ impl FnGen<'_, '_> {
             return;
         };
         let elem = elem.clone();
-        if size == 1 && !matches!(elem, Type::Record(_) | Type::Wide) {
+        if size == 1 && !matches!(elem, Type::Record(_) | Type::Wide(_)) {
             // memory.fill with the byte.
             self.code.i32_const(data as i32);
             self.code.local_get(value);

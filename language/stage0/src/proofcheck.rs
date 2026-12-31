@@ -961,7 +961,7 @@ pub fn check(ir: &Program, ir_text: &str, cert: &Certificate) -> Result<Verdict,
             }
             ("range", Op::RangeCheck(id)) => {
                 let (lo, hi, _, _, _) = &ir.ranges[*id as usize];
-                int(0).is_some_and(|i| i.within(*lo as i128, *hi as i128))
+                int(0).is_some_and(|i| i.within(lo.clamp_i128(), hi.clamp_i128()))
             }
             _ => false,
         };
@@ -1062,7 +1062,7 @@ impl Checker<'_> {
     /// `2^100`, so it verifies no claim about one.
     fn step(&mut self, func: Option<u32>, at: u32, args: &[Av]) -> Av {
         let v = self.step_value(func, at, args);
-        if *self.ir.ty(at).present() == crate::types::Type::Wide {
+        if matches!(self.ir.ty(at).present(), crate::types::Type::Wide(_)) {
             return Av::Any;
         }
         v
@@ -1094,7 +1094,7 @@ impl Checker<'_> {
             Op::Negate => int(0).map_or(Av::Any, |a| Av::Int(I::new(-a.hi, -a.lo))),
             Op::RangeCheck(id) => {
                 let (lo, hi, _, proof, _) = &ir.ranges[*id as usize];
-                let (lo, hi) = (*lo as i128, *hi as i128);
+                let (lo, hi) = (lo.clamp_i128(), hi.clamp_i128());
                 match (proof, int(0)) {
                     // Kept: past it, the value is in the range.
                     (None, Some(i)) => Av::Int(I::new(i.lo.max(lo), i.hi.min(hi))),

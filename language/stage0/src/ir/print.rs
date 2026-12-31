@@ -91,11 +91,12 @@ pub fn print_with(ir: &Program, header: &Header) -> String {
                 } else {
                     format!(" {dims}")
                 },
-                // Its whole numbers are 128 bits (LN-1403).
-                if r.wide.get(k).copied().unwrap_or(false) {
-                    " wide"
-                } else {
-                    ""
+                // Its whole numbers are 128 bits (LN-1403), or 256
+                // (LN-1940).
+                match r.wide.get(k).copied().flatten() {
+                    Some(w) if w > crate::types::Width::W128 => format!(" wide{w}"),
+                    Some(_) => " wide".to_string(),
+                    None => String::new(),
                 }
             );
         }
@@ -654,6 +655,8 @@ pub(super) fn constant(v: &Value) -> String {
         Value::Int(i) => i.to_string(),
         // A 128-bit whole number (LN-1403).
         Value::Wide(i) => format!("{i}w"),
+        // One beyond 128 bits (LN-1940).
+        Value::Huge(h) => format!("{h}h"),
         // The shortest decimal that reads back as the same float.
         Value::Float(x) => format!("{x:?}"),
         Value::Float32(x) => format!("{x:?}f32"),
@@ -1054,7 +1057,7 @@ fn shape_words(s: &[CutKind]) -> String {
 pub fn type_text(t: &Type) -> String {
     match t {
         Type::Whole => "whole".into(),
-        Type::Wide => "whole128".into(),
+        Type::Wide(w) => format!("whole{w}"),
         Type::Float => "float".into(),
         Type::Float32 => "binary32 float".into(),
         Type::Character => "character".into(),

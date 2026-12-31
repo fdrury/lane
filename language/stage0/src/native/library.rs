@@ -133,7 +133,7 @@ fn field_ranges(program: &crate::ast::Program, ir: &crate::ir::Program) -> Field
         .iter()
         .filter_map(|g| g.konst.map(|v| (g.name.norm.as_str(), v)))
         .collect();
-    let value = |n: &crate::ast::Name| consts.get(n.norm.as_str()).copied();
+    let value = |n: &crate::ast::Name| consts.get(n.norm.as_str()).map(|v| (*v).into());
     let mut out = FieldRanges::default();
     for item in &program.items {
         let Item::Record(r) = item else {
@@ -146,8 +146,8 @@ fn field_ranges(program: &crate::ast::Program, ir: &crate::ir::Program) -> Field
             }
             if let Some(RangeSpec::Bounds { low, high, .. }) = &f.range {
                 if let (Some(lo), Some(hi)) = (
-                    crate::ranges::fold(low, &value),
-                    crate::ranges::fold(high, &value),
+                    crate::ranges::fold(low, &value).and_then(|v| v.to_i128()),
+                    crate::ranges::fold(high, &value).and_then(|v| v.to_i128()),
                 ) {
                     out.whole.insert(key, (lo, hi));
                 }

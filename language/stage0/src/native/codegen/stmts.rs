@@ -2142,7 +2142,7 @@ impl<'p> Cg<'p> {
             Type::Array(e, _) => e.as_ref(),
             t => t,
         };
-        if matches!(t.present(), Type::Wide) {
+        if matches!(t.present(), Type::Wide(_)) {
             return self.sc_of(t, info.name.span);
         }
         self.obj_named(&info.name)

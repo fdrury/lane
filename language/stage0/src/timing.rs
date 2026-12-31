@@ -196,9 +196,12 @@ pub struct Why {
 /// A WCET in cycles, or why there is none.
 pub type Cycles = Result<u128, Why>;
 
-/// How many times its opcode's cycles a 128-bit product, quotient or
-/// conversion costs: its routine takes up to one step per bit (LN-1579).
-const WIDE_ROUTINE: u64 = 128;
+/// How many times its opcode's cycles a product, quotient or conversion
+/// beyond 64 bits costs: its routine takes up to one step per bit, each
+/// on the value's words (two at 128 bits, LN-1579; four at 256, LN-1940).
+fn wide_routine(w: crate::types::Width) -> u64 {
+    u64::from(w.bits()) * w.words() as u64 / 2
+}
 
 /// A loop's bound as the analysis used it.
 #[derive(Debug, Clone)]
@@ -848,16 +851,29 @@ impl<'a> Wcet<'a> {
             // a negation works on its two words; a product,
             // a quotient, `rem`, `mod` or a conversion calls a routine
             // (`native/wide_runtime.rs`) of up to one step per bit.
-            Op::Binary(b) if self.ir.ty(at).present() == &Type::Wide => {
+            Op::Binary(b) if matches!(self.ir.ty(at).present(), Type::Wide(_)) => {
                 use crate::ast::BinOp::*;
+                let Type::Wide(w) = *self.ir.ty(at).present() else {
+                    unreachable!("matched")
+                };
                 match b {
-                    Mul | Div(_) | Rem | Mod => WIDE_ROUTINE,
-                    _ => 2,
+                    Mul | Div(_) | Rem | Mod => wide_routine(w),
+                    _ => w.words() as u64,
                 }
             }
-            Op::Negate if self.ir.ty(at).present() == &Type::Wide => 2,
-            Op::Convert(_) | Op::ProductConvert(_) if self.ir.ty(at).present() == &Type::Wide => {
-                WIDE_ROUTINE
+            Op::Negate if matches!(self.ir.ty(at).present(), Type::Wide(_)) => {
+                let Type::Wide(w) = *self.ir.ty(at).present() else {
+                    unreachable!("matched")
+                };
+                w.words() as u64
+            }
+            Op::Convert(_) | Op::ProductConvert(_)
+                if matches!(self.ir.ty(at).present(), Type::Wide(_)) =>
+            {
+                let Type::Wide(w) = *self.ir.ty(at).present() else {
+                    unreachable!("matched")
+                };
+                wide_routine(w)
             }
             _ => 1,
         };
@@ -964,7 +980,7 @@ function wide__count_i(x__count_i range 0 .. 10_000_000_000_000_000_000__count_i
         let wide = w["wide__count_i"].clone().unwrap();
         let mul = u128::from(Costs::defaults().of("mul"));
         assert!(
-            wide >= narrow + mul * (u128::from(WIDE_ROUTINE) - 1),
+            wide >= narrow + mul * (u128::from(wide_routine(crate::types::Width::W128)) - 1),
             "{wide} {narrow}"
         );
     }

@@ -1065,10 +1065,9 @@ fn lex_in(
                 }
                 let name = source[from..c.pos].to_ascii_lowercase();
                 let t = make(&c, Tok::Int("0".into()));
-                // Up to 2^127 - 1, as a decimal one (LN-1576).
-                let value = u128::from_str_radix(&digits, radix)
-                    .ok()
-                    .filter(|v| *v <= i128::MAX as u128 && !digits.is_empty());
+                // Up to the largest whole number (2^255 - 1), as a decimal
+                // one (LN-1576, LN-1940).
+                let value = radix_to_decimal(&digits, radix);
                 let wanted = grouped(&digits, 4);
                 if value.is_some() && written != wanted {
                     let prefix = &source[begin..start];
@@ -1080,7 +1079,7 @@ fn lex_in(
                     ));
                 }
                 let tok = match (number_name(&name), value) {
-                    (Ok((_, 'i')), Some(v)) => Tok::Int(Num::named(v.to_string(), name)),
+                    (Ok((_, 'i')), Some(v)) => Tok::Int(Num::named(v.clone(), name)),
                     (Ok((_, 'i')), None) => {
                         diags.push(
                             Diagnostic::error(
@@ -1088,7 +1087,7 @@ fn lex_in(
                                 t.span,
                                 format!("`{}` is beyond the largest whole number", &source[begin..c.pos]),
                             )
-                            .with_help("a whole number written in binary or hex is at most 2^127 - 1 (`0x7FFF_FFFF_FFFF_FFFF_FFFF_FFFF_FFFF_FFFF`), as one in decimal is (LN-1343, LN-1576)"),
+                            .with_help("a whole number written in binary or hex is at most 2^255 - 1 (`0x7FFF` and 60 more `F`s, 256 bits), as one in decimal is (LN-1343, LN-1576, LN-1940)"),
                         );
                         Tok::Int("0".into())
                     }
@@ -2109,4 +2108,43 @@ mod tests {
         assert_eq!(tokens[0].tok, Tok::Str(bytes));
         assert!(diags.iter().any(|d| d.code == "L0115"), "{diags:?}");
     }
+}
+
+/// Binary or hex digits (radix 2 or 16) as decimal digits, if they are a
+/// whole number at most 2^255 - 1, the largest (LN-1576, LN-1940). The
+/// lexer stands alone (the grammar tests build it by itself), so the
+/// digits are worked here, nine decimal digits to a limb.
+fn radix_to_decimal(digits: &str, radix: u32) -> Option<String> {
+    let first = digits.trim_start_matches('0');
+    let per = if radix == 16 { 4 } else { 1 };
+    let top = first
+        .chars()
+        .next()
+        .map_or(Some(0), |c| c.to_digit(radix))?;
+    let bits = if first.is_empty() {
+        0
+    } else {
+        per * (first.len() - 1) + (32 - top.leading_zeros()) as usize
+    };
+    if digits.is_empty() || bits > 255 {
+        return None;
+    }
+    // Limbs of nine decimal digits, least significant first.
+    let mut limbs: Vec<u64> = vec![0];
+    for c in digits.chars() {
+        let mut carry = u64::from(c.to_digit(radix)?);
+        for limb in limbs.iter_mut() {
+            let t = *limb * u64::from(radix) + carry;
+            *limb = t % 1_000_000_000;
+            carry = t / 1_000_000_000;
+        }
+        if carry > 0 {
+            limbs.push(carry);
+        }
+    }
+    let mut text = limbs.pop().unwrap_or(0).to_string();
+    for limb in limbs.iter().rev() {
+        text.push_str(&format!("{limb:09}"));
+    }
+    Some(text)
 }

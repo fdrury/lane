@@ -761,7 +761,11 @@ impl Types<'_, '_> {
                 })
             }
             Some(AggKind::Text(n)) => self.text(n as u64),
-            Some(AggKind::Wide) => self.base(unit.unwrap_or("whole"), dwarf::DW_ATE_SIGNED, 16),
+            Some(AggKind::Wide(w)) => self.base(
+                unit.unwrap_or("whole"),
+                dwarf::DW_ATE_SIGNED,
+                8 * w.words() as u64,
+            ),
             None => self.base("word", dwarf::DW_ATE_UNSIGNED, size),
         }
     }

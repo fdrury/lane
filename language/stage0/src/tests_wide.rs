@@ -567,11 +567,22 @@ procedure main(void) {
             2 * m * m
         ))
     );
-    // A range calculated beyond 128 bits is still L0723, and says so, as
-    // for `q__count_i`, computed from it.
-    let beyond = src.replace(
+    // A range calculated beyond 128 bits is held in 256 (LN-1940), and
+    // so is `q__count_i`, computed from it.
+    let cube = src.replace(
         "variable p__count_i range ? := a__count_i * b__count_i;",
         "variable p__count_i range ? := (a__count_i * b__count_i) * a__count_i;",
+    );
+    assert!(diags(&cube).is_empty(), "{:#?}", diags(&cube));
+    assert_eq!(
+        run(&cube),
+        Ok("784637716923335095054120719249785222748139775526277480445 784637716923335095054120719249785222748139775526277480446 170141183460469231694793815568465002498\n".to_string())
+    );
+    // One beyond 256 bits is still L0723, and says so, as for
+    // `q__count_i`, computed from it.
+    let beyond = src.replace(
+        "variable p__count_i range ? := a__count_i * b__count_i;",
+        "variable p__count_i range ? := ((a__count_i * b__count_i) * a__count_i) * (a__count_i * b__count_i);",
     );
     let d = diags(&beyond);
     assert_eq!(codes(&beyond), vec!["L0723", "L0723"], "{d:#?}");
@@ -581,7 +592,7 @@ procedure main(void) {
     assert!(
         d[0].message
             .starts_with("the calculated range of `p__count_i`, 0 to ")
-            && d[0].message.ends_with(", is wider than 128 bits"),
+            && d[0].message.contains("is wider than 256 bits"),
         "{}",
         d[0].message
     );
@@ -852,18 +863,18 @@ fn a_128_bit_unit_conversion_is_exact_inside() {
     );
     // A quotient past 128 bits still stops (L1009), on both engines,
     // stored into a declared range; a `range ?` local it is stored into
-    // has a calculated range past 128 bits, which is L0723 (LN-1940).
+    // has a calculated range past 128 bits, so it holds 256 and the
+    // conversion is done in 256 (LN-1940).
     let far = src.replace(
         "-51_000_000_000_000_000_000_000_000_000_000_000_007",
         "-51_862_068_965_517_241_379_310_344_827_586_206_897",
     );
+    let d = crate::front_end_with(&far, &recipe).1;
+    assert!(d.is_empty(), "{d:#?}");
+    let out = run_in(&recipe, &far, "main", ".".into()).expect("runs");
     assert_eq!(
-        crate::front_end_with(&far, &recipe)
-            .1
-            .iter()
-            .map(|d| d.code)
-            .collect::<Vec<_>>(),
-        vec!["L0723"; 5]
+        out.lines().nth(3),
+        Some("-170151144899990949407186170694180468823 -170151144899990949407186170694180468822 -170151144899990949407186170694180468822 -170151144899990949407186170694180468823 -170151144899990949407186170694180468822")
     );
     let mut declared = far.replace(
         "variable a3__metres_i range ? :=",

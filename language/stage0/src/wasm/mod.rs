@@ -85,6 +85,11 @@ pub fn build_ir(
             format!("`{entry}` is the main procedure, and nothing may call it"),
         ));
     }
+    // Whole numbers of up to 128 bits are built (LN-1403); wider ones
+    // (LN-1940) run on the VM and natively.
+    if let Some((span, w)) = ir.wider_than(crate::types::Width::W128) {
+        return Err(gen::unsupported(span, format!("{w}-bit whole numbers")));
+    }
     let (bytes, stack, trace) = gen::Gen::new(ir, files).program(index as usize, exit_codes)?;
     Ok(Built {
         bytes,

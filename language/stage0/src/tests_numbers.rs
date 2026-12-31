@@ -490,10 +490,10 @@ procedure main(void) {
 "#;
     assert_eq!(codes(src), Vec::<&str>::new(), "{:?}", diags(src));
     assert_eq!(run(src).unwrap(), "4095 255 4095 0\nnot available\n");
-    // The largest whole number fits, 2^127 - 1 (LN-1576), held in 128
-    // bits as a decimal one beyond 64 bits is, on both engines; one more
-    // doesn't (L0106).
-    let largest = r#"constant TOP__COUNT_I := 0x7FFF_FFFF_FFFF_FFFF_FFFF_FFFF_FFFF_FFFF__count_i;
+    // The largest whole number fits, 2^255 - 1 (LN-1576, LN-1940), held
+    // in 256 bits as a decimal one beyond 128 bits is, on both engines;
+    // one more doesn't (L0106).
+    let largest = r#"constant TOP__COUNT_I := 0x7FFF_FFFF_FFFF_FFFF_FFFF_FFFF_FFFF_FFFF_FFFF_FFFF_FFFF_FFFF_FFFF_FFFF_FFFF_FFFF__count_i;
 constant WORD__COUNT_I := 0xFFFF_FFFF_FFFF_FFFF__count_i;
 constant BITS__COUNT_I := 0b1_0000_0000_0000_0000_0000_0000_0000_0000_0000_0000_0000_0000_0000_0000_0000_0000__count_i;
 procedure main(void) {
@@ -504,13 +504,13 @@ procedure main(void) {
     assert_eq!(codes(largest), Vec::<&str>::new(), "{:?}", diags(largest));
     assert_eq!(
         run(largest).unwrap(),
-        "170141183460469231731687303715884105727 18446744073709551615 18446744073709551616\n"
+        "57896044618658097711785492504343953926634992332820282019728792003956564819967 18446744073709551615 18446744073709551616\n"
     );
-    let d = diags("constant TOP__COUNT_I := 0x8000_0000_0000_0000_0000_0000_0000_0000__count_i;\n");
+    let d = diags("constant TOP__COUNT_I := 0x8000_0000_0000_0000_0000_0000_0000_0000_0000_0000_0000_0000_0000_0000_0000_0000__count_i;\n");
     assert_eq!(d.iter().map(|d| d.code).collect::<Vec<_>>(), vec!["L0106"]);
     assert!(
         d[0].message.contains(
-            "`0x8000_0000_0000_0000_0000_0000_0000_0000__count_i` is beyond the largest whole number"
+            "`0x8000_0000_0000_0000_0000_0000_0000_0000_0000_0000_0000_0000_0000_0000_0000_0000__count_i` is beyond the largest whole number"
         ),
         "{}",
         d[0].message
@@ -547,10 +547,11 @@ procedure main(void) {
     assert!(codes("constant M__COUNT_F := 0x1;\n").contains(&"L0834"));
 }
 
-/// LN-1343, LN-1403: a whole number written in decimal is at most 128
-/// bits (one beyond 64 bits is a 128-bit one), so one beyond 128 is L0106
-/// when checking, never a stop when the program runs (L1009). 2^127 is
-/// written only straight after a unary `-`: the least whole number.
+/// LN-1343, LN-1403, LN-1940: a whole number written in decimal is at
+/// most 256 bits (one beyond 64 bits is a 128-bit one, one beyond 128 a
+/// 256-bit one), so one beyond 256 is L0106 when checking, never a stop
+/// when the program runs (L1009). 2^255 is written only straight after a
+/// unary `-`: the least whole number.
 #[test]
 fn a_decimal_beyond_a_whole_number_is_an_error_when_checking() {
     let program = |value: &str| {
@@ -571,7 +572,8 @@ procedure main(void) {{
         run(&program("-9_223_372_036_854_775_808")).unwrap(),
         "-9223372036854775808"
     );
-    // Beyond 64 bits: a 128-bit number (LN-1403).
+    // Beyond 64 bits: a 128-bit number (LN-1403); beyond 128, a 256-bit
+    // one (LN-1940).
     assert_eq!(
         run(&program("9_223_372_036_854_775_808")).unwrap(),
         "9223372036854775808"
@@ -583,26 +585,40 @@ procedure main(void) {{
         .unwrap(),
         "-170141183460469231731687303715884105728"
     );
+    assert_eq!(
+        run(&program(
+            "999_999_999_999_999_999_999_999_999_999_999_999_999"
+        ))
+        .unwrap(),
+        "999999999999999999999999999999999999999"
+    );
+    assert_eq!(
+        run(&program(
+            "-57_896_044_618_658_097_711_785_492_504_343_953_926_634_992_332_820_282_019_728_792_003_956_564_819_968"
+        ))
+        .unwrap(),
+        "-57896044618658097711785492504343953926634992332820282019728792003956564819968"
+    );
     for (value, shown) in [
         (
-            "999_999_999_999_999_999_999_999_999_999_999_999_999",
-            "999_999_999_999_999_999_999_999_999_999_999_999_999",
+            "999_999_999_999_999_999_999_999_999_999_999_999_999_999_999_999_999_999_999_999_999_999_999_999_999_999",
+            "999_999_999_999_999_999_999_999_999_999_999_999_999_999_999_999_999_999_999_999_999_999_999_999_999_999",
         ),
         (
-            "170_141_183_460_469_231_731_687_303_715_884_105_728",
-            "170_141_183_460_469_231_731_687_303_715_884_105_728",
+            "57_896_044_618_658_097_711_785_492_504_343_953_926_634_992_332_820_282_019_728_792_003_956_564_819_968",
+            "57_896_044_618_658_097_711_785_492_504_343_953_926_634_992_332_820_282_019_728_792_003_956_564_819_968",
         ),
         (
-            "0 - 170_141_183_460_469_231_731_687_303_715_884_105_728",
-            "170_141_183_460_469_231_731_687_303_715_884_105_728",
+            "0 - 57_896_044_618_658_097_711_785_492_504_343_953_926_634_992_332_820_282_019_728_792_003_956_564_819_968",
+            "57_896_044_618_658_097_711_785_492_504_343_953_926_634_992_332_820_282_019_728_792_003_956_564_819_968",
         ),
         (
-            "-170_141_183_460_469_231_731_687_303_715_884_105_729",
-            "170_141_183_460_469_231_731_687_303_715_884_105_729",
+            "-57_896_044_618_658_097_711_785_492_504_343_953_926_634_992_332_820_282_019_728_792_003_956_564_819_969",
+            "57_896_044_618_658_097_711_785_492_504_343_953_926_634_992_332_820_282_019_728_792_003_956_564_819_969",
         ),
         (
-            "-99_999_999_999_999_999_999_999_999_999_999_999_999_999",
-            "99_999_999_999_999_999_999_999_999_999_999_999_999_999",
+            "-99_999_999_999_999_999_999_999_999_999_999_999_999_999_999_999_999_999_999_999_999_999_999_999_999_999_999",
+            "99_999_999_999_999_999_999_999_999_999_999_999_999_999_999_999_999_999_999_999_999_999_999_999_999_999_999",
         ),
     ] {
         let d = diags(&program(value));
@@ -619,7 +635,7 @@ procedure main(void) {{
     }
     // A range's bound too, reported once.
     let d = diags(
-        "procedure main(void) {\n    variable n__count_i range 0 .. 999_999_999_999_999_999_999_999_999_999_999_999_999__count_i := 0;\n    return;\n} end main;\n",
+        "procedure main(void) {\n    variable n__count_i range 0 .. 999_999_999_999_999_999_999_999_999_999_999_999_999_999_999_999_999_999_999_999_999_999_999_999_999_999__count_i := 0;\n    return;\n} end main;\n",
     );
     assert_eq!(
         d.iter().map(|d| d.code).collect::<Vec<_>>(),

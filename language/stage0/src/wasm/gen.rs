@@ -131,7 +131,7 @@ pub fn val_of(t: &Type) -> Option<Val> {
 
 pub fn describe(t: &Type) -> String {
     match t {
-        Type::Wide => "128-bit whole numbers".into(),
+        Type::Wide(w) => format!("{w}-bit whole numbers"),
         Type::Float | Type::Float32 => "floats".into(),
         Type::Record(r) => super::records::refusal(r).unwrap_or_else(|| format!("records (`{r}`)")),
         Type::Nullable(_) => "nullable values".into(),
@@ -930,7 +930,7 @@ impl<'g, 'a> FnGen<'g, 'a> {
                     super::records::Kind::Object(super::arrays::Shape::Record(r))
                         if &*r == super::records::WIDE =>
                     {
-                        Some(Type::Wide)
+                        Some(Type::Wide(crate::types::Width::W128))
                     }
                     _ => None,
                 }
@@ -944,7 +944,7 @@ impl<'g, 'a> FnGen<'g, 'a> {
                             super::records::Kind::Object(super::arrays::Shape::Record(r))
                                 if &*r == super::records::WIDE =>
                             {
-                                Some(Type::Wide)
+                                Some(Type::Wide(crate::types::Width::W128))
                             }
                             _ => None,
                         }
@@ -1011,23 +1011,26 @@ impl<'g, 'a> FnGen<'g, 'a> {
                 }
                 continue;
             }
-            if !(matches!(given, Type::Whole | Type::Wide) || list) || !self.ir().effect(at).1 {
+            if !(matches!(given, Type::Whole | Type::Wide(_)) || list) || !self.ir().effect(at).1 {
                 continue;
             }
             match (given, self.place_ty(at).as_ref().map(plain)) {
-                (Type::Whole, Some(Type::Wide)) => {
-                    self.retyped.insert(at, &Type::Wide);
+                (Type::Whole, Some(Type::Wide(_))) => {
+                    self.retyped
+                        .insert(at, &Type::Wide(crate::types::Width::W128));
                 }
-                (Type::Wide, Some(Type::Whole)) => {
+                (Type::Wide(_), Some(Type::Whole)) => {
                     self.retyped.insert(at, &Type::Whole);
                 }
                 (Type::Array(e, dims), Some(Type::Array(want, _)))
                     if **e == Type::Whole
-                        && **want == Type::Wide
+                        && matches!(**want, Type::Wide(_))
                         && matches!(&self.ir().code[at as usize], Op::MakeList(_)) =>
                 {
-                    let wide: &'a Type =
-                        Box::leak(Box::new(Type::Array(Box::new(Type::Wide), dims.clone())));
+                    let wide: &'a Type = Box::leak(Box::new(Type::Array(
+                        Box::new(Type::Wide(crate::types::Width::W128)),
+                        dims.clone(),
+                    )));
                     self.retyped.insert(at, wide);
                 }
                 // A list of literals (`0x6745_2301` is a pattern of no
@@ -1771,7 +1774,7 @@ impl<'g, 'a> FnGen<'g, 'a> {
         done?;
         if self.ir().effect(at).1 {
             match (plain(self.ir().ty(at)), self.retyped.get(&at).copied()) {
-                (Type::Whole, Some(Type::Wide)) => {
+                (Type::Whole, Some(Type::Wide(_))) => {
                     if nullable_val(self.ir().ty(at)).is_some() {
                         return Err(unsupported(
                             self.span(at),
@@ -1780,7 +1783,7 @@ impl<'g, 'a> FnGen<'g, 'a> {
                     }
                     self.widen(at)?;
                 }
-                (Type::Wide, Some(Type::Whole)) => self.code.i64_load(0),
+                (Type::Wide(_), Some(Type::Whole)) => self.code.i64_load(0),
                 (Type::Character, Some(Type::Text(_))) => {
                     self.no_objects_here(at, "a character passed for text")?;
                     let span = self.span(at);
@@ -1942,7 +1945,7 @@ impl<'g, 'a> FnGen<'g, 'a> {
             Op::EachItem(items, c, item) => self.each_item(*items, *c, *item, at)?,
             Op::CheckParamLen(slot, depth) => self.check_param_len(*slot, *depth, at)?,
             Op::Binary(op) => self.binary(*op, at)?,
-            Op::Negate if *self.ty(at) == Type::Wide => self.wide_negate(at)?,
+            Op::Negate if matches!(self.ty(at), Type::Wide(_)) => self.wide_negate(at)?,
             Op::Negate => {
                 let t = self.operand_ty(at, 0);
                 if let Some(v) = super::floats::width(t) {
@@ -2124,7 +2127,9 @@ impl<'g, 'a> FnGen<'g, 'a> {
             }
             Op::OnValue(slot) => self.store(Slot::Local(*slot), at)?,
             Op::Holes(id) => self.holes(*id, at)?,
-            Op::RangeCheck(id) if *self.ty(at) == Type::Wide => self.wide_range_check(*id, at)?,
+            Op::RangeCheck(id) if matches!(self.ty(at), Type::Wide(_)) => {
+                self.wide_range_check(*id, at)?
+            }
             Op::RangeCheck(id) => self.range_check(*id, at)?,
             Op::Convert(id) => self.convert(*id, at)?,
             Op::Fit(info) if info.sizes == 0 && !info.as_text && info.text.is_some() => {
@@ -2161,7 +2166,7 @@ impl<'g, 'a> FnGen<'g, 'a> {
     }
 
     fn constant(&mut self, v: &Value, at: u32) -> G<()> {
-        if let (Value::Int(n), Type::Wide) = (v, self.ty(at)) {
+        if let (Value::Int(n), Type::Wide(_)) = (v, self.ty(at)) {
             // A 64-bit literal typed 128 bits (LN-1403).
             let p = self.g.statics.bytes(&i128::from(*n).to_le_bytes());
             self.code.i32_const(p as i32);
@@ -2227,7 +2232,10 @@ impl<'g, 'a> FnGen<'g, 'a> {
         let span = self.span(at);
         let lt = self.operand_ty(at, 0).clone();
         let rt = self.operand_ty(at, 1).clone();
-        if *self.ty(at) == Type::Wide || lt == Type::Wide || rt == Type::Wide {
+        if matches!(self.ty(at), Type::Wide(_))
+            || matches!(lt, Type::Wide(_))
+            || matches!(rt, Type::Wide(_))
+        {
             return self.wide_binary(op, at);
         }
         match (&lt, &rt) {
@@ -2632,8 +2640,8 @@ impl<'g, 'a> FnGen<'g, 'a> {
             let (value, low, high) = if den > 0 {
                 (
                     "\u{1}q0\u{1}",
-                    crate::fixed::show(low, den),
-                    crate::fixed::show(high, den),
+                    crate::fixed::show(low.clamp_i128(), den),
+                    crate::fixed::show(high.clamp_i128(), den),
                 )
             } else {
                 ("\u{1}d0\u{1}", low.to_string(), high.to_string())
@@ -2660,7 +2668,7 @@ impl<'g, 'a> FnGen<'g, 'a> {
         if let Some(v) = super::floats::width(self.operand_ty(at, 0)) {
             return self.float_convert(v, id, at);
         }
-        if *self.ty(at) == Type::Wide || *self.operand_ty(at, 0) == Type::Wide {
+        if matches!(self.ty(at), Type::Wide(_)) || matches!(self.operand_ty(at, 0), Type::Wide(_)) {
             return Err(unsupported(span, "conversions of 128-bit whole numbers"));
         }
         if width.is_some() || *self.ty(at) != Type::Whole {
@@ -2802,7 +2810,7 @@ impl<'g, 'a> FnGen<'g, 'a> {
     /// (`collections::holes_value`, `Value::display`).
     fn out_value(&mut self, l: u32, t: &Type, span: Span) -> G<()> {
         match t {
-            Type::Wide => {
+            Type::Wide(_) => {
                 let s = self.g.show();
                 self.code.local_get(l);
                 self.code.i64_load(0);
@@ -2939,7 +2947,7 @@ impl<'g, 'a> FnGen<'g, 'a> {
 
     fn builtin(&mut self, b: B, argc: u8, at: u32) -> G<()> {
         let span = self.span(at);
-        if *self.ty(at) == Type::Wide {
+        if matches!(self.ty(at), Type::Wide(_)) {
             return self.wide_builtin(b, at);
         }
         match b {

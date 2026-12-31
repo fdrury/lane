@@ -23,6 +23,62 @@ use crate::diag::Diagnostic;
 use crate::names::CollKind;
 use crate::span::Span;
 
+/// How many bits a whole number beyond 64 bits is held in (LN-1403,
+/// LN-1940): the narrowest of 128 and 256 (doubling, up to
+/// `semantics::MAX_BITS`) that holds its range, fixed when compiling.
+/// Natively it is held in that many bits of memory, worked out a 64-bit
+/// word at a time, so its size and every operation's steps are known.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub struct Width(u16);
+
+impl Width {
+    pub const W128: Width = Width(128);
+    /// The widest a program may hold.
+    pub const MAX: Width = Width(crate::semantics::MAX_BITS as u16);
+
+    pub fn bits(self) -> u32 {
+        u32::from(self.0)
+    }
+
+    /// Its 64-bit words.
+    pub fn words(self) -> usize {
+        usize::from(self.0 / 64)
+    }
+
+    /// The narrowest width that holds a whole number needing `need` bits
+    /// (two's complement, its sign included), if any does; 128 for one
+    /// that 64 bits hold too.
+    pub fn holding(need: u32) -> Option<Width> {
+        let mut w = 128;
+        while w < need {
+            w *= 2;
+        }
+        (w <= crate::semantics::MAX_BITS).then_some(Width(w as u16))
+    }
+
+    /// The width a whole number of `bits` bits is held in, beyond 64.
+    pub fn of_bits(bits: u32) -> Option<Width> {
+        (bits > 64).then(|| Width::holding(bits)).flatten()
+    }
+
+    /// The narrowest width beyond 64 bits holding every value from `lo`
+    /// to `hi`: `None` if 64 bits hold them, `Some(None)` if no width
+    /// does.
+    pub fn of_range(
+        lo: crate::semantics::Huge,
+        hi: crate::semantics::Huge,
+    ) -> Option<Option<Width>> {
+        let need = lo.min_width().max(hi.min_width());
+        (need > 64).then(|| Width::holding(need))
+    }
+}
+
+impl std::fmt::Display for Width {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "{}", self.0)
+    }
+}
+
 /// The static type of a value or an expression.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub enum Type {
@@ -30,13 +86,14 @@ pub enum Type {
     /// (LN-350). Its unit is checked by `units.rs` and its range by
     /// `ranges.rs`.
     Whole,
-    /// A whole number whose range goes beyond 64 bits (LN-1403): 128 bits,
-    /// signed, on every engine. Its declared range chooses it, as Ada lets
-    /// a range choose its type; a constant's value or a literal beyond 64
-    /// bits is one, and so is an operation with one as an operand. A
-    /// 64-bit value widens to it exactly; it narrows to 64 bits only
-    /// where it is stored into a 64-bit range, which is checked.
-    Wide,
+    /// A whole number whose range goes beyond 64 bits (LN-1403, LN-1940):
+    /// 128 or 256 bits, signed, on every engine, the narrowest that holds
+    /// its range. Its declared range chooses it, as Ada lets a range
+    /// choose its type; a constant's value or a literal beyond 64 bits is
+    /// one, and so is an operation with one as an operand (as wide as its
+    /// widest). A narrower value widens to it exactly; it narrows only
+    /// where it is stored into a narrower range, which is checked.
+    Wide(Width),
     /// A float (`_f`, R59, R70): an IEEE 754 binary64 number, always
     /// finite (`floats.rs`). Its unit is checked as a whole number's is.
     Float,
@@ -169,7 +226,7 @@ impl Type {
     pub fn operand(&self, literal: Option<u64>) -> Operand {
         match self.present() {
             Type::Whole => Operand::Whole,
-            Type::Wide => Operand::Wide,
+            Type::Wide(w) => Operand::Wide(*w),
             Type::Float => Operand::Float,
             Type::Float32 => Operand::Float32,
             Type::Character => Operand::Character,
@@ -200,8 +257,8 @@ impl Type {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Operand {
     Whole,
-    /// A 128-bit whole number (LN-1403).
-    Wide,
+    /// A whole number of 128 bits or more (LN-1403, LN-1940).
+    Wide(Width),
     Float,
     /// A binary32 float (LN-620).
     Float32,
@@ -225,7 +282,7 @@ impl Operand {
     /// The word every engine's messages use (`Value::kind`).
     pub fn kind(self) -> &'static str {
         match self {
-            Operand::Whole | Operand::Wide => "number",
+            Operand::Whole | Operand::Wide(_) => "number",
             Operand::Float => "float",
             Operand::Float32 => "binary32 float",
             Operand::Character => "character",
@@ -241,6 +298,16 @@ impl Operand {
         }
     }
 
+    /// The wider of two whole numbers (a 64-bit one widens to meet a
+    /// wider one, LN-1403).
+    pub fn wider(a: Operand, b: Operand) -> Operand {
+        match (a, b) {
+            (Operand::Wide(x), Operand::Wide(y)) => Operand::Wide(x.max(y)),
+            (Operand::Wide(x), _) | (_, Operand::Wide(x)) => Operand::Wide(x),
+            _ => a,
+        }
+    }
+
     fn bits(width: u8) -> Operand {
         Operand::Bits {
             width,
@@ -252,7 +319,7 @@ impl Operand {
     pub fn ty(self) -> Type {
         match self {
             Operand::Whole => Type::Whole,
-            Operand::Wide => Type::Wide,
+            Operand::Wide(w) => Type::Wide(w),
             Operand::Float => Type::Float,
             Operand::Float32 => Type::Float32,
             Operand::Character => Type::Character,
@@ -319,15 +386,17 @@ pub fn binary(op: BinOp, l: Operand, r: Operand) -> Rule {
         BinOp::Gt | BinOp::Le => less(r, l).map(|_| Operand::Flag),
         BinOp::Add | BinOp::Sub | BinOp::Mul | BinOp::Div(_) => match (l, r) {
             (Operand::Whole, Operand::Whole) => Ok(Operand::Whole),
-            // A 64-bit operand widens to meet a 128-bit one (LN-1403).
-            (Operand::Whole | Operand::Wide, Operand::Whole | Operand::Wide) => Ok(Operand::Wide),
+            // A narrower operand widens to meet a wider one (LN-1403).
+            (Operand::Whole | Operand::Wide(_), Operand::Whole | Operand::Wide(_)) => {
+                Ok(Operand::wider(l, r))
+            }
             (Operand::Float, Operand::Float) => Ok(Operand::Float),
             (Operand::Float32, Operand::Float32) => Ok(Operand::Float32),
             (Operand::Float, Operand::Float32) | (Operand::Float32, Operand::Float) => {
                 Err(widths(l, r))
             }
-            (Operand::Whole | Operand::Wide, Operand::Float | Operand::Float32)
-            | (Operand::Float | Operand::Float32, Operand::Whole | Operand::Wide) => {
+            (Operand::Whole | Operand::Wide(_), Operand::Float | Operand::Float32)
+            | (Operand::Float | Operand::Float32, Operand::Whole | Operand::Wide(_)) => {
                 Err(mixed(l, r))
             }
             _ => Err(Fault::new(
@@ -341,7 +410,9 @@ pub fn binary(op: BinOp, l: Operand, r: Operand) -> Rule {
         },
         BinOp::Rem | BinOp::Mod => match (l, r) {
             (Operand::Whole, Operand::Whole) => Ok(Operand::Whole),
-            (Operand::Whole | Operand::Wide, Operand::Whole | Operand::Wide) => Ok(Operand::Wide),
+            (Operand::Whole | Operand::Wide(_), Operand::Whole | Operand::Wide(_)) => {
+                Ok(Operand::wider(l, r))
+            }
             _ => Err(Fault::new(
                 "L1010",
                 format!("`{}` needs whole numbers", op.symbol()),
@@ -453,8 +524,8 @@ pub fn equal(a: Operand, b: Operand) -> Rule {
             Ok(Flag)
         }
         (Collection(_), Collection(_)) => Ok(Flag),
-        // A 64-bit and a 128-bit whole number (LN-1403).
-        (Whole, Wide) | (Wide, Whole) => Ok(Flag),
+        // Whole numbers of different widths (LN-1403).
+        (Whole | Wide(_), Whole | Wide(_)) => Ok(Flag),
         // Text against characters, through a window as long as the text
         // (LN-233): the lengths are checked as an array's are.
         (Text, Array) | (Array, Text) => Ok(Flag),
@@ -469,7 +540,7 @@ pub fn equal(a: Operand, b: Operand) -> Rule {
 /// `a < b` (`operators::less`): whole numbers, or characters.
 pub fn less(a: Operand, b: Operand) -> Rule {
     match (a, b) {
-        (Operand::Whole | Operand::Wide, Operand::Whole | Operand::Wide)
+        (Operand::Whole | Operand::Wide(_), Operand::Whole | Operand::Wide(_))
         | (Operand::Character, Operand::Character) => Ok(Operand::Flag),
         // Two members of one ordered choice, by position (LN-300); the
         // checker sees that the choice is the same and is `ordered`.
@@ -569,7 +640,7 @@ pub fn bits(op: BinOp, l: Operand, r: Operand) -> Rule {
 pub fn unary(op: UnOp, x: Operand) -> Rule {
     match (op, x) {
         (UnOp::Neg, Operand::Whole) => Ok(Operand::Whole),
-        (UnOp::Neg, Operand::Wide) => Ok(Operand::Wide),
+        (UnOp::Neg, Operand::Wide(w)) => Ok(Operand::Wide(w)),
         (UnOp::Neg, Operand::Float) => Ok(Operand::Float),
         (UnOp::Neg, Operand::Float32) => Ok(Operand::Float32),
         (UnOp::Not, Operand::Flag) => Ok(Operand::Flag),
@@ -648,8 +719,8 @@ pub fn store(want: Operand, v: Operand) -> Result<(), Fault> {
         (Operand::Text, Operand::Character) => Operand::Text,
         // A whole number widens, or narrows where its range is checked
         // (LN-1403).
-        (Operand::Wide, Operand::Whole) => Operand::Wide,
-        (Operand::Whole, Operand::Wide) => Operand::Whole,
+        (Operand::Wide(w), Operand::Whole | Operand::Wide(_)) => Operand::Wide(w),
+        (Operand::Whole, Operand::Wide(_)) => Operand::Whole,
         (Operand::Array, Operand::Text) => Operand::Array,
         (_, v) => v,
     };
@@ -686,9 +757,9 @@ pub fn builtin(name: &str, args: &[Operand]) -> Option<Rule> {
         Operand::Whole => Ok(()),
         // LN-1403: a built-in that takes a number takes a 64-bit one,
         // but for `minimum`, `maximum`, `absolute_value` and `to_count`.
-        Operand::Wide => Err(Fault::new(
+        Operand::Wide(w) => Err(Fault::new(
             "L1010",
-            "expected a 64-bit number, found one of 128 bits",
+            format!("expected a 64-bit number, found one of {w} bits"),
         )
         .help("store it where a range of 64 bits is declared first, which checks that it fits")),
         a => Err(Fault::new(
@@ -709,8 +780,8 @@ pub fn builtin(name: &str, args: &[Operand]) -> Option<Rule> {
         "minimum" | "maximum" => {
             let second = args.get(1).copied().unwrap_or(Operand::Unknown);
             less(first, second).map(|_| {
-                if first == Operand::Wide || second == Operand::Wide {
-                    Operand::Wide
+                if matches!(first, Operand::Wide(_)) || matches!(second, Operand::Wide(_)) {
+                    Operand::wider(first, second)
                 } else {
                     first
                 }
@@ -729,17 +800,17 @@ pub fn builtin(name: &str, args: &[Operand]) -> Option<Rule> {
         },
         "to_count" => match first {
             Operand::Bits { .. } | Operand::Whole => Ok(Operand::Whole),
-            Operand::Wide => Ok(Operand::Wide),
+            Operand::Wide(w) => Ok(Operand::Wide(w)),
             a => Err(Fault::new(
                 "L1010",
                 format!("expected a bit pattern or a number, found a {}", a.kind()),
             )),
         },
-        "absolute_value" if first == Operand::Wide => Ok(Operand::Wide),
+        "absolute_value" if matches!(first, Operand::Wide(_)) => Ok(first),
         "absolute_value" => whole(first).map(|_| Operand::Whole),
         // A 128-bit one too (LN-1575).
-        "to_float" if first == Operand::Wide => Ok(Operand::Float),
-        crate::floats::TO_FLOAT32 if first == Operand::Wide => Ok(Operand::Float32),
+        "to_float" if matches!(first, Operand::Wide(_)) => Ok(Operand::Float),
+        crate::floats::TO_FLOAT32 if matches!(first, Operand::Wide(_)) => Ok(Operand::Float32),
         "to_float" => whole(first).map(|_| Operand::Float),
         crate::floats::TO_FLOAT32 => whole(first).map(|_| Operand::Float32),
         // LN-923: a fixed-point value's stored whole number and its
@@ -747,7 +818,7 @@ pub fn builtin(name: &str, args: &[Operand]) -> Option<Rule> {
         crate::floats::FIXED_TO_FLOAT | crate::floats::FIXED_TO_FLOAT32 => {
             let second = args.get(1).copied().unwrap_or(Operand::Unknown);
             // A 128-bit one too (LN-1573).
-            let stored = if first == Operand::Wide {
+            let stored = if matches!(first, Operand::Wide(_)) {
                 Ok(())
             } else {
                 whole(first)
@@ -782,14 +853,14 @@ pub fn builtin(name: &str, args: &[Operand]) -> Option<Rule> {
         "compare" => {
             let second = args.get(1).copied().unwrap_or(Operand::Unknown);
             match (first, second) {
-                (Operand::Whole | Operand::Wide, Operand::Whole | Operand::Wide)
+                (Operand::Whole | Operand::Wide(_), Operand::Whole | Operand::Wide(_))
                 | (Operand::Float, Operand::Float)
                 | (Operand::Float32, Operand::Float32) => Ok(Operand::Choice),
                 (Operand::Float, Operand::Float32) | (Operand::Float32, Operand::Float) => {
                     Err(widths(first, second))
                 }
-                (Operand::Whole | Operand::Wide, Operand::Float | Operand::Float32)
-                | (Operand::Float | Operand::Float32, Operand::Whole | Operand::Wide) => {
+                (Operand::Whole | Operand::Wide(_), Operand::Float | Operand::Float32)
+                | (Operand::Float | Operand::Float32, Operand::Whole | Operand::Wide(_)) => {
                     Err(mixed(first, second))
                 }
                 (a, b) => Err(Fault::new(
@@ -817,7 +888,7 @@ mod tests {
     fn sample(o: Operand) -> Value {
         match o {
             Operand::Whole => Value::Int(1),
-            Operand::Wide => Value::Wide(1),
+            Operand::Wide(_) => Value::Wide(1),
             Operand::Float => Value::Float(1.5),
             Operand::Float32 => Value::Float32(1.5),
             Operand::Character => Value::Char(b'a'),
@@ -842,7 +913,7 @@ mod tests {
     fn of(v: &Value) -> Operand {
         match v {
             Value::Int(_) => Operand::Whole,
-            Value::Wide(_) => Operand::Wide,
+            Value::Wide(_) => Operand::Wide(Width::W128),
             Value::Float(_) => Operand::Float,
             Value::Float32(_) => Operand::Float32,
             Value::Char(_) => Operand::Character,
@@ -859,7 +930,7 @@ mod tests {
     fn operands() -> Vec<Operand> {
         let mut all = vec![
             Operand::Whole,
-            Operand::Wide,
+            Operand::Wide(Width::W128),
             Operand::Float,
             Operand::Float32,
             Operand::Character,

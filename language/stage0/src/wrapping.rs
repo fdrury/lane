@@ -411,6 +411,7 @@ impl Pass {
         let bound = |e: &Expr, t: &Table| -> Option<i128> {
             if den == 0 {
                 crate::ranges::fold(e, &|n: &Name| t.sym(n).and_then(|s| s.value))
+                    .and_then(|v| v.to_i128())
             } else {
                 crate::fixed::stored(e, den).ok()
             }

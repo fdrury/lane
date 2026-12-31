@@ -137,7 +137,8 @@ struct Frame {
     recursion: Option<(u32, Vec<i64>)>,
 }
 
-/// The widths in `Vm::widths`.
+/// The widths in `Vm::widths`: a whole number's 64-bit words, beyond
+/// 128 bits as many as it has (4 for 256, LN-1940).
 const OTHER: u8 = 0;
 const NARROW: u8 = 1;
 const WIDE: u8 = 2;
@@ -154,8 +155,9 @@ pub struct Vm<'a> {
     base_dir: PathBuf,
     out: &'a mut dyn Write,
     /// Each instruction's whole-number width, worked out once (LN-1403):
-    /// `WIDE` for a 128-bit value (or a nullable one), `NARROW` for a
-    /// 64-bit whole number, `OTHER` for anything else.
+    /// `WIDE` for a 128-bit value (or a nullable one), its words for one
+    /// beyond 128 bits (LN-1940), `NARROW` for a 64-bit whole number,
+    /// `OTHER` for anything else.
     widths: Vec<u8>,
     /// The code as the VM runs it (`quickened`): the program's, with the
     /// 128-bit forms of the instructions whose width matters (LN-1582).
@@ -183,7 +185,7 @@ impl<'a> Vm<'a> {
             .types
             .iter()
             .map(|&t| match ir.type_table[t as usize].present() {
-                crate::types::Type::Wide => WIDE,
+                crate::types::Type::Wide(w) => (w.words() as u8).max(WIDE),
                 crate::types::Type::Whole => NARROW,
                 _ => OTHER,
             })
@@ -504,7 +506,17 @@ impl<'a> Vm<'a> {
     /// (LN-1403), or a nullable one?
     #[inline]
     fn gives_wide(&self, at: usize) -> bool {
-        self.widths.get(at) == Some(&WIDE)
+        self.widths.get(at).is_some_and(|w| *w >= WIDE)
+    }
+
+    /// The bits of a whole number beyond 128 that the instruction at `at`
+    /// gives (LN-1940), if it gives one.
+    #[inline]
+    fn huge_bits(&self, at: usize) -> Option<u32> {
+        match self.widths.get(at) {
+            Some(&w) if w > WIDE => Some(64 * u32::from(w)),
+            _ => None,
+        }
     }
 
     /// `minimum`, `maximum` and `absolute_value` of 64-bit numbers on the
@@ -561,6 +573,8 @@ impl<'a> Vm<'a> {
                 if let Ok(i) = i64::try_from(w) {
                     *v = Value::Int(i);
                 }
+            } else if let Value::Huge(_) = v {
+                *v = std::mem::replace(v, Value::Null).narrowed();
             }
         }
     }
@@ -833,15 +847,24 @@ impl<'a> Vm<'a> {
                     let l = self.pop();
                     let v = match fast_binary(*op, &l, &r) {
                         Some(v) => v,
-                        None => binary_wide(*op, l, r, span)?,
+                        // Beyond 128 bits, in the instruction's width
+                        // (LN-1940).
+                        None => match self.huge_bits(pc - 1) {
+                            Some(bits) => binary_huge(*op, l, r, bits, span)?,
+                            None => binary_wide(*op, l, r, span)?,
+                        },
                     };
                     self.stack.push(v);
                 }
                 Op::WideNegate => {
-                    let v = match self.pop() {
-                        Value::Int(i) => operators::negate_wide(i128::from(i), span)?,
-                        Value::Wide(i) => operators::negate_wide(i, span)?,
-                        v => {
+                    let bits = self.huge_bits(pc - 1);
+                    let v = match (self.pop(), bits) {
+                        (v, Some(bits)) if v.whole().is_some() => {
+                            operators::negate_huge(v.whole().expect("whole"), bits, span)?
+                        }
+                        (Value::Int(i), _) => operators::negate_wide(i128::from(i), span)?,
+                        (Value::Wide(i), _) => operators::negate_wide(i, span)?,
+                        (v, _) => {
                             return Err(rt(
                                 "L1010",
                                 span,
@@ -962,8 +985,17 @@ impl<'a> Vm<'a> {
                         self.call_builtin::<DEBUG>(*b, *argc, span)?;
                     }
                 }
-                // One that gives 128 bits takes them too.
-                Op::WideBuiltin(b, argc) => self.call_builtin::<DEBUG>(*b, *argc, span)?,
+                // One that gives 128 bits takes them too; one that gives
+                // more takes as many (LN-1940).
+                Op::WideBuiltin(b, argc) => {
+                    if self.huge_bits(pc - 1).is_some() {
+                        let at = self.stack.len() - *argc as usize;
+                        for v in &mut self.stack[at..] {
+                            *v = std::mem::replace(v, Value::Null).hugened();
+                        }
+                    }
+                    self.call_builtin::<DEBUG>(*b, *argc, span)?
+                }
                 Op::Return | Op::ReturnValue => {
                     if self.frames.len() == depth {
                         // The end of the global initialization code.
@@ -1154,7 +1186,7 @@ impl<'a> Vm<'a> {
                     let start = self.stack.len() - *argc as usize;
                     let args: Vec<Value> = self.stack.drain(start..).collect();
                     let v = if *m == Method::ParseInteger && self.gives_wide(pc - 1) {
-                        wide_parse(self.slot_ref(*slot), span)?
+                        wide_parse(self.slot_ref(*slot), self.huge_bits(pc - 1), span)?
                     } else if m.searches() {
                         let r = self.slot_ref(*slot).clone();
                         self.pattern(*m, &r, &args, span)?
@@ -1173,7 +1205,7 @@ impl<'a> Vm<'a> {
                     let args: Vec<Value> = self.stack.drain(start..).collect();
                     let receiver = self.pop();
                     let v = if *m == Method::ParseInteger && self.gives_wide(pc - 1) {
-                        wide_parse(&receiver, span)?
+                        wide_parse(&receiver, self.huge_bits(pc - 1), span)?
                     } else if m.searches() {
                         self.pattern(*m, &receiver, &args, span)?
                     } else {
@@ -1281,6 +1313,12 @@ impl<'a> Vm<'a> {
                     // Where 128 bits are held, a 64-bit value converts in
                     // 128 bits (LN-1572, LN-1943), as natively.
                     let v = match (op, v) {
+                        // Beyond 128 bits (LN-1940): in the widest.
+                        (Op::WideConvert(_), v)
+                            if v.whole().is_some() && self.huge_bits(pc - 1).is_some() =>
+                        {
+                            v.hugened()
+                        }
                         (Op::WideConvert(_), Value::Int(x)) => Value::Wide(i128::from(x)),
                         (_, v) => v,
                     };
@@ -1570,8 +1608,15 @@ fn length(v: &Value, used: bool, span: Span) -> R<i64> {
     Ok(if used { items.len() } else { items.capacity() } as i64)
 }
 
-/// `t.parse_integer()` where 128 bits are wanted (LN-1403).
-fn wide_parse(t: &Value, span: Span) -> R<Value> {
+/// `t.parse_integer()` where 128 bits are wanted (LN-1403), or `bits`
+/// beyond 128 (LN-1940).
+fn wide_parse(t: &Value, bits: Option<u32>, span: Span) -> R<Value> {
+    if let Some(bits) = bits {
+        return Ok(match collections::parse_huge(t, bits, span)? {
+            Some(n) => Value::of_whole(n),
+            None => Value::Null,
+        });
+    }
     Ok(match collections::parse_wide(t, span)? {
         Some(n) => Value::Wide(n),
         None => Value::Null,
@@ -1584,14 +1629,16 @@ fn wide_parse(t: &Value, span: Span) -> R<Value> {
 fn quickened(code: &[Op], widths: &[u8]) -> Rc<[Op]> {
     code.iter()
         .enumerate()
-        .map(|(at, op)| match (op, widths.get(at) == Some(&WIDE)) {
-            (Op::Binary(b), true) => Op::WideBinary(*b),
-            (Op::Negate, true) => Op::WideNegate,
-            (Op::ProductConvert(id), true) => Op::WideProductConvert(*id),
-            (Op::Convert(id), true) => Op::WideConvert(*id),
-            (Op::CallBuiltin(b, argc), true) => Op::WideBuiltin(*b, *argc),
-            (op, _) => op.clone(),
-        })
+        .map(
+            |(at, op)| match (op, widths.get(at).is_some_and(|w| *w >= WIDE)) {
+                (Op::Binary(b), true) => Op::WideBinary(*b),
+                (Op::Negate, true) => Op::WideNegate,
+                (Op::ProductConvert(id), true) => Op::WideProductConvert(*id),
+                (Op::Convert(id), true) => Op::WideConvert(*id),
+                (Op::CallBuiltin(b, argc), true) => Op::WideBuiltin(*b, *argc),
+                (op, _) => op.clone(),
+            },
+        )
         .collect()
 }
 
@@ -1610,6 +1657,21 @@ fn binary_narrow(op: BinOp, l: Value, r: Value, span: Span) -> R<Value> {
 #[inline(never)]
 fn binary_wide(op: BinOp, l: Value, r: Value, span: Span) -> R<Value> {
     operators::binary(op, l.widened(), r.widened(), span)
+}
+
+/// A binary operation beyond 128 bits off the fast path, done in `bits`
+/// bits (LN-1940).
+#[inline(never)]
+fn binary_huge(op: BinOp, l: Value, r: Value, bits: u32, span: Span) -> R<Value> {
+    if matches!(
+        op,
+        BinOp::Add | BinOp::Sub | BinOp::Mul | BinOp::Div(_) | BinOp::Rem | BinOp::Mod
+    ) {
+        if let (Some(a), Some(b)) = (l.whole(), r.whole()) {
+            return operators::huge_arithmetic(op, a, b, bits, span);
+        }
+    }
+    operators::binary(op, l.hugened(), r.hugened(), span)
 }
 
 /// `-x` of a 128-bit number where 64 bits are wanted: 64 bits if it fits.

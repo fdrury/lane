@@ -880,7 +880,8 @@ impl<'p> Fa<'p, '_> {
                     .g
                     .consts
                     .get(&n.norm)
-                    .map(|k| (Lin::konst(*k), Iv::point(0))),
+                    .and_then(|k| k.to_i128())
+                    .map(|k| (Lin::konst(k), Iv::point(0))),
             },
             ExprKind::Int(_) => self.fold(e).map(|k| (Lin::konst(k), Iv::point(0))),
             ExprKind::Length { base, used } => {
@@ -921,7 +922,7 @@ impl<'p> Fa<'p, '_> {
                 let fold = |x: &Expr| match &x.kind {
                     ExprKind::Int(_) => self.fold(x),
                     ExprKind::Name(n) if !sub.contains_key(n.norm.as_str()) => {
-                        self.g.consts.get(&n.norm).copied()
+                        self.g.consts.get(&n.norm).and_then(|k| k.to_i128())
                     }
                     _ => None,
                 };

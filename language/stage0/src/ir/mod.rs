@@ -435,9 +435,10 @@ impl SlotInfo {
 pub struct RecordType {
     pub name: Name,
     pub fields: Vec<(Name, Vec<Option<u64>>)>,
-    /// Each field that holds 128-bit whole numbers (LN-1403): its range
-    /// goes beyond 64 bits, which its name doesn't say.
-    pub wide: Vec<bool>,
+    /// Each field that holds whole numbers beyond 64 bits (LN-1403,
+    /// LN-1940), and their width: its range goes beyond 64 bits, which its
+    /// name doesn't say.
+    pub wide: Vec<Option<crate::types::Width>>,
 }
 
 /// What became of a run-time check (R100): emitted, or left out because
@@ -484,7 +485,13 @@ pub type Conversion = (
 /// Each range check: low, high, the destination (for messages), for an
 /// audited one its proof, and the N of a fixed-point destination's delta
 /// 1/N (0: a whole number, LN-108).
-pub type RangeSpec = (i128, i128, String, Option<String>, u64);
+pub type RangeSpec = (
+    crate::semantics::Huge,
+    crate::semantics::Huge,
+    String,
+    Option<String>,
+    u64,
+);
 /// Each text literal with holes: its parts (`None` for a hole) and the
 /// capacity of the text it gives (`None`: its length, LN-195), and the N
 /// of each hole's fixed-point delta 1/N (0: not fixed point, LN-108).
@@ -627,6 +634,36 @@ pub struct Omission {
 impl Program {
     pub fn ty(&self, at: u32) -> &Type {
         &self.type_table[self.types[at as usize] as usize]
+    }
+
+    /// Where the program first holds a whole number wider than `w`
+    /// (LN-1940), and how wide it is: an instruction's value, a slot, a
+    /// record's field. A target that holds whole numbers only up to `w`
+    /// refuses the program there.
+    pub fn wider_than(&self, w: crate::types::Width) -> Option<(Span, crate::types::Width)> {
+        let beyond = |t: &Type| crate::typed::wide_width(t).filter(|v| *v > w);
+        for at in 0..self.code.len() {
+            if let Some(v) = beyond(self.ty(at as u32)) {
+                return Some((self.spans[at], v));
+            }
+        }
+        let slots = self
+            .global_names
+            .iter()
+            .chain(self.funcs.iter().flat_map(|f| f.locals.iter()));
+        for s in slots {
+            if let Some(v) = beyond(&s.ty) {
+                return Some((s.name.span, v));
+            }
+        }
+        for r in &self.record_types {
+            for (k, f) in r.wide.iter().enumerate() {
+                if let Some(v) = f.filter(|v| *v > w) {
+                    return Some((r.fields.get(k).map_or(r.name.span, |f| f.0.span), v));
+                }
+            }
+        }
+        None
     }
 
     /// The number of values instruction `at` pops, and whether it pushes
@@ -884,7 +921,10 @@ impl Program {
             // An operator's template is chosen by what it works on (a
             // comparison's result is always a flag): 128 bits if either
             // operand is (LN-1403).
-            Op::Binary(_) if last.is_some_and(|t| *t == Type::Wide) => last,
+            Op::Binary(_) if matches!(last, Some(Type::Wide(_))) => match (first, last) {
+                (Some(Type::Wide(a)), Some(Type::Wide(b))) if a > b => first,
+                _ => last,
+            },
             Op::Binary(_) | Op::LogicEnd(_) => first,
             // A store's by what it stores: the value comes first ...
             Op::StorePath(..) | Op::MapStore(_) | Op::ViewStore(..) => first,
@@ -1034,8 +1074,8 @@ fn binop_name(op: BinOp) -> &'static str {
 pub fn machine_type(t: &Type) -> String {
     match t {
         Type::Whole => "i64".into(),
-        // Two words, kept in memory (LN-1403).
-        Type::Wide => "i128".into(),
+        // Two words or four, kept in memory (LN-1403, LN-1940).
+        Type::Wide(w) => format!("i{w}"),
         Type::Float => "f64".into(),
         // Held as the binary64 value equal to it, computed at binary32
         // (LN-620).

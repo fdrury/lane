@@ -456,7 +456,8 @@ impl<'a> Cur<'a> {
         let word = self.take_while(|c| c.is_ascii_alphanumeric() || c == '_');
         Ok(match word {
             "whole" => Type::Whole,
-            "whole128" => Type::Wide,
+            "whole128" => Type::Wide(crate::types::Width::W128),
+            "whole256" => Type::Wide(crate::types::Width::MAX),
             "float" => Type::Float,
             "binary32" => {
                 if !self.eat_here(" float") {
@@ -915,7 +916,13 @@ impl<'t> Reader<'t> {
                         return Err("expected `]`".into());
                     }
                 }
-                let wide = c.eat("wide");
+                let wide = if c.eat("wide256") {
+                    Some(crate::types::Width::MAX)
+                } else if c.eat("wide") {
+                    Some(crate::types::Width::W128)
+                } else {
+                    None
+                };
                 c.end()?;
                 let r = self.ir.record_types.last_mut().expect("a record");
                 r.fields.push((name_of(name, span), dims));
@@ -2446,6 +2453,12 @@ fn value(c: &mut Cur) -> R<Value> {
         w if w.starts_with('<') => {
             return Err(format!("a constant `{w}` can't be read back"));
         }
+        // A whole number beyond 128 bits (LN-1940).
+        w if w.ends_with('h') => Value::Huge(std::rc::Rc::new(
+            w[..w.len() - 1]
+                .parse()
+                .map_err(|_| format!("`{w}` is no constant"))?,
+        )),
         // A 128-bit whole number (LN-1403).
         w if w.ends_with('w') => Value::Wide(
             w[..w.len() - 1]

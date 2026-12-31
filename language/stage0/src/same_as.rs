@@ -136,7 +136,7 @@ fn shape_error(span: Span, message: String, of: &str) -> Diagnostic {
 struct Walk<'a> {
     params: &'a [Param],
     requires: &'a [Expr],
-    consts: &'a HashMap<String, i128>,
+    consts: &'a HashMap<String, crate::semantics::Huge>,
     diags: &'a mut Vec<Diagnostic>,
 }
 
@@ -324,7 +324,9 @@ impl Walk<'_> {
     }
 
     fn fold(&self, e: &Expr) -> Option<i128> {
-        match crate::check::fold_constant(e, &|n: &Name| self.consts.get(&n.norm).copied()) {
+        match crate::check::fold_constant(e, &|n: &Name| {
+            self.consts.get(&n.norm).and_then(|v| v.to_i128())
+        }) {
             Some(Ok(v)) => Some(v),
             _ => None,
         }

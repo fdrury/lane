@@ -594,7 +594,7 @@ impl FnGen<'_, '_> {
     /// number (widened), into the locals `lo` and `hi`.
     pub(super) fn wide_pop(&mut self, t: &Type, lo: u32, hi: u32, at: u32) -> G<()> {
         match plain(t) {
-            Type::Wide => {
+            Type::Wide(_) => {
                 let p = self.temp(Val::I32, 950);
                 self.code.local_tee(p);
                 self.code.i64_load(0);
@@ -944,7 +944,7 @@ impl FnGen<'_, '_> {
         }
         let (lo, hi) = (self.temp(Val::I64, 957), self.temp(Val::I64, 958));
         self.code.local_get(p);
-        self.wide_pop(&Type::Wide, lo, hi, at)?;
+        self.wide_pop(&Type::Wide(crate::types::Width::W128), lo, hi, at)?;
         let less = |c: &mut super::encode::Code, (xl, xh): (u32, u32), v: i128, below: bool| {
             // x < v (below) or x > v, v a constant.
             let (vl, vh) = (v as i64, (v >> 64) as i64);
@@ -968,8 +968,8 @@ impl FnGen<'_, '_> {
             c.i32_and();
             c.i32_or();
         };
-        less(&mut self.code, (lo, hi), low, true);
-        less(&mut self.code, (lo, hi), high, false);
+        less(&mut self.code, (lo, hi), low.clamp_i128(), true);
+        less(&mut self.code, (lo, hi), high.clamp_i128(), false);
         self.code.i32_or();
         let d = crate::value::rt(
             "L1020",

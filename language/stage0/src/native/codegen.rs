@@ -57,6 +57,7 @@ use coll::{Source, CAPACITY, COUNT};
 pub use cover::{CoverSpec, ObjectBranch};
 
 use super::format_runtime::FormatRuntime;
+use super::huge_runtime::HugeRuntime;
 use super::io_runtime::IoRuntime;
 use super::listing::{self, Item as Ins, Omitted, Tracer, What};
 use super::pe::Image;
@@ -318,9 +319,9 @@ enum AggKind {
     /// collection, or what a nullable named text holds. Elsewhere a named
     /// text is an array of characters.
     Text(u32),
-    /// A 128-bit whole number (LN-1403): its low word, then its high word
-    /// (`codegen/wide.rs`).
-    Wide,
+    /// A whole number beyond 64 bits, of this width (LN-1403, LN-1940):
+    /// its words, least significant first (`codegen/wide.rs`).
+    Wide(crate::types::Width),
 }
 
 #[derive(Clone, Debug)]
@@ -625,6 +626,9 @@ enum Pre {
     /// The 128-bit number whose address is in this slot (LN-1403), as its
     /// decimal text: rdx = the text, r8 = its length.
     Wide(Loc),
+    /// The 256-bit number whose address is in this slot (LN-1940), as its
+    /// decimal text: rdx = the text, r8 = its length.
+    Huge(Loc),
     /// The 128-bit fixed-point value whose address is in this slot, at
     /// delta 1/N (LN-1573), as its exact decimal: rdx, r8 as above.
     WideFixed(Loc, u64),
@@ -826,10 +830,12 @@ struct Cg<'p> {
     /// The routines of 128-bit whole numbers (LN-1403), emitted only if
     /// used.
     wide: WideRuntime,
+    /// The routines for 256-bit whole numbers (LN-1940).
+    huge: HugeRuntime,
     /// The routines of patterns (LN-476), emitted only if used.
     regex: RegexRuntime,
     /// The machine type of a 128-bit whole number, once used.
-    wide_type: Option<Sc>,
+    wide_types: Vec<(crate::types::Width, Sc)>,
     /// (path, text) of each source file, numbered as spans number them,
     /// for error reports.
     files: Vec<(String, String)>,
@@ -1140,6 +1146,14 @@ impl<'p> Cg<'p> {
             self.wide.name_labels(&mut self.a);
             self.wide.emit(&mut self.a);
         }
+        if self.huge.used() {
+            self.section = self
+                .tracer
+                .section("runtime routines (256-bit whole numbers)".into());
+            self.tag(What::Inserted(Ins::Runtime), Span::default());
+            self.huge.name_labels(&mut self.a);
+            self.huge.emit(&mut self.a);
+        }
         if self.regex.used() {
             self.section = self.tracer.section("runtime routines (patterns)".into());
             self.tag(What::Inserted(Ins::Runtime), Span::default());
@@ -1197,6 +1211,7 @@ fn new_cg_covered<'p>(
     let io = IoRuntime::new(&mut a);
     let fmt = FormatRuntime::new(&mut a);
     let wide = WideRuntime::new(&mut a);
+    let huge = HugeRuntime::new(&mut a);
     let regex = RegexRuntime::new(&mut a);
     let mut cg = Cg {
         entry: None,
@@ -1210,8 +1225,9 @@ fn new_cg_covered<'p>(
         io,
         fmt,
         wide,
+        huge,
         regex,
-        wide_type: None,
+        wide_types: Vec::new(),
         files,
         funcs: Vec::new(),
         globals: HashMap::new(),
@@ -1591,7 +1607,7 @@ impl<'p> Cg<'p> {
     fn nullable_base(&self, sc: Sc) -> Option<Sc> {
         match self.agg_kind(sc)? {
             AggKind::Nullable(b) => Some(*b),
-            AggKind::Record { .. } | AggKind::Text(_) | AggKind::Wide => None,
+            AggKind::Record { .. } | AggKind::Text(_) | AggKind::Wide(_) => None,
         }
     }
 
@@ -1669,12 +1685,11 @@ impl<'p> Cg<'p> {
             let mut text = None;
             let mut field_dims = field_dims.as_slice();
             let mut coll = None;
-            // A field of 128-bit whole numbers (LN-1403).
+            // A field of whole numbers beyond 64 bits (LN-1403, LN-1940).
             let implied = self.implied(name, at)?;
-            let implied = if decl.wide.get(k).copied().unwrap_or(false) {
-                self.widen_implied(implied, &Type::Wide)
-            } else {
-                implied
+            let implied = match decl.wide.get(k).copied().flatten() {
+                Some(w) => self.widen_implied(implied, &Type::Wide(w)),
+                None => implied,
             };
             let elem = match implied {
                 Some(Implied::Sc(s)) => s,
@@ -1803,7 +1818,7 @@ impl<'p> Cg<'p> {
     fn sc_of(&mut self, t: &Type, at: Span) -> CR<Option<Sc>> {
         Ok(Some(match t {
             Type::Whole => Sc::Int,
-            Type::Wide => self.wide_sc(),
+            Type::Wide(w) => self.wide_sc_of(*w),
             Type::Float => Sc::Float,
             Type::Float32 => Sc::Float32,
             Type::Character => Sc::Char,
@@ -1885,7 +1900,7 @@ impl<'p> Cg<'p> {
             return Ok(None);
         }
         // A 128-bit whole number, or a nullable one (LN-1403).
-        if matches!(f.ty.present(), Type::Wide) {
+        if matches!(f.ty.present(), Type::Wide(_)) {
             return self.sc_of(&f.ty, f.span);
         }
         self.obj_named(&f.fname)
@@ -2316,6 +2331,7 @@ impl<'p> Cg<'p> {
                     Pre::Mov(d, s) => self.a.mov_rr(W64, d, s),
                     Pre::Record(r, s) => self.a.lea(r, Mem::Symbol(s, 0)),
                     Pre::Wide(at) => self.wide_text_args(at),
+                    Pre::Huge(at) => self.huge_text_args(at),
                     Pre::WideFixed(at, den) => self.wide_fixed_text_args(at, den),
                     Pre::Fixed(den) => {
                         let text = self.rt.float_text;
@@ -2841,7 +2857,7 @@ impl<'p> Cg<'p> {
             | Type::Choice(_) => Shape::Scalar,
             Type::Null => Shape::Null,
             // Two words, kept in memory as a record is (LN-1403).
-            Type::Record(_) | Type::Wide => match self.sc_of(&ty, span)? {
+            Type::Record(_) | Type::Wide(_) => match self.sc_of(&ty, span)? {
                 Some(sc) => Shape::Obj(sc),
                 None => held,
             },
@@ -2880,9 +2896,10 @@ impl<'p> Cg<'p> {
         // A 128-bit number (LN-1403), or a nullable one; a range check that
         // narrows one to 64 bits gives a single value.
         match self.ir.ty(e).clone() {
-            Type::Wide => return Ok(Shape::Obj(self.wide_sc())),
-            Type::Nullable(t) if *t == Type::Wide => {
-                let w = self.wide_sc();
+            Type::Wide(w) => return Ok(Shape::Obj(self.wide_sc_of(w))),
+            Type::Nullable(t) if matches!(*t, Type::Wide(_)) => {
+                let Type::Wide(w) = *t else { unreachable!() };
+                let w = self.wide_sc_of(w);
                 return Ok(Shape::Obj(self.nullable(w)));
             }
             Type::Whole if matches!(self.op(e), Op::RangeCheck(_)) => return Ok(Shape::Scalar),
@@ -3473,19 +3490,30 @@ impl<'p> Cg<'p> {
                 }
                 // A nullable whole number: checked when present, as the VM
                 // does (`null` passes).
-                let (low, high, den) = (*low, *high, *den);
+                let (wlow, whigh) = (*low, *high);
+                let (low, high, den) = (low.clamp_i128(), high.clamp_i128(), *den);
                 let dest = dest.clone();
                 let o = self.obj(value)?;
-                // A 128-bit number (LN-1403), or a nullable one.
-                if self.is_wide(o.sc) {
-                    self.wide_range_check(&o, (low, high, den), &dest, span);
-                    return Ok(o);
+                // The range's width, where the value narrows to it.
+                let target = self.width_at(e);
+                // A number beyond 64 bits (LN-1403, LN-1940), or a
+                // nullable one; narrowed to a narrower range's width, its
+                // low words.
+                if let Some(from) = self.wide_width(o.sc) {
+                    self.wide_range_check(&o, (wlow, whigh, den), &dest, span);
+                    return Ok(match target {
+                        Some(t) if t < from => ObjRef {
+                            base: o.base,
+                            sc: self.wide_sc_of(t),
+                        },
+                        _ => o,
+                    });
                 }
-                let w = self.wide_sc();
-                if self.nullable_base(o.sc) == Some(w) {
+                if let Some(from) = self.nullable_base(o.sc).and_then(|b| self.wide_width(b)) {
+                    let w = self.wide_sc_of(from);
                     let skip = self.a.new_label();
                     self.addr_of(Rax, o.base);
-                    self.a.load_u8(Rcx, Mem::Base(Rax, 16));
+                    self.a.load_u8(Rcx, Mem::Base(Rax, w.size() as i32));
                     self.a.test_rr(W32, Rcx, Rcx);
                     self.a.jcc(Cond::E, skip);
                     self.wide_range_check(
@@ -3493,12 +3521,31 @@ impl<'p> Cg<'p> {
                             base: o.base,
                             sc: w,
                         },
-                        (low, high, den),
+                        (wlow, whigh, den),
                         &dest,
                         span,
                     );
                     self.a.bind(skip);
-                    return Ok(o);
+                    let Some(t) = target.filter(|t| *t < from) else {
+                        return Ok(o);
+                    };
+                    // Copied narrowed, with its presence byte where the
+                    // narrower one has it.
+                    let tw = self.wide_sc_of(t);
+                    let tn = self.nullable(tw);
+                    let dst = ABase::At(self.temp_obj(tn, span)?);
+                    self.zero(dst, tn.size() as u64);
+                    let done = self.a.new_label();
+                    self.addr_of(Rax, o.base);
+                    self.a.load_u8(Rcx, Mem::Base(Rax, w.size() as i32));
+                    self.a.test_rr(W32, Rcx, Rcx);
+                    self.a.jcc(Cond::E, done);
+                    self.copy_bytes(o.base, dst, tw.size() as u64);
+                    self.addr_of(Rcx, dst);
+                    self.a.mov_ri(W32, Rax, 1);
+                    self.a.store8(Mem::Base(Rcx, tw.size() as i32), Rax);
+                    self.a.bind(done);
+                    return Ok(ObjRef { base: dst, sc: tn });
                 }
                 if self.nullable_base(o.sc) != Some(Sc::Int) {
                     return Err(trap(
@@ -3579,20 +3626,28 @@ impl<'p> Cg<'p> {
             let _ = v;
             return Ok(());
         }
-        // A 64-bit number stored where 128 bits are held: widened.
-        if self.is_wide(want) && !self.wide_at(e) && self.is_single(e)? {
-            let v = self.expr(e)?;
-            if v.sc != Sc::Int {
-                return Err(unsupported(
-                    self.sp(e),
-                    format!(
-                        "a {} is stored where a whole number is held",
-                        v.sc.describe()
-                    ),
-                ));
+        // A 64-bit number stored where 128 or 256 bits are held: widened.
+        if let Some(w) = self.wide_width(want) {
+            if !self.wide_at(e) && self.is_single(e)? {
+                let v = self.expr(e)?;
+                if v.sc != Sc::Int {
+                    return Err(unsupported(
+                        self.sp(e),
+                        format!(
+                            "a {} is stored where a whole number is held",
+                            v.sc.describe()
+                        ),
+                    ));
+                }
+                self.widen_rax_to(dst, w);
+                return Ok(());
             }
-            self.widen_rax(dst);
-            return Ok(());
+            // A 128-bit one where 256 bits are held: widened too.
+            if self.width_at(e).is_some_and(|from| from < w) {
+                let o = self.wide_obj_in(e, w)?;
+                self.copy_bytes(o.base, dst, want.size() as u64);
+                return Ok(());
+            }
         }
         if !want.is_agg() {
             // A nullable value is known present here (R82).
@@ -3638,7 +3693,9 @@ impl<'p> Cg<'p> {
             }
             self.fit_text(dst, n, e, span)?;
         } else if self.is_wide(base) && !self.wide_at(e) && self.is_single(e)? {
-            // A 64-bit number into a nullable 128-bit one: widened.
+            // A 64-bit number into a nullable 128-bit or 256-bit one:
+            // widened.
+            let w = self.wide_width(base).unwrap_or(crate::types::Width::W128);
             let v = self.expr(e)?;
             if v.sc != Sc::Int {
                 return Err(unsupported(self.sp(e), "a whole number is needed here"));
@@ -3647,7 +3704,40 @@ impl<'p> Cg<'p> {
             self.a.store(W64, t.mem(0), Rax);
             self.zero(dst, want.size() as u64);
             self.a.load(W64, Rax, t.mem(0));
-            self.widen_rax(dst);
+            self.widen_rax_to(dst, w);
+        } else if let Some((w, _)) = self
+            .wide_width(base)
+            .zip(self.width_at(e))
+            .filter(|(w, from)| from < w)
+        {
+            // A narrower number beyond 64 bits into a nullable wider one: a
+            // null one stays null.
+            self.zero(dst, want.size() as u64);
+            if let Shape::Obj(s) = shape {
+                if let Some(b) = self.nullable_base(s) {
+                    let done = self.a.new_label();
+                    let o = self.obj(e)?;
+                    self.addr_of(Rax, o.base);
+                    self.a.load_u8(Rcx, Mem::Base(Rax, b.size() as i32));
+                    self.a.test_rr(W32, Rcx, Rcx);
+                    self.a.jcc(Cond::E, done);
+                    self.extend(
+                        &ObjRef {
+                            base: o.base,
+                            sc: b,
+                        },
+                        dst,
+                        w,
+                    );
+                    self.addr_of(Rcx, dst);
+                    self.a.mov_ri(W32, Rax, 1);
+                    self.a.store8(Mem::Base(Rcx, base.size() as i32), Rax);
+                    self.a.bind(done);
+                    return Ok(());
+                }
+            }
+            let o = self.wide_obj_in(e, w)?;
+            self.copy_bytes(o.base, dst, base.size() as u64);
         } else if base == Sc::Int && self.wide_at(e) {
             // A 128-bit number into a nullable 64-bit one: narrowed.
             let v = self.expr(e)?;
@@ -4430,15 +4520,16 @@ impl<'p> Cg<'p> {
                 if audit.is_some() {
                     return self.expr(value);
                 }
-                let (low, high, den) = (*low, *high, *den);
-                // A 128-bit number stored into a 64-bit range: checked in
-                // 128 bits, then narrowed (LN-1403).
+                // A number beyond 64 bits stored into a 64-bit range:
+                // checked in its width, then narrowed (LN-1403).
                 if self.wide_at(value) {
+                    let (low, high, den) = (*low, *high, *den);
                     let dest = dest.clone();
                     let o = self.obj(value)?;
                     self.wide_range_check(&o, (low, high, den), &dest, span);
                     return Ok(self.narrow_into_rax(&o));
                 }
+                let (low, high, den) = (low.clamp_i128(), high.clamp_i128(), *den);
                 let v = self.expr(value)?;
                 if v.sc != Sc::Int {
                     return Err(trap(

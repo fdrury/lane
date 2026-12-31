@@ -219,7 +219,8 @@ impl Fa<'_, '_> {
                     .g
                     .consts
                     .get(&n.norm)
-                    .map_or(Cong::TOP, |k| Cong::exact(*k)),
+                    .and_then(|k| k.to_i128())
+                    .map_or(Cong::TOP, Cong::exact),
             },
             _ if sub.is_empty() => self.cong_of(e),
             _ => Cong::TOP,

@@ -35,6 +35,7 @@ use crate::ast::*;
 use crate::builtins::{self, Method};
 use crate::diag::Diagnostic;
 use crate::names::{self, CollKind};
+use crate::semantics::Huge;
 use crate::span::Span;
 use crate::start::EXIT_CODE;
 use crate::types::Type;
@@ -195,7 +196,7 @@ struct Sym {
     /// built-ins, whose arguments aren't checked this way).
     params: Vec<(String, Ty)>,
     /// For integer constants: the value (used for array sizes).
-    int_value: Option<i128>,
+    int_value: Option<Huge>,
     /// The value's type (for a function: its result's type).
     ty: Kind,
     nullable: bool,
@@ -214,7 +215,7 @@ struct Sym {
 }
 
 impl Sym {
-    fn value(kind: SymKind, dims: usize, is_global: bool, int_value: Option<i128>) -> Sym {
+    fn value(kind: SymKind, dims: usize, is_global: bool, int_value: Option<Huge>) -> Sym {
         Sym {
             kind,
             dims,
@@ -1656,7 +1657,7 @@ impl Checker {
 
     /// The value of a constant whose initializer is constant arithmetic
     /// (`CAPACITY__LITRES_I + 1`), folded now; L0625 if it fails.
-    fn const_int(&mut self, init: &Option<Init>, is_const: bool) -> Option<i128> {
+    fn const_int(&mut self, init: &Option<Init>, is_const: bool) -> Option<Huge> {
         match (init, is_const) {
             (Some(Init::Expr(e)), true) => self.fold(e),
             _ => None,
@@ -1665,21 +1666,21 @@ impl Checker {
 
     /// Fold a constant expression (`fold_constant`), reporting overflow
     /// and division by zero (L0625). `None` if it is not constant or fails.
-    fn fold(&mut self, e: &Expr) -> Option<i128> {
+    fn fold(&mut self, e: &Expr) -> Option<Huge> {
         let mut divisions = Vec::new();
         constant_divisions(e, &mut divisions);
         for d in divisions {
             self.division(d);
         }
         let value_of = |n: &Name| self.lookup(&n.norm).and_then(|s| s.int_value);
-        match fold_constant(e, &value_of)? {
+        match fold_whole(e, &value_of)? {
             Ok(v) => Some(v),
             Err((span, msg)) => {
                 self.err_help(
                     "L0625",
                     span,
                     msg,
-                    "whole numbers are 64-bit: keep constants within -9_223_372_036_854_775_808 to 9_223_372_036_854_775_807, and divide only by a constant that isn't zero",
+                    "whole numbers are 64-bit, or 128 or 256 bits where a constant needs them: keep constants within -9_223_372_036_854_775_808 to 9_223_372_036_854_775_807 (or their wider range), and divide only by a constant that isn't zero",
                 );
                 None
             }
@@ -1702,7 +1703,11 @@ impl Checker {
         if bits(self, lhs) || bits(self, rhs) {
             return;
         }
-        let value_of = |n: &Name| self.lookup(&n.norm).and_then(|s| s.int_value);
+        let value_of = |n: &Name| {
+            self.lookup(&n.norm)
+                .and_then(|s| s.int_value)
+                .and_then(|v| v.to_i128())
+        };
         if let Some(d) = unproved_division(e, &value_of) {
             self.diags.push(d);
         }
@@ -1713,7 +1718,9 @@ impl Checker {
     fn const_size(&mut self, dim: &Expr, what: &str) -> Option<usize> {
         let before = self.diags.len();
         match self.fold(dim) {
-            Some(v) if v > 0 => return Some(v as usize),
+            Some(v) if v > Huge::ZERO => {
+                return Some(v.to_i128().map_or(usize::MAX, |v| v as usize))
+            }
             _ if self.diags.len() > before => {}
             _ => {
                 // A constant worked out while the program runs, from its
@@ -4883,8 +4890,10 @@ impl Checker {
                     "write a whole number or a constant: `-- recursion <= MAX_DEPTH__COUNT_I;`",
                 ),
             }
-            self.depths
-                .insert(f.name.norm.clone(), depth.filter(|n| *n >= 0));
+            self.depths.insert(
+                f.name.norm.clone(),
+                depth.and_then(|n| n.to_i128()).filter(|n| *n >= 0),
+            );
         }
         // `ensures` may name the result (e.g. `-- ensures total__count >= 0;`).
         self.scopes.push(HashMap::new());
@@ -6226,7 +6235,11 @@ impl Checker {
             return None;
         };
         let (sizes, _) = self.target_sizes(base)?;
-        let value_of = |n: &Name| self.lookup(&n.norm).and_then(|s| s.int_value);
+        let value_of = |n: &Name| {
+            self.lookup(&n.norm)
+                .and_then(|s| s.int_value)
+                .and_then(|v| v.to_i128())
+        };
         let constant = |e: &Expr| fold_constant(e, &value_of).and_then(Result::ok);
         let offset = |e: &Expr| -> Option<i128> {
             match &e.kind {
@@ -7062,7 +7075,9 @@ impl Checker {
             }
         }
         if let (true, Some(a)) = (ok, args.first()) {
-            let budget = args.get(1).map(|b| (b.span, self.fold(b)));
+            let budget = args
+                .get(1)
+                .map(|b| (b.span, self.fold(b).and_then(|v| v.to_i128())));
             self.diags
                 .extend(crate::regex::check::check_call(m, a, budget));
         }
@@ -8450,28 +8465,41 @@ pub(crate) fn constant_divisions<'e>(e: &'e Expr, out: &mut Vec<&'e Expr>) {
     }
 }
 
+/// `fold_whole` for those that work in 128 bits: `None` too for a value
+/// beyond 128 bits, or a constant (`value_of`) they don't know.
+pub(crate) fn fold_constant(
+    e: &Expr,
+    value_of: &dyn Fn(&Name) -> Option<i128>,
+) -> Option<Result<i128, (Span, String)>> {
+    let huge_of = |n: &Name| value_of(n).map(Huge::from);
+    match fold_whole(e, &huge_of)? {
+        Ok(v) => v.to_i128().map(Ok),
+        Err(x) => Some(Err(x)),
+    }
+}
+
 /// The value of a constant whole-number expression, folded when checking
 /// (array sizes, capacities, and constant initializers; L0615, L0625): made
 /// only of integer literals, integer constants (`value_of` gives their
 /// values), `+`, `-`, `*`, `/` (rounded as written, R104), `rem`, `mod`,
 /// negation, `to_count` (R96), and parentheses. `None` if it is not one.
 /// `Some(Err(...))` if a step divides by zero or a result leaves its
-/// width: 64 bits, or 128 where an operand is a 128-bit number (one
-/// beyond 64 bits, LN-1403), as the types say.
+/// width: 64 bits, or 128 or 256 where an operand is a number that
+/// needs them (one beyond 64 bits, LN-1403, LN-1940), as the types say.
 /// The engines evaluate the same expression with the same arithmetic.
-pub(crate) fn fold_constant(
+pub(crate) fn fold_whole(
     e: &Expr,
-    value_of: &dyn Fn(&Name) -> Option<i128>,
-) -> Option<Result<i128, (Span, String)>> {
+    value_of: &dyn Fn(&Name) -> Option<Huge>,
+) -> Option<Result<Huge, (Span, String)>> {
     match &e.kind {
-        ExprKind::Int(s) => s.parse::<i128>().ok().map(Ok),
+        ExprKind::Int(s) => crate::semantics::huge::literal(s).map(Ok),
         ExprKind::Name(n) => value_of(n).map(Ok),
         // `to_count(EGGNOG__LITRES_I) + 1`: stripping a unit keeps the value.
         ExprKind::Call { callee, args } if callee.norm == "to_count" && args.len() == 1 => {
-            fold_constant(&args[0], value_of)
+            fold_whole(&args[0], value_of)
         }
-        // `-9223372036854775808` and the smallest 128-bit number are in
-        // range, though their digits aren't.
+        // `-9223372036854775808` and the smallest number of each width are
+        // in range, though their digits aren't.
         ExprKind::Unary {
             op: UnOp::Neg,
             operand,
@@ -8479,17 +8507,16 @@ pub(crate) fn fold_constant(
             let ExprKind::Int(s) = &operand.kind else {
                 unreachable!("a literal")
             };
-            crate::semantics::wide::negative_literal(s).map(Ok)
+            crate::semantics::huge::negative_literal(s).map(Ok)
         }
         ExprKind::Unary {
             op: UnOp::Neg,
             operand,
-        } => Some(fold_constant(operand, value_of)?.and_then(|v| {
-            // A 64-bit number's negation is one (`MIN` comes from its
-            // literal, above); a 128-bit number's is one unless it is the
-            // smallest.
+        } => Some(fold_whole(operand, value_of)?.and_then(|v| {
+            // A number's negation is one of its width unless it is the
+            // smallest (which comes from its literal, above).
             match v.checked_neg() {
-                Some(n) if i64::try_from(v).is_err() || i64::try_from(n).is_ok() => Ok(n),
+                Some(n) if width_of(n) <= width_of(v) => Ok(n),
                 _ => Err((
                     e.span,
                     format!("constant arithmetic leaves the whole numbers: -({v})"),
@@ -8503,12 +8530,12 @@ pub(crate) fn fold_constant(
             }
             // A chain is folded from its left end in a loop (LN-758).
             let (base, nodes) = e.chain();
-            let mut acc = fold_constant(base, value_of)?;
+            let mut acc = fold_whole(base, value_of)?;
             for n in nodes {
                 let ExprKind::Binary { rhs, .. } = &n.kind else {
                     return None;
                 };
-                let r = fold_constant(rhs, value_of)?;
+                let r = fold_whole(rhs, value_of)?;
                 acc = fold_step(n, *op, acc, r)?;
             }
             Some(acc)
@@ -8517,21 +8544,29 @@ pub(crate) fn fold_constant(
     }
 }
 
+/// The bits a constant's type holds it in: 64, 128 or 256 (LN-1940).
+fn width_of(v: Huge) -> u32 {
+    match crate::types::Width::of_bits(v.min_width()) {
+        Some(w) => w.bits(),
+        None if v.fits(64) => 64,
+        None => crate::semantics::MAX_BITS + 1,
+    }
+}
+
 /// One operator of a chain of constants: both sides folded already.
 fn fold_step(
     n: &Expr,
     op: BinOp,
-    l: Result<i128, (Span, String)>,
-    r: Result<i128, (Span, String)>,
-) -> Option<Result<i128, (Span, String)>> {
+    l: Result<Huge, (Span, String)>,
+    r: Result<Huge, (Span, String)>,
+) -> Option<Result<Huge, (Span, String)>> {
     use BinOp::*;
     let op = &op;
-    let fits = |v: i128| i64::try_from(v).is_ok();
     let (l, r) = match (l, r) {
         (Err(x), _) | (_, Err(x)) => return Some(Err(x)),
         (Ok(l), Ok(r)) => (l, r),
     };
-    if matches!(op, Div(_) | Rem | Mod) && r == 0 {
+    if matches!(op, Div(_) | Rem | Mod) && r.is_zero() {
         return Some(Err((
             n.span,
             format!(
@@ -8540,26 +8575,31 @@ fn fold_step(
             ),
         )));
     }
-    // A 128-bit operand: the engines' 128-bit arithmetic (LN-1403).
-    if !fits(l) || !fits(r) {
-        return Some(match crate::semantics::wide::binary(*op, l, r)? {
-            Ok(v) => Ok(v),
-            Err(_) => Err((
-                n.span,
-                format!(
-                    "constant arithmetic leaves the 128-bit range: `{l} {} {r}`",
-                    op.symbol()
-                ),
-            )),
-        });
+    // An operand beyond 64 bits: the engines' arithmetic of the wider
+    // one's width (LN-1403, LN-1940).
+    let bits = width_of(l).max(width_of(r));
+    if bits > 64 {
+        return Some(
+            match crate::semantics::huge::binary(*op, l, r, bits.min(crate::semantics::MAX_BITS))? {
+                Ok(v) => Ok(v),
+                Err(_) => Err((
+                    n.span,
+                    format!(
+                        "constant arithmetic leaves the {bits}-bit range: `{l} {} {r}`",
+                        op.symbol()
+                    ),
+                )),
+            },
+        );
     }
     // The engines' own arithmetic (`semantics`, LN-350): both
     // sides fit 64 bits, checked above.
-    let (a, b) = (l as i64, r as i64);
+    let (a, b) = (l.to_i64()?, r.to_i64()?);
     Some(match crate::semantics::binary(*op, a, b)? {
-        Ok(v) => Ok(i128::from(v)),
+        Ok(v) => Ok(Huge::from(v)),
         Err(_) => {
             // The exact value, for the message.
+            let (l, r) = (i128::from(a), i128::from(b));
             let v = match op {
                 Add => l + r,
                 Sub => l - r,

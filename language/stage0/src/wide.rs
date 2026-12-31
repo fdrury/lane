@@ -1,8 +1,10 @@
-//! Where a 128-bit whole number may stand (LN-1403, L0866).
+//! Where a whole number beyond 64 bits may stand (LN-1403, LN-1940,
+//! L0866).
 //!
 //! A whole number whose declared range goes beyond 64 bits is held in 128
-//! (`types::Type::Wide`): a literal or a constant beyond 64 bits is one,
-//! and so is an operation with one as an operand. It is computed with,
+//! or 256, the narrowest that holds it (`types::Type::Wide`): a literal or
+//! a constant beyond 64 bits is one, and so is an operation with one as
+//! an operand. It is computed with,
 //! compared, stored, passed, returned, held in arrays, records and
 //! collections, shown in a hole, converted between units, and parsed from
 //! text (`parse_integer()` stored straight into one). A 64-bit value
@@ -31,9 +33,14 @@ use crate::diag::Diagnostic;
 use crate::typed::Table;
 use crate::types::Type;
 
-/// The longest decimal form of a 128-bit whole number:
-/// `-170141183460469231731687303715884105728`.
-const WIDE_DIGITS: usize = 40;
+/// The longest decimal form of a whole number of `w` bits: a sign and
+/// the digits of `2^(w - 1)`, 40 characters at 128 bits
+/// (`-170141183460469231731687303715884105728`), 78 at 256.
+fn wide_digits(w: crate::types::Width) -> usize {
+    (-crate::semantics::Huge::pow2(w.bits() - 1))
+        .to_string()
+        .len()
+}
 
 /// The longest decimal form of a whole number whose range the sizes
 /// (`sizes.rs`) didn't know: a 64-bit one's, 20 characters.
@@ -56,10 +63,12 @@ pub fn widen_hole_caps(program: &mut Program) {
                 cap: Some(cap),
             } = &mut e.kind
             {
-                let wide = HolePart::values(parts)
-                    .filter(|h| *self.0.ty(h).present() == Type::Wide)
-                    .count();
-                *cap += wide * (WIDE_DIGITS - NARROW_DIGITS);
+                *cap += HolePart::values(parts)
+                    .filter_map(|h| match self.0.ty(h).present() {
+                        Type::Wide(w) => Some(wide_digits(*w) - NARROW_DIGITS),
+                        _ => None,
+                    })
+                    .sum::<usize>();
             }
         }
     }
@@ -112,31 +121,37 @@ struct Checker<'t> {
 }
 
 impl Checker<'_> {
-    fn wide(&self, e: &Expr) -> bool {
-        *self.table.ty(e).present() == Type::Wide
+    /// The width of `e`, a whole number beyond 64 bits (or a nullable
+    /// one), if it is one.
+    fn wide(&self, e: &Expr) -> Option<crate::types::Width> {
+        match self.table.ty(e).present() {
+            Type::Wide(w) => Some(*w),
+            _ => None,
+        }
     }
 
-    /// Are `e`'s elements 128-bit whole numbers (an array operation's)?
+    /// Are `e`'s elements whole numbers beyond 64 bits (an array
+    /// operation's)?
     fn wide_elements(&self, e: &Expr) -> bool {
-        matches!(crate::typed::elements(self.table.ty(e)), Some((t, _)) if *t.present() == Type::Wide)
+        matches!(crate::typed::elements(self.table.ty(e)), Some((t, _)) if matches!(t.present(), Type::Wide(_)))
     }
 
     /// `e` stands where a 64-bit whole number is needed, as `what`.
     fn need(&mut self, e: &Expr, what: &str) {
-        if !self.wide(e) {
+        let Some(w) = self.wide(e) else {
             return;
-        }
+        };
         self.diags.push(
             Diagnostic::error(
                 "L0866",
                 e.span,
                 format!(
-                    "`{}` is a 128-bit whole number, and {what} is a 64-bit one",
+                    "`{}` is a {w}-bit whole number, and {what} is a 64-bit one",
                     crate::units::show(e)
                 ),
             )
             .with_help(
-                "store it first in a variable whose declared range fits 64 bits, `variable n__count_i range 0 .. 1_000__count_i := ...;`, which checks that it fits (L1020): a 128-bit number narrows only where a 64-bit range is checked (LN-1403)",
+                "store it first in a variable whose declared range fits 64 bits, `variable n__count_i range 0 .. 1_000__count_i := ...;`, which checks that it fits (L1020): a wider number narrows only where a narrower range is checked (LN-1403, LN-1940)",
             ),
         );
     }
@@ -178,6 +193,15 @@ impl Checker<'_> {
                         self.need(a, &what);
                     }
                 }
+                // A binary32 float holds a whole number of 128 bits (its
+                // largest is about 2^128), not every one of 256 (LN-1940);
+                // nor is a fixed-point value held beyond 128 bits.
+                let beyond = |a: &Expr| self.wide(a).is_some_and(|w| w > crate::types::Width::W128);
+                if TAKES_WIDE[5..].contains(&callee.norm.as_str()) && callee.norm != "to_float" {
+                    if let Some(a) = args.first().filter(|a| beyond(a)) {
+                        self.too_wide_for_float(a, &callee.text);
+                    }
+                }
             }
             ExprKind::Binary { op, lhs, rhs } => {
                 if matches!(
@@ -212,6 +236,25 @@ impl Checker<'_> {
         }
     }
 
+    /// `to_float` into a binary32 unit (or a fixed-point value's) of a
+    /// number beyond 128 bits (LN-1940).
+    fn too_wide_for_float(&mut self, e: &Expr, callee: &str) {
+        self.diags.push(
+            Diagnostic::error(
+                "L0866",
+                e.span,
+                format!(
+                    "`{}` is a {}-bit whole number, and `{callee}` of one gives a binary32 float, which holds whole numbers of up to 128 bits",
+                    crate::units::show(e),
+                    self.wide(e).map_or(256, |w| w.bits())
+                ),
+            )
+            .with_help(
+                "make it a binary64 float, `to_float(n)` into a unit whose floats are 64 bits, or store it first in a variable whose declared range fits 128 bits (LN-1940)",
+            ),
+        );
+    }
+
     /// An array operation (LN-590) on 128-bit elements.
     fn array_op(&mut self, e: &Expr) {
         self.diags.push(
@@ -219,7 +262,7 @@ impl Checker<'_> {
                 "L0866",
                 e.span,
                 format!(
-                    "`{}` is an array operation on 128-bit whole numbers, which works on 64-bit ones only",
+                    "`{}` is an array operation on whole numbers beyond 64 bits, which works on 64-bit ones only",
                     crate::units::show(e)
                 ),
             )
@@ -243,7 +286,7 @@ impl Checker<'_> {
                     value, branches, ..
                 } => {
                     // A nullable one's `on` asks only whether it is null.
-                    if *self.table.ty(value) == Type::Wide {
+                    if matches!(self.table.ty(value), Type::Wide(_)) {
                         self.need(value, "the value an `on` chooses by");
                     }
                     for br in branches {

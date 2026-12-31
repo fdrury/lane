@@ -143,7 +143,7 @@ fn range_bounds_are_constant_and_ordered() {
     // A bound beyond any whole number is one when it is read (LN-1343).
     assert_eq!(
         codes(&src(
-            "range 0 .. 999_999_999_999_999_999_999_999_999_999_999_999_999__count_i"
+            "range 0 .. 999_999_999_999_999_999_999_999_999_999_999_999_999_999_999_999_999_999_999_999_999_999_999_999_999_999__count_i"
         )),
         vec!["L0106"]
     );
@@ -278,7 +278,9 @@ fn a_range_that_cant_be_calculated_names_the_store_and_the_fix() {
     );
     // A value from outside may be any 64-bit number until it is
     // validated: the square of one passes 64 bits, so the local holds 128
-    // (LN-1753), and the cube of one passes 128 bits, which is L0723.
+    // (LN-1753), the cube of one passes 128 bits, so it holds 256
+    // (LN-1940), and the fifth power of one passes 256 bits, which is
+    // L0723.
     let outside = main_with("    variable n__count_i_n range ? := \"12\".parse_integer();\n    variable m__count_i range ? := 0;\n    start context_m on n__count_i_n {\n        null {\n            leave context_m;\n        }\n        not null {\n            m__count_i := n__count_i_n * n__count_i_n;\n            leave context_m;\n        }\n    } end context_m;\n    write_output(\"{m__count_i}\\n\");\n");
     assert_eq!(messages(&outside), Vec::<String>::new());
     assert_eq!(run(&outside), Ok("144\n".to_string()));
@@ -286,11 +288,17 @@ fn a_range_that_cant_be_calculated_names_the_store_and_the_fix() {
         "m__count_i := n__count_i_n * n__count_i_n;",
         "m__count_i := (n__count_i_n * n__count_i_n) * n__count_i_n;",
     );
-    let m = messages(&cube);
+    assert_eq!(messages(&cube), Vec::<String>::new());
+    assert_eq!(run(&cube), Ok("1728\n".to_string()));
+    let fifth = outside.replace(
+        "m__count_i := n__count_i_n * n__count_i_n;",
+        "m__count_i := ((n__count_i_n * n__count_i_n) * n__count_i_n) * (n__count_i_n * n__count_i_n);",
+    );
+    let m = messages(&fifth);
     assert_eq!(m.len(), 1, "{m:?}");
     assert!(
-        m[0].starts_with("L0723: the calculated range of `m__count_i`, -784637716923335095479473677900958302012794430558004314112 to ")
-            && m[0].ends_with(", is wider than 128 bits"),
+        m[0].starts_with("L0723: the calculated range of `m__count_i`, -")
+            && m[0].contains("is wider than 256 bits"),
         "{m:?}"
     );
 }

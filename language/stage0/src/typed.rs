@@ -40,7 +40,7 @@ use crate::ast::*;
 use crate::builtins::{self, Method};
 use crate::names::{self, CollKind};
 use crate::span::Span;
-use crate::types::{self, Coll, Dim, Type};
+use crate::types::{self, Coll, Dim, Type, Width};
 
 /// A symbol's number in `Table::symbols`.
 pub type SymbolId = u32;
@@ -88,7 +88,7 @@ pub struct Symbol {
     /// The record a field belongs to; the choice a member belongs to.
     pub owner: Option<SymbolId>,
     /// A whole-number constant's value, folded when compiling.
-    pub value: Option<i128>,
+    pub value: Option<crate::semantics::Huge>,
 }
 
 /// Names and types of a program, by node.
@@ -205,47 +205,72 @@ pub fn analyse(program: &mut Program) -> Table {
     let mut next = 1u32;
     number_program(program, &mut next);
     // A `range ?` local holds 128 bits once a 128-bit value is stored in
-    // it (LN-1403, LN-1570): typed again until no more of them are found,
-    // each walk finding at least one more, or none. So does one whose
-    // calculated range passes 64 bits (LN-1753), found by the ranges.
+    // it (LN-1403, LN-1570), and 256 once a 256-bit one is: typed again
+    // until no more of them are found, each walk finding at least one more
+    // or a wider one, or none. So does one whose calculated range passes
+    // what it holds (LN-1753, LN-1940), found by the ranges.
     let mut wide = program.wide_calculated.clone();
     loop {
         let mut t = Typer::new(next as usize);
         t.widths = crate::floats::Widths::of(&program.items);
         t.wide_calc = wide.clone();
         t.program(program);
-        let before = wide.len();
-        wide.extend(t.found_wide.iter().copied());
-        if wide.len() == before {
+        let before = wide.clone();
+        for &(span, w) in &t.found_wide {
+            let held = wide.entry(span).or_insert(w);
+            if *held < w {
+                *held = w;
+            }
+        }
+        if wide == before {
             return t.table;
         }
     }
 }
 
-/// `t` with each whole number in it held in 128 bits (LN-1403): a value,
-/// a nullable one, an array's elements, a collection's items and values.
-pub fn widened(t: Type) -> Type {
+/// `t` with each whole number in it held in at least `w` bits (LN-1403,
+/// LN-1940): a value, a nullable one, an array's elements, a collection's
+/// items and values.
+pub fn widened(t: Type, w: Width) -> Type {
     match t {
-        Type::Whole => Type::Wide,
-        Type::Nullable(t) => Type::Nullable(Box::new(widened(*t))),
-        Type::Array(e, dims) => Type::Array(Box::new(widened(*e)), dims),
+        Type::Whole => Type::Wide(w),
+        Type::Wide(v) => Type::Wide(v.max(w)),
+        Type::Nullable(t) => Type::Nullable(Box::new(widened(*t, w))),
+        Type::Array(e, dims) => Type::Array(Box::new(widened(*e, w)), dims),
         Type::Collection(c) => {
             let mut c = (*c).clone();
-            c.item = widened(c.item);
-            c.value = c.value.map(widened);
+            c.item = widened(c.item, w);
+            c.value = c.value.map(|v| widened(v, w));
             Type::Collection(Rc::new(c))
         }
         t => t,
     }
 }
 
-/// Does `t` hold a 128-bit whole number anywhere (LN-1403)?
+/// Does `t` hold a whole number beyond 64 bits anywhere (LN-1403)?
 pub fn holds_wide(t: &Type) -> bool {
+    wide_width(t).is_some()
+}
+
+/// The widest whole number beyond 64 bits `t` holds anywhere (LN-1403,
+/// LN-1940): a value, a nullable one, an array's elements, a collection's
+/// items and values.
+pub fn wide_width(t: &Type) -> Option<Width> {
     match t {
-        Type::Wide => true,
-        Type::Nullable(t) | Type::Array(t, _) => holds_wide(t),
-        Type::Collection(c) => holds_wide(&c.item) || c.value.as_ref().is_some_and(holds_wide),
-        _ => false,
+        Type::Wide(w) => Some(*w),
+        Type::Nullable(t) | Type::Array(t, _) => wide_width(t),
+        Type::Collection(c) => wide_width(&c.item).max(c.value.as_ref().and_then(wide_width)),
+        _ => None,
+    }
+}
+
+/// The type a whole-number literal or constant of value `v` has: 64 bits,
+/// or the narrowest width beyond that holds it (LN-1403, LN-1940); one
+/// beyond every width (refused where it is written) the widest.
+pub fn whole_type(v: crate::semantics::Huge) -> Type {
+    match Width::of_range(v, v) {
+        None => Type::Whole,
+        Some(w) => Type::Wide(w.unwrap_or(Width::MAX)),
     }
 }
 
@@ -723,12 +748,13 @@ struct Typer<'p> {
     frame: Frame,
     /// The binary32 units (LN-620).
     widths: crate::floats::Widths,
-    /// The `range ?` locals (by their names' spans) that a 128-bit value
-    /// is stored in, found by an earlier walk (LN-1403).
-    wide_calc: std::collections::HashSet<Span>,
+    /// The `range ?` locals (by their names' spans) that a wider value is
+    /// stored in, found by an earlier walk (LN-1403, LN-1940), or by the
+    /// ranges, and the width they hold.
+    wide_calc: HashMap<Span, Width>,
     /// Those found by this walk.
-    found_wide: Vec<Span>,
-    /// The `range ?` locals of 64 bits, by symbol: their names' spans.
+    found_wide: Vec<(Span, Width)>,
+    /// The `range ?` locals, by symbol: their names' spans.
     calculated: HashMap<SymbolId, Span>,
 }
 
@@ -747,62 +773,64 @@ impl<'p> Typer<'p> {
             records: Vec::new(),
             frame: Frame::default(),
             widths: crate::floats::Widths::default(),
-            wide_calc: std::collections::HashSet::new(),
+            wide_calc: HashMap::new(),
             found_wide: Vec::new(),
             calculated: HashMap::new(),
         }
     }
 
-    /// Does a declared range go beyond 64 bits (LN-1403)? Then the whole
-    /// numbers it covers are held in 128.
-    fn wide_range(&self, r: &Option<RangeSpec>) -> bool {
+    /// The width a declared range needs beyond 64 bits (LN-1403,
+    /// LN-1940): the whole numbers it covers are held in it. A range
+    /// beyond the widest is refused (L0722) and held in the widest.
+    fn wide_range(&self, r: &Option<RangeSpec>) -> Option<Width> {
         let Some(RangeSpec::Bounds { low, high, .. }) = r else {
-            return false;
+            return None;
         };
-        let beyond = |e: &Expr| self.fold(e).is_some_and(|v| i64::try_from(v).is_err());
-        beyond(low) || beyond(high)
+        let need = |e: &Expr| self.fold(e).map_or(0, |v| v.min_width());
+        let need = need(low).max(need(high));
+        (need > 64).then(|| Width::holding(need).unwrap_or(Width::MAX))
     }
 
     /// `t` as the declared range `r` holds it (LN-1403).
     fn ranged(&self, t: Type, r: &Option<RangeSpec>) -> Type {
-        if self.wide_range(r) {
-            widened(t)
-        } else {
-            t
+        match self.wide_range(r) {
+            Some(w) => widened(t, w),
+            None => t,
         }
     }
 
     /// A store of a value of type `value` into `target` (an assignment): a
-    /// 64-bit `range ?` local that takes a 128-bit value holds 128 bits
-    /// (LN-1403), and `parse_integer()` stored into a 128-bit whole number
-    /// parses 128 bits (LN-1571).
+    /// `range ?` local that takes a wider value holds as many bits
+    /// (LN-1403, LN-1940), and `parse_integer()` stored into a whole number
+    /// beyond 64 bits parses as many bits (LN-1571).
     fn stored(&mut self, target: &Expr, want: &Type, value: &'p Expr, got: &Type) {
-        if holds_wide(got) {
+        if let Some(w) = wide_width(got) {
             let base = match &target.kind {
                 ExprKind::Name(n) => Some(n),
                 ExprKind::Index { base, .. } => Some(base),
                 _ => None,
             };
-            if let Some(span) = base
-                .and_then(|n| self.table.symbol_of(n))
-                .and_then(|id| self.calculated.get(&id))
-            {
-                self.found_wide.push(*span);
+            if let Some(id) = base.and_then(|n| self.table.symbol_of(n)) {
+                if let Some(span) = self.calculated.get(&id) {
+                    if wide_width(&self.table.symbols[id as usize].ty) < Some(w) {
+                        self.found_wide.push((*span, w));
+                    }
+                }
             }
         }
         self.parse_wide(want, value);
     }
 
-    /// A value stored straight where a 128-bit whole number is held (a
-    /// declaration's value, an assignment, a `return` from a 128-bit
-    /// function, an argument for a 128-bit parameter): `x.parse_integer()`
-    /// parses 128 bits (LN-1571), and arithmetic is done in 128 bits
-    /// (LN-1572), so `big__count_i := a__count_i * b__count_i;` of two
-    /// 64-bit numbers can't overflow at 64 bits.
+    /// A value stored straight where a whole number beyond 64 bits is
+    /// held (a declaration's value, an assignment, a `return` from such a
+    /// function, an argument for such a parameter): `x.parse_integer()`
+    /// parses as many bits (LN-1571), and arithmetic is done in as many
+    /// (LN-1572, LN-1940), so `big__count_i := a__count_i * b__count_i;`
+    /// of two 64-bit numbers can't overflow at 64 bits.
     fn parse_wide(&mut self, want: &Type, value: &'p Expr) {
-        if *want.present() != Type::Wide {
+        let Type::Wide(w) = *want.present() else {
             return;
-        }
+        };
         // Through the range check the ranges put around it.
         let mut wrappers = Vec::new();
         let mut v = value;
@@ -813,49 +841,55 @@ impl<'p> Typer<'p> {
         if let ExprKind::MethodCall { method, .. } = &v.kind {
             if Method::find(&method.norm) == Some(Method::ParseInteger) {
                 for e in wrappers.into_iter().chain(std::iter::once(v)) {
-                    self.set_ty(e, Type::Nullable(Box::new(Type::Wide)));
+                    self.set_ty(e, Type::Nullable(Box::new(Type::Wide(w))));
                 }
                 return;
             }
         }
-        if self.widen_arithmetic(v) {
+        if self.widen_arithmetic(v, w) {
             for e in wrappers {
-                self.set_ty(e, Type::Wide);
+                let t = widened(self.table.ty(e).clone(), w);
+                self.set_ty(e, t);
             }
         }
     }
 
-    /// Arithmetic whose result is stored where 128 bits are held, done in
-    /// 128 bits (LN-1572): `+`, `-`, `*`, `/`, `rem`, `mod`, negation and
-    /// a unit conversion of whole numbers, and the same operations among
-    /// their operands, all the way down (`big := (a * b) + c;` multiplies
-    /// in 128 bits too), as Ada's universal integer arithmetic is exact;
-    /// not into a call's arguments, which are typed where they stand.
-    /// Whether `e` is now one done in 128 bits.
-    fn widen_arithmetic(&mut self, e: &Expr) -> bool {
-        let whole = matches!(self.table.ty(e), Type::Whole | Type::Wide);
+    /// Arithmetic whose result is stored where `w` bits are held, done in
+    /// `w` bits (LN-1572, LN-1940): `+`, `-`, `*`, `/`, `rem`, `mod`,
+    /// negation and a unit conversion of whole numbers, and the same
+    /// operations among their operands, all the way down (`big := (a * b)
+    /// + c;` multiplies in `w` bits too), as Ada's universal integer
+    /// arithmetic is exact; not into a call's arguments, which are typed
+    /// where they stand. An operation already wider stays as wide.
+    /// Whether `e` is now one done in at least `w` bits.
+    fn widen_arithmetic(&mut self, e: &Expr, w: Width) -> bool {
+        let whole = matches!(self.table.ty(e), Type::Whole | Type::Wide(_));
+        let to = match self.table.ty(e) {
+            Type::Wide(v) => Type::Wide((*v).max(w)),
+            _ => Type::Wide(w),
+        };
         match &e.kind {
             ExprKind::Binary {
                 op: BinOp::Add | BinOp::Sub | BinOp::Mul | BinOp::Div(_) | BinOp::Rem | BinOp::Mod,
                 lhs,
                 rhs,
             } if whole => {
-                self.widen_arithmetic(lhs);
-                self.widen_arithmetic(rhs);
-                self.set_ty(e, Type::Wide);
+                self.widen_arithmetic(lhs, w);
+                self.widen_arithmetic(rhs, w);
+                self.set_ty(e, to);
                 true
             }
             ExprKind::Unary {
                 op: UnOp::Neg,
                 operand,
             } if whole => {
-                self.widen_arithmetic(operand);
-                self.set_ty(e, Type::Wide);
+                self.widen_arithmetic(operand, w);
+                self.set_ty(e, to);
                 true
             }
             ExprKind::Convert { value, .. } if whole => {
-                self.widen_arithmetic(value);
-                self.set_ty(e, Type::Wide);
+                self.widen_arithmetic(value, w);
+                self.set_ty(e, to);
                 true
             }
             _ => false,
@@ -863,15 +897,15 @@ impl<'p> Typer<'p> {
     }
 
     /// The arguments of a call of a routine of this program (`id`) that
-    /// go to a 128-bit whole-number parameter: stored straight there
-    /// (LN-1572).
+    /// go to a whole-number parameter beyond 64 bits: stored straight
+    /// there (LN-1572).
     fn wide_arguments(&mut self, id: SymbolId, args: impl IntoIterator<Item = &'p Expr>) {
         let Some(f) = self.functions.get(&id).map(|i| i.ast) else {
             return;
         };
         for (p, a) in f.params.iter().zip(args) {
-            if p.dims.is_empty() && self.wide_range(&p.range) {
-                self.parse_wide(&Type::Wide, a);
+            if let (true, Some(w)) = (p.dims.is_empty(), self.wide_range(&p.range)) {
+                self.parse_wide(&Type::Wide(w), a);
             }
         }
     }
@@ -1044,10 +1078,10 @@ impl<'p> Typer<'p> {
             let named = self
                 .name_type(&d.name.norm, dims.clone(), &d.order)
                 .map(|t| self.ranged(t, &d.range));
-            // A constant of 128 bits (LN-1403): its value beyond 64.
-            let named = match (named, d.is_const) {
-                (Some(t), true) if self.wide_value(id) => Some(widened(t)),
-                (t, _) => t,
+            // A constant beyond 64 bits (LN-1403): as wide as its value.
+            let named = match (named, d.is_const, self.wide_value(id)) {
+                (Some(t), true, Some(w)) => Some(widened(t, w)),
+                (t, _, _) => t,
             };
             if let Some(t) = &named {
                 self.table.symbols[id as usize].ty = t.clone();
@@ -1064,9 +1098,9 @@ impl<'p> Typer<'p> {
                 self.parse_wide(t, e);
             }
             if let (Some(t), Some(v), true) = (&named, &value, d.is_const) {
-                // A constant array with a 128-bit item (LN-1403).
-                if holds_wide(v) && !holds_wide(t) {
-                    self.table.symbols[id as usize].ty = widened(t.clone());
+                // A constant array with an item beyond 64 bits (LN-1403).
+                if let Some(w) = wide_width(v).filter(|w| wide_width(t) < Some(*w)) {
+                    self.table.symbols[id as usize].ty = widened(t.clone(), w);
                 }
             }
             if named.is_none() {
@@ -1235,7 +1269,7 @@ impl<'p> Typer<'p> {
         Some(id)
     }
 
-    fn value_of(&self, norm: &str) -> Option<i128> {
+    fn value_of(&self, norm: &str) -> Option<crate::semantics::Huge> {
         let id = self.lookup(norm)?;
         let s = &self.table.symbols[id as usize];
         matches!(s.kind, SymKind::Constant)
@@ -1243,14 +1277,18 @@ impl<'p> Typer<'p> {
             .flatten()
     }
 
-    fn fold(&self, e: &Expr) -> Option<i128> {
+    fn fold(&self, e: &Expr) -> Option<crate::semantics::Huge> {
         let value_of = |n: &Name| self.value_of(&n.norm);
-        crate::check::fold_constant(e, &value_of).and_then(|r| r.ok())
+        crate::check::fold_whole(e, &value_of).and_then(|r| r.ok())
     }
 
     /// A declared size: known when compiling, or not.
     fn dim(&self, e: &Expr) -> Dim {
-        match self.fold(e).and_then(|v| u64::try_from(v).ok()) {
+        match self
+            .fold(e)
+            .and_then(|v| v.to_i128())
+            .and_then(|v| u64::try_from(v).ok())
+        {
             Some(n) => Dim::Fixed(n),
             None => Dim::Dynamic,
         }
@@ -1399,15 +1437,16 @@ impl<'p> Typer<'p> {
             Init::Fill { value, .. } => self.expr(value),
             Init::List { items, .. } => {
                 let mut first = None;
-                let mut wide = false;
+                let mut wide = None;
                 for it in items {
                     let t = self.init(it);
-                    wide |= holds_wide(&t);
+                    wide = wide.max(wide_width(&t));
                     first.get_or_insert(t);
                 }
-                // A list with a 128-bit item holds 128 bits (LN-1403).
-                if wide {
-                    first = first.map(widened);
+                // A list with an item beyond 64 bits holds as many as its
+                // widest (LN-1403).
+                if let Some(w) = wide {
+                    first = first.map(|t| widened(t, w));
                 }
                 let n = items.len() as u64;
                 match first {
@@ -1431,14 +1470,22 @@ impl<'p> Typer<'p> {
             .name_type(&d.name.norm, dims.clone(), &d.order)
             .map(|t| self.ranged(t, &d.range))
             .map(|t| {
-                // 128 bits (LN-1403): a constant or a `range ?` local whose
-                // value is, or a `range ?` local a later store makes one.
-                let from_value = (d.is_const || calculated)
-                    && value.as_ref().is_some_and(|(v, _)| holds_wide(v));
-                if from_value || (calculated && self.wide_calc.contains(&d.name.span)) {
-                    widened(t)
+                // Beyond 64 bits (LN-1403, LN-1940): a constant or a `range
+                // ?` local whose value is, or a `range ?` local a later
+                // store or its calculated range makes one.
+                let from_value = if d.is_const || calculated {
+                    value.as_ref().and_then(|(v, _)| wide_width(v))
                 } else {
-                    t
+                    None
+                };
+                let later = if calculated {
+                    self.wide_calc.get(&d.name.span).copied()
+                } else {
+                    None
+                };
+                match from_value.max(later) {
+                    Some(w) => widened(t, w),
+                    None => t,
                 }
             });
         if let (Some(t), Some((_, Init::Expr(e)))) = (&named, &value) {
@@ -1463,8 +1510,8 @@ impl<'p> Typer<'p> {
         } else {
             SymKind::Variable
         };
-        if calculated && !holds_wide(&ty) {
-            // Its name's span, so a later 128-bit store finds it.
+        if calculated && wide_width(&ty) < Some(Width::MAX) {
+            // Its name's span, so a later wider store finds it.
             let id = self.table.symbols.len() as SymbolId;
             self.calculated.insert(id, d.name.span);
         }
@@ -1478,11 +1525,13 @@ impl<'p> Typer<'p> {
         self.declare(&d.name.norm, id);
     }
 
-    /// Is a module-level constant's folded value beyond 64 bits (LN-1403)?
-    fn wide_value(&self, id: SymbolId) -> bool {
-        self.table.symbols[id as usize]
-            .value
-            .is_some_and(|v| i64::try_from(v).is_err())
+    /// The width a module-level constant's folded value needs beyond 64
+    /// bits (LN-1403, LN-1940).
+    fn wide_value(&self, id: SymbolId) -> Option<Width> {
+        match whole_type(self.table.symbols[id as usize].value?) {
+            Type::Wide(w) => Some(w),
+            _ => None,
+        }
     }
 
     fn context(&mut self, name: &Name, end: &Name) -> SymbolId {
@@ -1689,9 +1738,15 @@ impl<'p> Typer<'p> {
                 }
                 t => t,
             },
-            // A literal beyond 64 bits is a 128-bit one (LN-1403); its
-            // digits may be `2^127`, which only its negation reaches.
-            ExprKind::Int(n) if n.digits.replace('_', "").parse::<i64>().is_err() => Type::Wide,
+            // A literal beyond 64 bits is as wide as its value needs
+            // (LN-1403, LN-1940); its digits may be `2^255`, which only its
+            // negation reaches (typed with it, below).
+            ExprKind::Int(n) if n.digits.replace('_', "").parse::<i64>().is_err() => {
+                match crate::semantics::huge::literal(&n.digits) {
+                    Some(v) => whole_type(v),
+                    None => Type::Wide(Width::MAX),
+                }
+            }
             ExprKind::Int(_) | ExprKind::Restarts(_) | ExprKind::First => {
                 if let ExprKind::Restarts(n) = &e.kind {
                     self.resolve_context(n);
@@ -1757,11 +1812,13 @@ impl<'p> Typer<'p> {
             ExprKind::Unary { op, operand } => {
                 let t = self.expr(operand);
                 // `-9_223_372_036_854_775_808`: the smallest 64-bit number,
-                // whose digits alone are a 128-bit one.
+                // whose digits alone are a 128-bit one; so for the smallest
+                // number of each width (LN-1940).
                 if let (UnOp::Neg, ExprKind::Int(s)) = (op, &operand.kind) {
-                    if crate::semantics::negative_literal(s).is_some() {
-                        self.set_ty(operand, Type::Whole);
-                        return Type::Whole;
+                    if let Some(v) = crate::semantics::huge::negative_literal(s) {
+                        let t = whole_type(v);
+                        self.set_ty(operand, t.clone());
+                        return t;
                     }
                 }
                 // On an array, element by element (LN-590).
@@ -1912,18 +1969,25 @@ impl<'p> Typer<'p> {
                     _ => t,
                 }
             }
-            // A 128-bit number checked against a range of 64 bits comes
-            // out narrowed (LN-1403).
+            // A wide number checked against a narrower range comes out
+            // as wide as the range (LN-1403, LN-1940).
             ExprKind::RangeCheck {
                 value, low, high, ..
-            } => match self.expr(value) {
-                t if i64::try_from(*low).is_ok() && i64::try_from(*high).is_ok() => match t {
-                    Type::Wide => Type::Whole,
-                    Type::Nullable(b) if *b == Type::Wide => Type::Nullable(Box::new(Type::Whole)),
-                    t => t,
-                },
-                t => t,
-            },
+            } => {
+                let to = match Width::of_range(*low, *high) {
+                    None => Type::Whole,
+                    Some(w) => Type::Wide(w.unwrap_or(Width::MAX)),
+                };
+                let narrow = |t: Type| match (t, &to) {
+                    (Type::Wide(v), Type::Wide(w)) if *w < v => to.clone(),
+                    (Type::Wide(_), Type::Whole) => Type::Whole,
+                    (t, _) => t,
+                };
+                match self.expr(value) {
+                    Type::Nullable(b) => Type::Nullable(Box::new(narrow(*b))),
+                    t => narrow(t),
+                }
+            }
             ExprKind::Convert { value, .. } => self.expr(value),
         }
     }
@@ -2076,7 +2140,7 @@ pub fn surely_filled(dims: &[Dim]) -> bool {
 pub fn reduction_type(r: crate::arrays::Reduction, elem: Type, dims: &[Dim]) -> Type {
     use crate::arrays::Reduction;
     match r {
-        Reduction::Sum if elem == Type::Wide => Type::Wide,
+        Reduction::Sum if matches!(elem, Type::Wide(_)) => elem,
         Reduction::Sum | Reduction::CountOf => Type::Whole,
         Reduction::AllOf | Reduction::AnyOf => Type::Flag,
         Reduction::Minimum | Reduction::Maximum if surely_filled(dims) => elem,

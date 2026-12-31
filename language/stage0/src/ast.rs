@@ -310,8 +310,8 @@ pub enum ExprKind {
     /// numbers of steps, and the message shows them as decimals.
     RangeCheck {
         value: Box<Expr>,
-        low: i128,
-        high: i128,
+        low: crate::semantics::Huge,
+        high: crate::semantics::Huge,
         dest: String,
         audit: Option<String>,
         den: u64,
@@ -1569,11 +1569,12 @@ pub struct Program {
     /// a declared command's messages, `--help`, and `--version` (LN-198).
     pub command_program: Option<crate::command::About>,
     /// The `range ?` locals (their names' spans) whose calculated range
-    /// passes 64 bits and fits 128 (LN-1753): they hold 128 bits, and the
-    /// calculations stored into them are done in 128 (LN-1572). Found by
+    /// passes what they hold (LN-1753, LN-1940), with the narrowest width
+    /// that holds it: they hold that many bits, and the calculations
+    /// stored into them are done in as many (LN-1572). Found by
     /// the ranges (`ranges::Report::widen`), then the program is checked
     /// again from the start with them (`check_parsed_in`).
-    pub wide_calculated: std::collections::HashSet<Span>,
+    pub wide_calculated: std::collections::HashMap<Span, crate::types::Width>,
 }
 
 /// An item imported from a module, with the module's path for messages.

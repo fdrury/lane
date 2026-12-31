@@ -301,10 +301,11 @@ pub fn order(a: &Value, b: &Value, span: Span) -> R<Ordering> {
         (Value::Null, _) => Ordering::Less,
         (_, Value::Null) => Ordering::Greater,
         (Value::Int(x), Value::Int(y)) => x.cmp(y),
-        // A 128-bit whole number among them (LN-1403).
-        (Value::Int(_) | Value::Wide(_), Value::Int(_) | Value::Wide(_)) => {
-            a.whole().cmp(&b.whole())
-        }
+        // A whole number beyond 64 bits among them (LN-1403, LN-1940).
+        (
+            Value::Int(_) | Value::Wide(_) | Value::Huge(_),
+            Value::Int(_) | Value::Wide(_) | Value::Huge(_),
+        ) => a.whole().cmp(&b.whole()),
         (Value::Char(x), Value::Char(y)) => x.cmp(y),
         (Value::Bool(x), Value::Bool(y)) => x.cmp(y),
         (Value::Bits { value: x, .. }, Value::Bits { value: y, .. }) => x.cmp(y),
@@ -962,6 +963,23 @@ pub fn parse_integer(t: &Value, span: Span) -> R<Option<i64>> {
 /// fit 128 bits.
 pub fn parse_wide(t: &Value, span: Span) -> R<Option<i128>> {
     parse_whole(t, true, span)
+}
+
+/// `t.parse_integer()` where a whole number of `bits` bits beyond 128 is
+/// wanted (LN-1571, LN-1940): the sign and digits at its start, if they
+/// fit; else null, as beyond 64 or 128 bits.
+pub fn parse_huge(t: &Value, bits: u32, span: Span) -> R<Option<crate::semantics::Huge>> {
+    let t = TextRef::of(t, span)?;
+    let mut text = String::new();
+    for i in 0..t.len() {
+        let b = t.at(i, span)?;
+        let sign = i == 0 && (b == b'-' || b == b'+');
+        if !sign && !b.is_ascii_digit() {
+            break;
+        }
+        text.push(char::from(b));
+    }
+    Ok(crate::semantics::Huge::parse(&text).filter(|v| v.fits(bits)))
 }
 
 /// The sign and digits at the start of `t`, if they fit 64 bits (or 128,

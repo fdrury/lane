@@ -63,7 +63,7 @@ fn kind_of(t: &Type) -> Option<Kind> {
             records::layout(r)?;
             Some(Kind::Object(Shape::Record(r.clone())))
         }
-        t if val_of(t).is_some() && elem_size(t).is_some() && *t != Type::Wide => {
+        t if val_of(t).is_some() && elem_size(t).is_some() && !matches!(t, Type::Wide(_)) => {
             Some(Kind::Scalar(t.clone()))
         }
         _ => None,

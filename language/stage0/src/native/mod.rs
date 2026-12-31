@@ -35,6 +35,7 @@ mod listing_tests;
 #[cfg(all(test, windows))]
 mod lldb_tests;
 // Parts of the encoder and writer API are only used by tests so far.
+pub mod huge_runtime;
 #[allow(dead_code)]
 pub mod object;
 pub mod pdb;

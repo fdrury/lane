@@ -420,7 +420,8 @@ pub fn kind_of(prog: &Program, ty: &Type, range: Option<(i128, i128)>) -> Option
             let (lo, hi) = range.unwrap_or((i128::from(i64::MIN), i128::from(i64::MAX)));
             Kind::Num(lo, hi)
         }
-        Type::Wide => {
+        // Up to 128 bits (LN-1403); wider ones (LN-1940) aren't held.
+        Type::Wide(w) if *w == crate::types::Width::W128 => {
             let (lo, hi) = range.unwrap_or((i128::MIN, i128::MAX));
             Kind::Num(lo, hi)
         }
@@ -465,6 +466,9 @@ pub fn unsupported_type(ty: &Type) -> Option<&'static str> {
         Type::Null => Some("`null`"),
         Type::Array(elem, _) if matches!(**elem, Type::Record(_)) => Some("an array of records"),
         Type::Array(elem, _) => unsupported_type(elem),
+        Type::Wide(w) if *w > crate::types::Width::W128 => {
+            Some("a whole number wider than 128 bits")
+        }
         _ => None,
     }
 }
@@ -3028,6 +3032,7 @@ impl<'a> Ctx<'a> {
                 }
                 Op::RangeCheck(id) => {
                     let (lo, hi, _, ref audit, _) = prog.ranges[id as usize];
+                    let (lo, hi) = (lo.clamp_i128(), hi.clamp_i128());
                     let x = self.pop_s(&mut st, pc)?;
                     if audit.is_none() {
                         let l = self.g.num(lo);
@@ -3233,7 +3238,7 @@ impl<'a> Ctx<'a> {
             return;
         }
         let (lo, hi) = match self.prog.ty(pc) {
-            Type::Wide => (i128::MIN, i128::MAX),
+            Type::Wide(_) => (i128::MIN, i128::MAX),
             _ => (i128::from(i64::MIN), i128::from(i64::MAX)),
         };
         let (vlo, vhi) = self.g.bounds(v);

@@ -26,6 +26,12 @@ pub enum Value {
     /// display); the static type of an operation, not which of the two
     /// holds its operands, says how wide its arithmetic is.
     Wide(i128),
+    /// A whole number beyond 128 bits (LN-1940), up to the widest a
+    /// program may hold (`semantics::MAX_BITS`): only a value that doesn't
+    /// fit 128 bits is held so, as only one that doesn't fit 64 bits is a
+    /// `Wide`; the static type of an operation still says how wide its
+    /// arithmetic is.
+    Huge(Rc<crate::semantics::Huge>),
     /// A float (`_f`, R59): binary64, never NaN or infinite (`floats.rs`).
     Float(f64),
     /// A float of a unit whose recipe says `float 32` (LN-620): binary32,
@@ -61,6 +67,9 @@ impl PartialEq for Value {
             (Int(a), Int(b)) => a == b,
             (Wide(a), Wide(b)) => a == b,
             (Int(a), Wide(b)) | (Wide(b), Int(a)) => i128::from(*a) == *b,
+            (Huge(_), Int(_) | Wide(_) | Huge(_)) | (Int(_) | Wide(_), Huge(_)) => {
+                self.whole() == o.whole()
+            }
             (Float(a), Float(b)) => a == b,
             (Float32(a), Float32(b)) => a == b,
             (Char(a), Char(b)) => a == b,
@@ -86,8 +95,19 @@ impl PartialEq for Value {
 }
 
 impl Value {
-    /// A whole number's value, as 128 bits (an `Int` or a `Wide`).
-    pub(crate) fn whole(&self) -> Option<i128> {
+    /// A whole number's value, as the widest (an `Int`, a `Wide` or a
+    /// `Huge`).
+    pub(crate) fn whole(&self) -> Option<crate::semantics::Huge> {
+        match self {
+            Value::Int(i) => Some((*i).into()),
+            Value::Wide(w) => Some((*w).into()),
+            Value::Huge(h) => Some(**h),
+            _ => None,
+        }
+    }
+
+    /// A whole number's value as 128 bits, if it is one that fits.
+    pub(crate) fn wide(&self) -> Option<i128> {
         match self {
             Value::Int(i) => Some(i128::from(*i)),
             Value::Wide(w) => Some(*w),
@@ -95,8 +115,19 @@ impl Value {
         }
     }
 
-    /// The value as 128 bits if it is a whole number (LN-1403), else as it
-    /// is.
+    /// A whole number in the narrowest form that holds it (LN-1940).
+    pub(crate) fn of_whole(v: crate::semantics::Huge) -> Value {
+        match v.to_i128() {
+            Some(w) => match i64::try_from(w) {
+                Ok(i) => Value::Int(i),
+                Err(_) => Value::Wide(w),
+            },
+            None => Value::Huge(Rc::new(v)),
+        }
+    }
+
+    /// The value as 128 bits if it is a 64-bit whole number (LN-1403),
+    /// else as it is.
     pub(crate) fn widened(self) -> Value {
         match self {
             Value::Int(i) => Value::Wide(i128::from(i)),
@@ -104,14 +135,26 @@ impl Value {
         }
     }
 
-    /// A whole number as 64 bits if it fits (a `Wide` stored where a
-    /// 64-bit range is checked), else as it is.
+    /// The value as the widest whole number if it is a narrower one
+    /// (LN-1940), else as it is.
+    pub(crate) fn hugened(self) -> Value {
+        match self {
+            Value::Int(_) | Value::Wide(_) => {
+                Value::Huge(Rc::new(self.whole().expect("a whole number")))
+            }
+            v => v,
+        }
+    }
+
+    /// A whole number in the narrowest form that holds it (a `Wide` stored
+    /// where a 64-bit range is checked), else as it is.
     pub(crate) fn narrowed(self) -> Value {
         match self {
             Value::Wide(w) => match i64::try_from(w) {
                 Ok(i) => Value::Int(i),
                 Err(_) => Value::Wide(w),
             },
+            Value::Huge(h) => Value::of_whole(*h),
             v => v,
         }
     }
@@ -534,7 +577,7 @@ pub(crate) fn bits_width(norm: &str) -> Option<u8> {
 impl Value {
     pub(crate) fn kind(&self) -> &'static str {
         match self {
-            Value::Int(_) | Value::Wide(_) => "number",
+            Value::Int(_) | Value::Wide(_) | Value::Huge(_) => "number",
             Value::Float(_) => "float",
             Value::Float32(_) => "binary32 float",
             Value::Char(_) => "character",
@@ -553,6 +596,7 @@ impl Value {
         match self {
             Value::Int(i) => i.to_string(),
             Value::Wide(w) => w.to_string(),
+            Value::Huge(h) => h.to_string(),
             Value::Float(x) => crate::floats::show(*x),
             Value::Float32(x) => crate::floats::show(f64::from(*x)),
             Value::Char(c) => (*c as char).to_string(),
@@ -847,8 +891,11 @@ pub(crate) fn store_into(v: &mut Value, value: Value, span: Span) -> R<()> {
         // A whole number is held as 64 or 128 bits, whichever it fits
         // (LN-1403): the static type of an operation, not the form, says
         // how wide its arithmetic is.
-        (Value::Wide(_) | Value::Int(_), w @ Value::Wide(_)) => w.narrowed(),
-        (Value::Wide(_), Value::Int(i)) => Value::Int(i),
+        (
+            Value::Wide(_) | Value::Int(_) | Value::Huge(_),
+            w @ (Value::Wide(_) | Value::Huge(_)),
+        ) => w.narrowed(),
+        (Value::Wide(_) | Value::Huge(_), Value::Int(i)) => Value::Int(i),
         (_, other) => other,
     };
     if std::mem::discriminant(v) != std::mem::discriminant(&value)

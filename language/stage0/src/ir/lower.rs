@@ -272,7 +272,12 @@ fn lower_with(program: &Program, cov: Option<probes::Cover>) -> (Ir, Option<prob
             else {
                 return None;
             };
-            let value_of = |n: &Name| c.table.sym(n).and_then(|s| s.value);
+            let value_of = |n: &Name| {
+                c.table
+                    .sym(n)
+                    .and_then(|s| s.value)
+                    .and_then(|v| v.to_i128())
+            };
             let e = f.recursion.as_ref()?;
             crate::check::fold_constant(e, &value_of)
                 .and_then(|r| r.ok())
@@ -330,7 +335,7 @@ fn lower_with(program: &Program, cov: Option<probes::Cover>) -> (Ir, Option<prob
                     .map(|f| {
                         c.table
                             .sym(&f.name)
-                            .is_some_and(|s| crate::typed::holds_wide(&s.ty))
+                            .and_then(|s| crate::typed::wide_width(&s.ty))
                     })
                     .collect();
                 c.ir.record_types.push(super::RecordType {
@@ -561,10 +566,30 @@ impl Compiler<'_> {
             Op::Binary(BinOp::Eq | BinOp::Ne | BinOp::Lt | BinOp::Le | BinOp::Gt | BinOp::Ge) => {
                 Type::Flag
             }
-            // A 64-bit operand meets a 128-bit one in 128 bits (LN-1403).
-            Op::Binary(_) if arg(1) == Type::Wide => Type::Wide,
+            // A narrower operand meets a wider one in its width (LN-1403).
+            Op::Binary(_) if matches!(arg(1), Type::Wide(_)) => match (arg(0), arg(1)) {
+                (Type::Wide(a), Type::Wide(b)) => Type::Wide(a.max(b)),
+                (_, b) => b,
+            },
             Op::Binary(_) | Op::LogicEnd(_) | Op::Negate | Op::Not => arg(0),
-            Op::Fit(_) | Op::RangeCheck(_) => arg(args.len().saturating_sub(1)),
+            Op::Fit(_) => arg(args.len().saturating_sub(1)),
+            // A 256-bit number checked against a 128-bit range comes out
+            // in 128 bits (LN-1940), as `typed` types it.
+            Op::RangeCheck(id) => {
+                use crate::types::Width;
+                let (low, high, ..) = &self.ir.ranges[*id as usize];
+                let to = Width::of_range(*low, *high).map(|w| w.unwrap_or(Width::MAX));
+                let narrow = |t: Type| match (t, to) {
+                    (Type::Wide(v), Some(w)) if w < v => Type::Wide(w),
+                    // Into 64 bits it is narrowed where it is used, as
+                    // before (`codegen`'s range check).
+                    (t, _) => t,
+                };
+                match arg(args.len().saturating_sub(1)) {
+                    Type::Nullable(b) => Type::Nullable(Box::new(narrow(*b))),
+                    t => narrow(t),
+                }
+            }
             Op::MakeList(n) => arg(0).array(vec![crate::types::Dim::Fixed(*n as u64)]),
             Op::MakeFill(n) => {
                 arg(*n as usize).array(vec![crate::types::Dim::Dynamic; *n as usize])
@@ -636,7 +661,8 @@ fn items_type(t: &Type) -> Type {
 fn value_type(v: &Value) -> Type {
     match v {
         Value::Int(_) => Type::Whole,
-        Value::Wide(_) => Type::Wide,
+        Value::Wide(_) => Type::Wide(crate::types::Width::W128),
+        Value::Huge(h) => crate::typed::whole_type(**h),
         Value::Float(_) => Type::Float,
         Value::Bool(_) => Type::Flag,
         Value::Char(_) => Type::Character,
@@ -802,7 +828,7 @@ impl Compiler<'_> {
             dims: Vec::new(),
             dim_spans: Vec::new(),
             no_value: false,
-            konst: sym.and_then(|s| s.value),
+            konst: sym.and_then(|s| s.value).and_then(|v| v.to_i128()),
             order: None,
             range: None,
         }
@@ -811,7 +837,12 @@ impl Compiler<'_> {
     /// A whole number's range as numbers: its declared bounds folded, or
     /// the range the ranges calculated for `range ?` (5.2).
     fn declared_range(&self, range: &Option<RangeSpec>, name: &Name) -> Option<(i128, i128)> {
-        let value_of = |n: &Name| self.table.sym(n).and_then(|s| s.value);
+        let value_of = |n: &Name| {
+            self.table
+                .sym(n)
+                .and_then(|s| s.value)
+                .and_then(|v| v.to_i128())
+        };
         let fold = |e: &Expr| crate::check::fold_constant(e, &value_of).and_then(|r| r.ok());
         match range {
             Some(RangeSpec::Bounds { low, high, .. }) => Some((fold(low)?, fold(high)?)),
@@ -822,7 +853,12 @@ impl Compiler<'_> {
 
     /// A declaration's slot: its sizes folded when constant (R72).
     fn decl_info(&self, d: &Decl) -> SlotInfo {
-        let value_of = |n: &Name| self.table.sym(n).and_then(|s| s.value);
+        let value_of = |n: &Name| {
+            self.table
+                .sym(n)
+                .and_then(|s| s.value)
+                .and_then(|v| v.to_i128())
+        };
         let fold = |e: &Expr| crate::check::fold_constant(e, &value_of).and_then(|r| r.ok());
         SlotInfo {
             dims: d.dims.iter().map(fold).collect(),
@@ -861,7 +897,12 @@ impl Compiler<'_> {
         self.next_local = 0;
         self.local_names.clear();
         for p in &f.params {
-            let value_of = |n: &Name| self.table.sym(n).and_then(|s| s.value);
+            let value_of = |n: &Name| {
+                self.table
+                    .sym(n)
+                    .and_then(|s| s.value)
+                    .and_then(|v| v.to_i128())
+            };
             let dims = p
                 .dims
                 .iter()
@@ -2128,12 +2169,32 @@ impl Compiler<'_> {
     fn expr(&mut self, e: &Expr) {
         self.expr_value(e);
         let mut at = e;
-        while let ExprKind::RangeCheck { value, .. } = &at.kind {
+        let mut checks = Vec::new();
+        while let ExprKind::RangeCheck {
+            value, low, high, ..
+        } = &at.kind
+        {
+            checks.push((*low, *high));
             at = value;
         }
         let t = self.table.ty(at);
         if *t != Type::Unknown {
-            let t = t.clone();
+            // A 256-bit number checked against a 128-bit range comes out
+            // in 128 bits (LN-1940), as `typed` types it; into 64 bits it
+            // is narrowed where it is used.
+            let mut t = t.clone();
+            for (low, high) in checks.into_iter().rev() {
+                use crate::types::Width;
+                if let Some(Some(w)) = Width::of_range(low, high) {
+                    t = match t {
+                        Type::Wide(v) if w < v => Type::Wide(w),
+                        Type::Nullable(b) if matches!(*b, Type::Wide(v) if w < v) => {
+                            Type::Nullable(Box::new(Type::Wide(w)))
+                        }
+                        t => t,
+                    };
+                }
+            }
             self.typed(&t);
         }
     }
@@ -2202,10 +2263,11 @@ impl Compiler<'_> {
             }
             ExprKind::Int(s) => match crate::semantics::literal(s) {
                 Some(v) => self.constant(Value::Int(v), e.span),
-                // Beyond 64 bits: a 128-bit literal (LN-1403).
-                None if crate::semantics::wide::literal(s).is_some() => {
-                    let v = crate::semantics::wide::literal(s).expect("checked");
-                    self.constant(Value::Wide(v), e.span)
+                // Beyond 64 bits: a 128-bit or 256-bit literal (LN-1403,
+                // LN-1940).
+                None if crate::semantics::huge::literal(s).is_some() => {
+                    let v = crate::semantics::huge::literal(s).expect("checked");
+                    self.constant(Value::of_whole(v), e.span)
                 }
                 None => {
                     let id = self.failure("L1009", "number too large".into(), false);
@@ -2425,10 +2487,11 @@ impl Compiler<'_> {
                         return;
                     }
                     // `-170_141_183_460_469_231_731_687_303_715_884_105_728`,
-                    // the smallest 128-bit number (LN-1403).
+                    // the smallest 128-bit number (LN-1403), and the
+                    // smallest of 256 bits (LN-1940).
                     if crate::semantics::wide::literal(s).is_none() {
-                        if let Some(v) = crate::semantics::wide::negative_literal(s) {
-                            self.constant(Value::Wide(v), e.span);
+                        if let Some(v) = crate::semantics::huge::negative_literal(s) {
+                            self.constant(Value::of_whole(v), e.span);
                             return;
                         }
                     }

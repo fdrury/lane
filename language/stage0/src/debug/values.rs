@@ -431,6 +431,7 @@ fn kind_type(v: &Value) -> String {
     match v {
         Value::Int(_) => "whole".into(),
         Value::Wide(_) => "whole128".into(),
+        Value::Huge(_) => "whole256".into(),
         Value::Float(_) => "float".into(),
         Value::Float32(_) => "binary32 float".into(),
         Value::Char(_) => "character".into(),
