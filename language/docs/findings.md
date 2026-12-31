@@ -94,6 +94,7 @@ sits in the section where it was registered, whatever its ID):
 | Prover phase 3, part 2 | 2270-2274 | 2 | 0 | 0 | 2 | 0 | 0 | 1 | 5 |
 | Native kernel build | 2240-2253 | 1 | 11 | 0 | 2 | 0 | 0 | 0 | 14 |
 | Test and fuzz hygiene build, 2026-12-30 | 2300-2308 | 1 | 0 | 0 | 7 | 1 | 0 | 0 | 9 |
+| Kernel round 3 build, 2026-12-31 | 2340-2359 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 |
 | **Total** | | **383** | **166** | **107** | **576** | **10** | **1** | **8** | **1251** |
 
 Duplicates: LN-626 is a duplicate of LN-960, LN-1319 of LN-470, LN-1581, LN-1839 and LN-1888 of LN-1693, LN-1951 of LN-1944, LN-2063 of LN-2171, and LN-2274 of LN-1580. The register's counts are
@@ -17677,3 +17678,10 @@ folder first and `disassemble` removes it after, so when the two ran
 at once one failed writing its code ("The system cannot find the path
 specified"). Both passed alone. Fixed: each call of `scratch` gets a
 folder of its own.
+
+## Kernel round 3 build, 2026-12-31
+
+Oven, round 3: tasks under a SysTick kernel on the Cortex-M4 (LN-2005),
+the device registers they own (LN-2006), budgets the kernel enforces
+(LN-508, LN-510, LN-511), and per-function budgets in a target block
+(LN-1315).
