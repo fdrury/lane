@@ -968,6 +968,58 @@ procedure scenario(samples__count_i_channel range 0 .. 1_000__count_i) {
 } end scenario;
 ";
 
+/// `lane timing` checks each window of a time table against the budgets
+/// of the jobs it may hold (LN-2252 (b), L1432): in `logging_window`,
+/// four of the logger's jobs (those arriving in the 20 ms since the
+/// window last closed, fewer than its channel and the window's own
+/// arrivals hold) and the monitor's one.
+#[test]
+fn lane_timing_checks_each_window_against_its_jobs_budgets() {
+    let timing = |bakery: &str| {
+        let l = project(
+            "window-timing",
+            bakery,
+            RECIPE,
+            PARTITIONED_SOURCE,
+            PARTITIONED_TEST,
+        );
+        let model =
+            crate::timing::report::model(l.bakery.as_ref().map(|(b, _)| &**b), None).unwrap();
+        crate::timing::report::analyse(&l, &model, false)
+    };
+    let (out, diags) = timing(PARTITIONED);
+    assert!(
+        out.contains("windows of the time table `frame` (a 20000 microseconds frame)"),
+        "{out}"
+    );
+    let rows: Vec<&str> = out.lines().filter(|l| l.contains("_window ")).collect();
+    assert_eq!(rows.len(), 2, "{out}");
+    assert!(
+        rows[0].contains("control") && rows[0].contains("1000") && rows[0].contains("fits"),
+        "{out}"
+    );
+    assert!(
+        rows[1].contains("logging") && rows[1].contains("9000") && rows[1].contains("fits"),
+        "{out}"
+    );
+    assert!(!diags.iter().any(|d| d.code == "L1432"), "{diags:?}");
+    // A logger of 3 ms: 4 jobs of 3 and the monitor's 1 are 13 ms.
+    let heavy = PARTITIONED.replace(
+        "    budget: 2__milliseconds_i,\n    partition: logging,",
+        "    budget: 3__milliseconds_i,\n    partition: logging,",
+    );
+    assert_ne!(heavy, PARTITIONED);
+    let (out, diags) = timing(&heavy);
+    assert!(out.contains("MAY OVERRUN"), "{out}");
+    let d = diags.iter().find(|d| d.code == "L1432").expect("L1432");
+    assert_eq!(d.severity, crate::diag::Severity::Warning);
+    assert!(
+        d.message.contains("the window `logging_window` of `logging` is 10000 microseconds, and the jobs it may hold have budgets of 13000 microseconds"),
+        "{}",
+        d.message
+    );
+}
+
 #[test]
 fn a_time_table_runs_each_partition_in_its_windows() {
     let l = project(

@@ -3784,6 +3784,21 @@ pub const EXPLANATIONS: &[(&str, &str, &str)] = &[
       Fix: `unit release_microseconds is reading of microseconds;` as the clock.",
     ),
     (
+        "L1432",
+        "A window of the time table may not hold the jobs it has to",
+        "Under a time table of partitions (LN-505, LN-2249) the jobs of one window share it \
+      (LN-2252). `lane timing` adds up the budgets of every job a window may have to hold: \
+      its partition's periodic jobs released in it, in the frame where they are most; its \
+      partition's event jobs that may wait for it, arriving since the partition's last window \
+      closed (at most what their channel holds plus what arrives in the window); and the \
+      interrupts and health step released in it, which belong to no partition and run above \
+      every one (LN-2251). More than the window's length is this, a warning, and an error \
+      with `--checks none` (R115), as L0873 is for a deadline: a job may then still be \
+      running when the window closes.\n\
+      Fix: give the partition a longer window, or another one, or give its tasks smaller \
+      budgets or longer periods.",
+    ),
+    (
         "L1436",
         "A function's WCET is longer than its budget in the target block",
         "A target block may hold a function to a time on its chip (LN-510, LN-1315): \

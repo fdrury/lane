@@ -671,7 +671,153 @@ fn tasks(
         "\nthe budgets use {:.2} of the processor; a job's own blocking is one `send` on a channel with several senders ({lock} {})",
         load, s.base
     );
+    if let Some(table) = &s.schedule {
+        windows(s, table, &in_bakery, diag, out, diags);
+    }
     coupling(s, b, ir, place, out);
+}
+
+/// Under a time table (LN-505, LN-2249), each window against the
+/// budgets of every job it may have to hold (LN-2252 (b), L1432): the
+/// periodic jobs of its partition released in it, in the frame where
+/// they are most (over the frames until the releases repeat, or, past
+/// 10,000 frames, as many as its length holds); the event jobs of its
+/// partition that may wait for it, arriving since its partition's last
+/// window closed, at most what their channel holds plus what arrives in
+/// the window; and interrupts and the health step, which belong to no
+/// partition and run above every one (LN-2251 (a)), released in it.
+/// The tasks' response times above are from priorities alone; an event
+/// task's wait for its window isn't in them yet (LN-2253).
+fn windows(
+    s: &System,
+    table: &crate::tasks::schedule::Schedule,
+    in_bakery: &dyn Fn(Diagnostic) -> Diagnostic,
+    diag: &dyn Fn(&'static str, Span, String, String) -> Diagnostic,
+    out: &mut String,
+    diags: &mut Vec<Diagnostic>,
+) {
+    let frame = table.major_frame.max(1);
+    // The frames until every periodic release repeats.
+    let mut frames: Option<i64> = Some(1);
+    for t in &s.tasks {
+        if let (Some(n), Some((period, _))) = (frames, t.every) {
+            let whole = n.checked_mul(frame);
+            frames = whole
+                .and_then(|w| {
+                    let g = gcd(w, period.max(1));
+                    (w / g).checked_mul(period.max(1))
+                })
+                .map(|l| l / frame)
+                .filter(|&n| n <= 10_000);
+        }
+    }
+    // Releases of a task every `period` from `offset` in [a, b).
+    let released = |period: i64, offset: i64, a: i64, b: i64| -> i64 {
+        let period = period.max(1);
+        let a = a.max(offset);
+        if b <= a {
+            return 0;
+        }
+        ceil_div(b - offset, period) - ceil_div(a - offset, period)
+    };
+    let _ = writeln!(
+        out,
+        "\nwindows of the time table `{}` (a {frame} {} frame), against the budgets of the jobs each may hold",
+        table.name, s.base
+    );
+    let mut tw = Table::new(&["window", "partition", "start", "end", "budgets", "verdict"]);
+    for (k, &(p, start, end)) in table.windows.iter().enumerate() {
+        let length = end - start;
+        // Since the partition's window before this one closed.
+        let since = table
+            .windows
+            .iter()
+            .filter(|&&(q, _, _)| q == p)
+            .map(|&(_, _, e)| if e <= start { e } else { e - frame })
+            .filter(|&e| e <= start)
+            .max()
+            .unwrap_or(end - frame);
+        let mut most: i64 = 0;
+        let periodic = |n: i64| -> i64 {
+            let base = n * frame;
+            s.tasks
+                .iter()
+                .filter(|t| t.partition == Some(p) || t.partition.is_none())
+                .filter_map(|t| {
+                    let (period, offset) = t.every?;
+                    let jobs = match frames {
+                        Some(_) => released(period, offset, base + start, base + end),
+                        None => ceil_div(length, period.max(1)),
+                    };
+                    Some(jobs.saturating_mul(t.budget))
+                })
+                .fold(0i64, |a, b| a.saturating_add(b))
+        };
+        for n in 0..frames.unwrap_or(1) {
+            most = most.max(periodic(n));
+        }
+        for t in s.tasks.iter().filter(|t| t.every.is_none()) {
+            let separation = t.separation.max(1);
+            let jobs = if t.partition == Some(p) {
+                let waiting = ceil_div(end - since, separation);
+                let held =
+                    t.on.and_then(|c| s.conns.get(c))
+                        .map_or(i64::MAX, |c| i64::try_from(c.capacity).unwrap_or(i64::MAX));
+                waiting.min(held.saturating_add(ceil_div(length, separation)))
+            } else if t.partition.is_none() {
+                ceil_div(length, separation)
+            } else {
+                0
+            };
+            most = most.saturating_add(jobs.saturating_mul(t.budget));
+        }
+        let (name, span) = table
+            .names
+            .get(k)
+            .cloned()
+            .unwrap_or_else(|| (format!("window {k}"), Span::default()));
+        let partition = table.partitions.get(p).cloned().unwrap_or_default();
+        let verdict = if most <= length {
+            "fits".to_string()
+        } else {
+            diags.push(in_bakery(diag(
+                "L1432",
+                span,
+                format!(
+                    "the window `{name}` of `{partition}` is {length} {}, and the jobs it may hold have budgets of {most} {}",
+                    s.base, s.base
+                ),
+                "the jobs of one window share it (LN-2252): its partition's periodic jobs released in it, its event jobs that may wait for it, and interrupts and the health step, which run above every partition, are counted; give the partition a longer window or another, or its tasks smaller budgets or longer periods".to_string(),
+            )));
+            "MAY OVERRUN".to_string()
+        };
+        tw.row(vec![
+            name,
+            partition,
+            start.to_string(),
+            end.to_string(),
+            most.to_string(),
+            verdict,
+        ]);
+    }
+    tw.write(out);
+    let _ = writeln!(
+        out,
+        "response times above count priorities alone; an event task's wait for its partition's window isn't in them yet (LN-2253)"
+    );
+}
+
+/// `a / b` rounded up, for `a` at least 0 and `b` above 0.
+fn ceil_div(a: i64, b: i64) -> i64 {
+    a / b + i64::from(a % b != 0)
+}
+
+fn gcd(a: i64, b: i64) -> i64 {
+    if b == 0 {
+        a.abs().max(1)
+    } else {
+        gcd(b, a % b)
+    }
 }
 
 /// Data and control coupling between tasks (section 5.3): each
