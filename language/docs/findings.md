@@ -16533,7 +16533,7 @@ far slower under load than any bound would allow. Unknown which: to
 find out, keep the session's output on a timeout and rerun under load.
 
 #### LN-2308: Two Cortex-M4 tests share one scratch folder and remove each other's files
-- Status: fixed (COMMIT3)
+- Status: fixed (4bd7340)
 - Source: test and fuzz hygiene build, 2026-12-30 (the full suite after merging 859cda5)
 - Rules: LN-1879
 
