@@ -3805,6 +3805,17 @@ pub const EXPLANATIONS: &[(&str, &str, &str)] = &[
       Fix: build with `--target windows-x86-64` or `--target linux-x86-64`.",
     ),
     (
+        "L1424",
+        "A proven library whose entry point has a precondition",
+        "A proven build (`--checks none`, R115) lowers no check of a `requires` line: each is \
+      proved at every call instead (LN-150), and the body's other checks are left out on its \
+      strength. A call from C is proved nowhere, so in a proven library an entry point's \
+      precondition would go unchecked, and so might the checks that rely on it (LN-2337).\n\
+      Fix: build the library with `--checks needed`, which checks each precondition when C \
+      calls (a failed one is a stop, STOPPED); or give C a routine with no precondition that \
+      checks the condition itself and calls this one.",
+    ),
+    (
         "L1080",
         "More publications wait for their deadlines than Oven keeps (run time)",
         "Under logical execution time (LN-503) what a job publishes is seen at its deadline, so \

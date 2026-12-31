@@ -272,8 +272,9 @@ COMMANDS
                                the object by default). `--checks` is as
                                for a program: `none` builds the library
                                only if every check its entry points
-                               reach is proven; the checks of what C
-                               passes are kept in every build
+                               reach is proven (and none has a
+                               `requires`, L1424); the checks of what
+                               C passes are kept in every build
       A native program contains no code that can never run (R100): no
       check that can't fail (an index by a choice, `x[first]` on a
       declared array), no stop after an `on` that covers every case.

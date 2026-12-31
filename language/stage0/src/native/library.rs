@@ -281,6 +281,36 @@ pub fn build_checked(path: &Path, target: Option<&str>, checks: Checks) -> Outco
             .with_help("list the routines C may call in the `.liner`, each signature as the body writes it"),
         );
     }
+    // A proven build lowers no precondition check, as each is proved at
+    // every call (LN-150); a call from C is proved nowhere, so an entry
+    // point's `requires` would go unchecked (LN-2337).
+    if checks.proven() {
+        for item in &loaded.program.items {
+            let Item::Function(f) = item else {
+                continue;
+            };
+            let exported = exports
+                .iter()
+                .any(|e| ir.funcs[e.func].name.eq_ignore_ascii_case(&f.name.norm));
+            if exported && !f.requires.is_empty() {
+                let d = Diagnostic::error(
+                    "L1424",
+                    f.name.span,
+                    format!(
+                        "`{}` has a precondition (`requires`), which a proven build proves at each call instead of checking, and a call from C is proved nowhere",
+                        f.name.text
+                    ),
+                )
+                .with_help("build the library with `--checks needed`, which checks each precondition when C calls; or give C a routine with no precondition that checks the condition and calls this one");
+                messages.push_str(&loaded.sources.render(&d));
+                return Outcome {
+                    built: None,
+                    messages,
+                    exit: exit::COMPILE,
+                };
+            }
+        }
+    }
     let prefix = path.file_stem().map_or("lane".to_string(), |s| {
         s.to_string_lossy().to_ascii_lowercase()
     });
