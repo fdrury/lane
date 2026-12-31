@@ -15,22 +15,23 @@
 //!    `p__init` that fails as `P__NOT_INITIALISED`, during another call
 //!    (a signal handler, a second thread) as `P__BUSY`, after a stop as
 //!    `P__HALTED`; none of them runs any Lane code;
-//! 3. checks every argument against its type and declared range (a flag
-//!    is 0 or 1, a character 0 to 127, a member of a choice one of its
-//!    positions, a float finite, a whole number in its range, a pointer
-//!    not null, a length not negative), each element of an array and each
-//!    field of a record too: the first that fails returns
-//!    `P__BAD_ARGUMENT`, with its position (1 for the first parameter) in
-//!    `p__detail()`, and nothing has run;
-//! 4. moves to Lane's own stack, a static block sized from the call graph
-//!    as an executable's (on Windows the thread's stack bounds in its TEB
-//!    are moved with it, as a fibre library does), copies each record
-//!    argument into it field by field over zeroes (Lane compares records
-//!    by their bytes, so C's padding never reaches Lane), a nullable
-//!    argument too, with its presence byte (all zeroes for null), and
-//!    calls the routine as Lane code calls it (`stmts.rs`: one word per
-//!    scalar, a record's address, an array's address and lengths, the
-//!    result's address last);
+//! 3. copies each record argument into its frame on Lane's own stack (a
+//!    static block sized from the call graph as an executable's) field by
+//!    field over zeroes (Lane compares records by their bytes, so C's
+//!    padding never reaches Lane), a nullable argument too, with its
+//!    presence byte (all zeroes for null), and checks every argument
+//!    against its type and declared range (a flag is 0 or 1, a character
+//!    0 to 127, a member of a choice one of its positions, a float finite,
+//!    a whole number in its range, a pointer not null, a length not
+//!    negative), each element of an array and each field of a record
+//!    too, the copies where there are copies: the first that fails
+//!    returns `P__BAD_ARGUMENT`, with its C position (1 for the first
+//!    argument) in `p__detail()`, and nothing has run;
+//! 4. moves to Lane's stack (on Windows the thread's stack bounds in its
+//!    TEB are moved with it, as a fibre library does), and calls the
+//!    routine as Lane code calls it (`stmts.rs`: one word per scalar, a
+//!    record's address, an array's address and lengths, the result's
+//!    address last);
 //! 5. writes what Lane printed, and moves back; then copies the result
 //!    to C's buffer (and an array's length, or whether a nullable result
 //!    is present, to the place after it) and returns `P__OK`.
@@ -812,12 +813,12 @@ impl<'p> Cg<'p> {
                 let (p, n) = (pool[0], pool[1]);
                 let (top, done) = (self.a.new_label(), self.a.new_label());
                 self.a.load(W64, n, Mem::Base(src, off));
-                match dst {
-                    None => {
-                        self.a.cmp_ri(W64, n, cap as i32);
-                        self.a.jcc(Cond::A, bad);
-                    }
-                    Some(d) => self.a.store(W64, Mem::Base(d, off), n),
+                // Checked when copying too: the copy never runs past the
+                // text, whatever C's memory holds.
+                self.a.cmp_ri(W64, n, cap as i32);
+                self.a.jcc(Cond::A, bad);
+                if let Some(d) = dst {
+                    self.a.store(W64, Mem::Base(d, off), n);
                 }
                 self.a.lea(p, Mem::Base(src, off + 8));
                 let q = pool[2];
@@ -877,102 +878,16 @@ impl<'p> Cg<'p> {
         self.wrapper_prologue();
         let ret = self.a.new_label();
         self.acquire(lib, ret);
-        // 3. The checks, on the C stack, reading C's memory.
-        let mut bads: Vec<(Label, usize)> = Vec::new();
-        let mut c = 0usize;
-        let pool = [R8, R9, R10, R12, R13, R14, R15, Rbx];
-        for (k, p) in plan.params.iter().enumerate() {
-            let bad = self.a.new_label();
-            bads.push((bad, k + 1));
-            match p {
-                BParam::Scalar(leaf) => {
-                    self.load_c(leaf, places[c]);
-                    self.check_leaf(leaf, bad);
-                    c += 1;
-                }
-                BParam::Record(sc) => {
-                    self.a.load(W64, Rsi, places[c]);
-                    self.a.test_rr(W64, Rsi, Rsi);
-                    self.a.jcc(Cond::E, bad);
-                    self.boundary_walk(*sc, "", None, Rsi, None, 0, bad, ranges, &pool);
-                    c += 1;
-                }
-                BParam::Nullable { base, leaf, .. } => {
-                    // Null is null; otherwise the value is checked as one
-                    // that isn't nullable.
-                    let null = self.a.new_label();
-                    self.a.load(W64, Rsi, places[c]);
-                    self.a.test_rr(W64, Rsi, Rsi);
-                    self.a.jcc(Cond::E, null);
-                    match leaf {
-                        Some(l) => {
-                            self.load_c(l, Mem::Base(Rsi, 0));
-                            self.check_leaf(l, bad);
-                        }
-                        None => {
-                            self.boundary_walk(*base, "", None, Rsi, None, 0, bad, ranges, &pool)
-                        }
-                    }
-                    self.a.bind(null);
-                    c += 1;
-                }
-                BParam::Array { elem, sc, dims, .. } => {
-                    // Each length at least 0 and below 2^40, their product
-                    // (the element count) too; the pointer not null unless
-                    // the count is 0; then each element.
-                    self.a.mov_ri(W32, Rcx, 1);
-                    for d in 0..*dims {
-                        self.a.load(W64, Rax, places[c + 1 + d]);
-                        self.a.mov_ri64(R11, 1 << 40);
-                        self.a.cmp_rr(W64, Rax, R11);
-                        self.a.jcc(Cond::Ae, bad);
-                        self.a.imul_rr(W64, Rcx, Rax);
-                        self.a.jcc(Cond::O, bad);
-                        self.a.cmp_rr(W64, Rcx, R11);
-                        self.a.jcc(Cond::Ae, bad);
-                    }
-                    let (top, done) = (self.a.new_label(), self.a.new_label());
-                    self.a.load(W64, Rsi, places[c]);
-                    self.a.test_rr(W64, Rcx, Rcx);
-                    self.a.jcc(Cond::E, done);
-                    self.a.test_rr(W64, Rsi, Rsi);
-                    self.a.jcc(Cond::E, bad);
-                    if !matches!(elem, BLeaf::Whole(None) | BLeaf::Bits(_)) {
-                        self.a.mov_rr(W64, Rdx, Rcx);
-                        self.a.bind(top);
-                        self.load_sc(*sc, Mem::Base(Rsi, 0));
-                        self.check_leaf(elem, bad);
-                        self.a.alu_ri(Alu::Add, W64, Rsi, sc.size() as i32);
-                        self.a.alu_ri(Alu::Sub, W64, Rdx, 1);
-                        self.a.jcc(Cond::Ne, top);
-                    }
-                    self.a.bind(done);
-                    c += 1 + dims;
-                }
-            }
-        }
-        let result_place = (!matches!(plan.result, Result_::None)).then(|| places[c]);
-        if let Some(rp) = result_place {
-            let bad = self.a.new_label();
-            bads.push((bad, plan.params.len() + 1));
-            self.a.load(W64, Rax, rp);
-            self.a.test_rr(W64, Rax, Rax);
-            self.a.jcc(Cond::E, bad);
-        }
-        // Where a varying result's length goes, after the result.
-        let length_place = match plan.result {
-            Result_::Array { varying: true, .. } | Result_::Nullable { .. } => Some(places[c + 1]),
-            _ => None,
-        };
-        if let Some(lp) = length_place {
-            let bad = self.a.new_label();
-            bads.push((bad, plan.params.len() + 2));
-            self.a.load(W64, Rax, lp);
-            self.a.test_rr(W64, Rax, Rax);
-            self.a.jcc(Cond::E, bad);
-        }
-        // 4. Lane's stack: the outgoing words at its bottom, then the
-        // records' copies and the result.
+        // 3. Lane's frame, at the top of its stack, laid out now: each
+        // record and nullable argument is copied into it from C's memory,
+        // over zeroes, and checked there, so what is checked is what Lane
+        // reads, whatever C's memory does meanwhile.
+        let second_out = matches!(
+            plan.result,
+            Result_::Array { varying: true, .. } | Result_::Nullable { .. }
+        );
+        // The frame: the outgoing words at its bottom, then the copies and
+        // the result.
         let mut words = 0usize;
         for p in &plan.params {
             words += match p {
@@ -1008,23 +923,144 @@ impl<'p> Cg<'p> {
         let result_at = top.div_ceil(16) * 16;
         top = result_at + plan.result.bytes() as u32;
         let length_at = top.div_ceil(8) * 8;
-        if length_place.is_some() {
+        if second_out {
             top = length_at + 8;
         }
         let frame = top.div_ceil(16) * 16;
+        let lane_at =
+            |off: u32| Mem::Symbol(lib.stack, (lib.stack_bytes as u32 - frame + off) as i32);
+        if frame > out_bytes {
+            self.a.lea(Rdi, lane_at(out_bytes));
+            self.a.mov_ri(W32, Rcx, (frame - out_bytes) as i32);
+            self.a.alu_rr(Alu::Xor, W32, Rax, Rax);
+            self.a.bytes(&[0xF3, 0xAA]); // rep stosb
+        }
+        // The checks, on the C stack. A refusal's detail is the C
+        // argument's position (an array's, its pointer's).
+        let mut bads: Vec<(Label, usize)> = Vec::new();
+        let mut c = 0usize;
+        let mut obj = 0usize;
+        let pool = [R8, R9, R10, R12, R13, R14, R15, Rbx];
+        for p in plan.params.iter() {
+            let bad = self.a.new_label();
+            bads.push((bad, c + 1));
+            match p {
+                BParam::Scalar(leaf) => {
+                    self.load_c(leaf, places[c]);
+                    self.check_leaf(leaf, bad);
+                    c += 1;
+                }
+                BParam::Record(sc) => {
+                    self.a.load(W64, Rsi, places[c]);
+                    self.a.test_rr(W64, Rsi, Rsi);
+                    self.a.jcc(Cond::E, bad);
+                    self.a.lea(Rdi, lane_at(objs[obj]));
+                    self.boundary_walk(*sc, "", None, Rsi, Some(Rdi), 0, bad, ranges, &pool);
+                    self.a.lea(Rsi, lane_at(objs[obj]));
+                    self.boundary_walk(*sc, "", None, Rsi, None, 0, bad, ranges, &pool);
+                    obj += 1;
+                    c += 1;
+                }
+                BParam::Nullable { base, leaf, .. } => {
+                    // Null is null (all zeroes); otherwise the value, checked
+                    // as one that isn't nullable, and its presence byte.
+                    let null = self.a.new_label();
+                    let at = objs[obj];
+                    self.a.load(W64, Rsi, places[c]);
+                    self.a.test_rr(W64, Rsi, Rsi);
+                    self.a.jcc(Cond::E, null);
+                    match leaf {
+                        Some(l) => {
+                            // Each leaf's C width is its width in Lane's
+                            // memory (a binary32 float as its bits).
+                            self.load_c(l, Mem::Base(Rsi, 0));
+                            self.store_sc(*base, lane_at(at));
+                            self.load_sc(*base, lane_at(at));
+                            self.check_leaf(l, bad);
+                        }
+                        None => {
+                            self.a.lea(Rdi, lane_at(at));
+                            self.boundary_walk(
+                                *base,
+                                "",
+                                None,
+                                Rsi,
+                                Some(Rdi),
+                                0,
+                                bad,
+                                ranges,
+                                &pool,
+                            );
+                            self.a.lea(Rsi, lane_at(at));
+                            self.boundary_walk(*base, "", None, Rsi, None, 0, bad, ranges, &pool);
+                        }
+                    }
+                    self.a.mov_ri(W32, Rax, 1);
+                    self.a.store8(lane_at(at + base.size()), Rax);
+                    self.a.bind(null);
+                    obj += 1;
+                    c += 1;
+                }
+                BParam::Array { elem, sc, dims, .. } => {
+                    // Each length at least 0 and below 2^40, their product
+                    // (the element count) too; the pointer not null unless the
+                    // count is 0; then each element.
+                    self.a.mov_ri(W32, Rcx, 1);
+                    for d in 0..*dims {
+                        self.a.load(W64, Rax, places[c + 1 + d]);
+                        self.a.mov_ri64(R11, 1 << 40);
+                        self.a.cmp_rr(W64, Rax, R11);
+                        self.a.jcc(Cond::Ae, bad);
+                        self.a.imul_rr(W64, Rcx, Rax);
+                        self.a.jcc(Cond::O, bad);
+                        self.a.cmp_rr(W64, Rcx, R11);
+                        self.a.jcc(Cond::Ae, bad);
+                    }
+                    let (top, done) = (self.a.new_label(), self.a.new_label());
+                    self.a.load(W64, Rsi, places[c]);
+                    self.a.test_rr(W64, Rcx, Rcx);
+                    self.a.jcc(Cond::E, done);
+                    self.a.test_rr(W64, Rsi, Rsi);
+                    self.a.jcc(Cond::E, bad);
+                    if !matches!(elem, BLeaf::Whole(None) | BLeaf::Bits(_)) {
+                        self.a.mov_rr(W64, Rdx, Rcx);
+                        self.a.bind(top);
+                        self.load_sc(*sc, Mem::Base(Rsi, 0));
+                        self.check_leaf(elem, bad);
+                        self.a.alu_ri(Alu::Add, W64, Rsi, sc.size() as i32);
+                        self.a.alu_ri(Alu::Sub, W64, Rdx, 1);
+                        self.a.jcc(Cond::Ne, top);
+                    }
+                    self.a.bind(done);
+                    c += 1 + dims;
+                }
+            }
+        }
+        let result_place = (!matches!(plan.result, Result_::None)).then(|| places[c]);
+        if let Some(rp) = result_place {
+            let bad = self.a.new_label();
+            bads.push((bad, c + 1));
+            self.a.load(W64, Rax, rp);
+            self.a.test_rr(W64, Rax, Rax);
+            self.a.jcc(Cond::E, bad);
+        }
+        // Where a varying result's length goes, or whether a nullable one
+        // is present: after the result.
+        let length_place = second_out.then(|| places[c + 1]);
+        if let Some(lp) = length_place {
+            let bad = self.a.new_label();
+            bads.push((bad, c + 2));
+            self.a.load(W64, Rax, lp);
+            self.a.test_rr(W64, Rax, Rax);
+            self.a.jcc(Cond::E, bad);
+        }
+        // 4. Onto Lane's stack, where the frame is, and the outgoing words.
         self.a.store(W64, Mem::Symbol(lib.c_rsp, 0), Rsp);
         self.a.store(W64, Mem::Symbol(lib.c_rbp, 0), Rbp);
         self.teb_swap(lib, true);
         self.a
             .lea(Rsp, Mem::Symbol(lib.stack, lib.stack_bytes as i32));
         self.a.sub_rsp_imm32(frame);
-        // Zero the records' copies and the result, then the words.
-        if frame > out_bytes {
-            self.a.lea(Rdi, Mem::Base(Rsp, out_bytes as i32));
-            self.a.mov_ri(W32, Rcx, (frame - out_bytes) as i32);
-            self.a.alu_rr(Alu::Xor, W32, Rax, Rax);
-            self.a.bytes(&[0xF3, 0xAA]); // rep stosb
-        }
         let (mut c, mut w, mut obj) = (0usize, 0i32, 0usize);
         for p in &plan.params {
             match p {
@@ -1042,49 +1078,9 @@ impl<'p> Cg<'p> {
                     c += 1;
                     w += 1;
                 }
-                BParam::Record(sc) => {
-                    self.a.load(W64, Rsi, places[c]);
-                    self.a.lea(Rdi, Mem::Base(Rsp, objs[obj] as i32));
-                    self.boundary_walk(*sc, "", None, Rsi, Some(Rdi), 0, ret, ranges, &pool);
+                BParam::Record(_) | BParam::Nullable { .. } => {
+                    // Copied and checked already.
                     self.a.lea(Rax, Mem::Base(Rsp, objs[obj] as i32));
-                    self.a.store(W64, Mem::Base(Rsp, 8 * w), Rax);
-                    obj += 1;
-                    c += 1;
-                    w += 1;
-                }
-                BParam::Nullable { base, leaf, .. } => {
-                    // Over zeroes (null): the value and its presence byte.
-                    let at = objs[obj] as i32;
-                    let null = self.a.new_label();
-                    self.a.load(W64, Rsi, places[c]);
-                    self.a.test_rr(W64, Rsi, Rsi);
-                    self.a.jcc(Cond::E, null);
-                    match leaf {
-                        Some(l) => {
-                            // Each leaf's C width is its width in Lane's
-                            // memory (a binary32 float as its bits).
-                            self.load_c(l, Mem::Base(Rsi, 0));
-                            self.store_sc(*base, Mem::Base(Rsp, at));
-                        }
-                        None => {
-                            self.a.lea(Rdi, Mem::Base(Rsp, at));
-                            self.boundary_walk(
-                                *base,
-                                "",
-                                None,
-                                Rsi,
-                                Some(Rdi),
-                                0,
-                                ret,
-                                ranges,
-                                &pool,
-                            );
-                        }
-                    }
-                    self.a.mov_ri(W32, Rax, 1);
-                    self.a.store8(Mem::Base(Rsp, at + base.size() as i32), Rax);
-                    self.a.bind(null);
-                    self.a.lea(Rax, Mem::Base(Rsp, at));
                     self.a.store(W64, Mem::Base(Rsp, 8 * w), Rax);
                     obj += 1;
                     c += 1;
@@ -1604,7 +1600,7 @@ impl<'p> Cg<'p> {
             ));
         }
         h.push_str(&format!(
-            "\n/* Set up the static data: before any other call, and after a stop.\n   Returns {up}__OK, {up}__BUSY, or {up}__STOPPED if the set-up stops. */\n{prefix}__status {prefix}__init(void);\n\n/* The detail of the last status: after {up}__BAD_ARGUMENT the argument's\n   position (1 for the first), after {up}__STOPPED the stop's code (1040\n   for L1040), and after {up}__HALTED still the code of the stop that halted\n   it; otherwise 0. */\nint64_t {prefix}__detail(void);\n\n"
+            "\n/* Set up the static data: before any other call, and after a stop.\n   Returns {up}__OK, {up}__BUSY, or {up}__STOPPED if the set-up stops. */\n{prefix}__status {prefix}__init(void);\n\n/* The detail of the last status: after {up}__BAD_ARGUMENT the C argument's\n   position (1 for the first; an array's pointer for the array), after {up}__STOPPED the stop's code (1040\n   for L1040), and after {up}__HALTED still the code of the stop that halted\n   it; otherwise 0. */\nint64_t {prefix}__detail(void);\n\n"
         ));
         // The choices and records the entry points use.
         let mut used_choices: Vec<u16> = Vec::new();
