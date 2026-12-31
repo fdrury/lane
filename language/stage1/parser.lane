@@ -1279,6 +1279,7 @@ procedure parsed__syntax_status(source__byte[], tokens__token[],
         variable call__routine := EXPRESSION__ROUTINE;
         variable call_mode__count_i range 0 .. 2__count_i := 0;
         variable call_token__count_i range -1__count_i .. TOKEN_ROOM__COUNT_I := -1__count_i;
+        variable call_place__count_i range -1__count_i .. TOKEN_ROOM__COUNT_I := -1__count_i;
         variable silent__flag := false;
         start context_routine on FRAME__FRAME.routine__routine {
             PROGRAM__ROUTINE {
@@ -1365,15 +1366,14 @@ procedure parsed__syntax_status(source__byte[], tokens__token[],
                     emit__node_kind := PATH__NODE_KIND;
                     word_token__count_i := pos__count_i;
                     place_token__count_i := pos__count_i;
-                    start context_use_more if (K1__TOKEN_KIND == COLON__TOKEN_KIND) and (K2__TOKEN_KIND == COLON__TOKEN_KIND) {
-                        start context_use_split if token_at__token(tokens__token, pos__count_i + 2__count_i).start__cursor.at__count_i
-                                != token_at__token(tokens__token, pos__count_i + 1__count_i).end__cursor.at__count_i {
-                            error__count_i := L0300__COUNT_I;
-                            error_at__count_i := pos__count_i + 1__count_i;
-                            leave context_routine;
-                        } end context_use_split;
-                        pos__count_i := pos__count_i + 3__count_i;
+                    start context_use_more if K1__TOKEN_KIND == PATH_SEPARATOR__TOKEN_KIND {
+                        pos__count_i := pos__count_i + 2__count_i;
                         leave context_use_more;
+                    } else if (K1__TOKEN_KIND == COLON__TOKEN_KIND) and (K2__TOKEN_KIND == COLON__TOKEN_KIND) {
+                        // `: :`, a space inside (the lexer reads `::` as one).
+                        error__count_i := L0300__COUNT_I;
+                        error_at__count_i := pos__count_i + 1__count_i;
+                        leave context_routine;
                     } else if (K1__TOKEN_KIND == DOT__TOKEN_KIND) and (K2__TOKEN_KIND == NAME__TOKEN_KIND) {
                         error__count_i := L0300__COUNT_I;
                         error_at__count_i := pos__count_i + 1__count_i;
@@ -3349,6 +3349,22 @@ procedure parsed__syntax_status(source__byte[], tokens__token[],
             PRIMARY__ROUTINE {
                 // primary_base, then its steps: `[i]`, `[x: i]`, `.f`, `.m(...)`.
                 start context_primary if STEP__COUNT_I == 0 {
+                    // `parsing::f(x)`: a name qualified by its module
+                    // (LN-006). Stage 0 keeps the item's name; a call or an
+                    // element starts where the path does. One `name ::` a pass.
+                    start context_primary_path if (K0__TOKEN_KIND == NAME__TOKEN_KIND) and (K1__TOKEN_KIND == PATH_SEPARATOR__TOKEN_KIND) {
+                        start context_primary_item if K2__TOKEN_KIND != NAME__TOKEN_KIND {
+                            error__count_i := L0201__COUNT_I;
+                            error_at__count_i := pos__count_i + 2__count_i;
+                            leave context_routine;
+                        } end context_primary_item;
+                        start context_primary_start if work__frame.resume__count_i < 0 {
+                            work__frame.resume__count_i := pos__count_i;
+                            leave context_primary_start;
+                        } end context_primary_start;
+                        pos__count_i := pos__count_i + 2__count_i;
+                        leave context_routine;
+                    } end context_primary_path;
                     work__frame.step__count_i := 1__count_i;
                     work__frame.peak_nest__count_i := peak_nest__count_i;
                     work__frame.peak_tree__count_i := peak_tree__count_i;
@@ -3445,6 +3461,7 @@ procedure parsed__syntax_status(source__byte[], tokens__token[],
                             calling__flag := true;
                             call__routine := BRACKETS__ROUTINE;
                             call_token__count_i := pos__count_i - 1__count_i;
+                            call_place__count_i := work__frame.resume__count_i;
                             leave context_primary_name;
                         } else {
                             emit__node_kind := NAME__NODE_KIND;
@@ -3475,6 +3492,10 @@ procedure parsed__syntax_status(source__byte[], tokens__token[],
                     children__count_i := HELD__COUNT_I;
                     word_token__count_i := work__frame.token__count_i;
                     place_token__count_i := work__frame.token__count_i;
+                    start context_primary_qualified if work__frame.resume__count_i >= 0 {
+                        place_token__count_i := work__frame.resume__count_i;
+                        leave context_primary_qualified;
+                    } end context_primary_qualified;
                     work__frame.step__count_i := 1__count_i;
                     leave context_primary;
                 } else if STEP__COUNT_I == 4__count_i {
@@ -3943,6 +3964,11 @@ procedure parsed__syntax_status(source__byte[], tokens__token[],
                         children__count_i := work__frame.count__count_i;
                         word_token__count_i := work__frame.other__count_i;
                         place_token__count_i := work__frame.other__count_i;
+                        // `parsing::table[i]` starts where its module path does.
+                        start context_brackets_qualified if work__frame.back__count_i >= 0 {
+                            place_token__count_i := work__frame.back__count_i;
+                            leave context_brackets_qualified;
+                        } end context_brackets_qualified;
                         leave context_brackets_index;
                     } else {
                         emit__node_kind := ELEMENT__NODE_KIND;
@@ -4549,6 +4575,7 @@ procedure parsed__syntax_status(source__byte[], tokens__token[],
             called__frame.mark__count_i := depth__count_i;
             called__frame.part__count_i := depth__count_i;
             called__frame.other__count_i := call_token__count_i;
+            called__frame.back__count_i := call_place__count_i;
             start context_call_mode if call__routine == EXPRESSION__ROUTINE {
                 called__frame.keep_no_record__flag := no_record__flag;
                 start context_call_record if call_mode__count_i == HEADER_MODE__COUNT_I {

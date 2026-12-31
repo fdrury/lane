@@ -57,6 +57,10 @@ mod diag {
             }
         }
 
+        pub fn warning(code: &'static str, span: Span, message: impl Into<String>) -> Self {
+            Diagnostic::error(code, span, message)
+        }
+
         pub fn with_help(mut self, help: impl Into<String>) -> Self {
             self.help = Some(help.into());
             self
@@ -107,6 +111,7 @@ fn symbol(tok: &Tok) -> Option<&'static str> {
     Some(match tok {
         Tok::Assign => ":=",
         Tok::Colon => ":",
+        Tok::PathSep => "::",
         Tok::EqEq => "==",
         Tok::NotEq => "!=",
         Tok::Lt => "<",

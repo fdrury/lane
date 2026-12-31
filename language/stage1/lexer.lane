@@ -820,6 +820,8 @@ function symbol__scan(source__byte[], state__lexer_state, new_line__flag) {
     constant NEXT_EQUALS__FLAG := NEXT__COUNT_I == character_code("=");
     constant NEXT_PERCENT__FLAG := NEXT__COUNT_I == character_code("%");
     return plain__scan(state__lexer_state, ASSIGN__TOKEN_KIND, TWO__CURSOR) if COLON__FLAG and NEXT_EQUALS__FLAG;
+    // A module path's `::` (R26, LN-006); with a space inside, two colons.
+    return plain__scan(state__lexer_state, PATH_SEPARATOR__TOKEN_KIND, TWO__CURSOR) if COLON__FLAG and (NEXT__COUNT_I == character_code(":"));
     return plain__scan(state__lexer_state, COLON__TOKEN_KIND, ONE__CURSOR) if COLON__FLAG;
     return plain__scan(state__lexer_state, EQUAL__TOKEN_KIND, TWO__CURSOR) if EQUALS__FLAG and NEXT_EQUALS__FLAG;
     // A lone `=` is L0104, and lexed as `:=`.
