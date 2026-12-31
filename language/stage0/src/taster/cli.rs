@@ -8,7 +8,7 @@ use crate::diag::Severity;
 use crate::project;
 
 const USAGE: &str = "usage:
-  lane taste <file.lane> --main <procedure> [--native] [--report text|json|none] [--output <file>]
+  lane taste <file.lane> --main <procedure> [--native [--object]] [--report text|json|none] [--output <file>]
              [--save <file.taste>] [--load <file.taste>]... [--gaps] [--checks]
   lane taste <file.lane> --load <file.taste>... [options]     (report only, no run)
   lane taste merge <a.taste> <b.taste>... [--save <file.taste>] [options]
@@ -36,6 +36,8 @@ struct Options {
     checks: bool,
     /// Run the native executable instead of the VM (LN-2390).
     native: bool,
+    /// With `--native`: object-code branch coverage too (LN-2392).
+    object: bool,
     /// Files named without an option (the program, or for `merge` the
     /// `.taste` files).
     files: Vec<String>,
@@ -52,6 +54,7 @@ fn parse(args: &[String]) -> Option<Options> {
         gaps: false,
         checks: false,
         native: false,
+        object: false,
         files: Vec::new(),
         args: Vec::new(),
     };
@@ -87,6 +90,11 @@ fn parse(args: &[String]) -> Option<Options> {
             }
             "--native" => {
                 o.native = true;
+                k += 1;
+                continue;
+            }
+            "--object" => {
+                o.object = true;
                 k += 1;
                 continue;
             }
@@ -146,6 +154,12 @@ pub fn command(args: &[String]) -> ExitCode {
             _ => return usage(),
         }
     };
+    if o.object && !o.native {
+        eprintln!(
+            "`lane taste --object` measures the native executable's branches: it needs `--native`"
+        );
+        return ExitCode::from(crate::diag::exit::USAGE);
+    }
     if o.native && o.start.is_none() {
         eprintln!("`lane taste --native` runs the program natively: it needs `--main <procedure>`");
         return ExitCode::from(crate::diag::exit::USAGE);
@@ -201,13 +215,16 @@ pub fn command(args: &[String]) -> ExitCode {
         }
     }
     let mut code = ExitCode::SUCCESS;
+    // `--object`: the native run's object-code section (LN-2392).
+    let mut object: Option<String> = None;
     // `--main check` names the bakery's start `check` (LN-1107).
     let entry = o.start.as_deref().and_then(|e| loaded.entry(Some(e)));
     if let (true, Some(entry)) = (o.native, &entry) {
         // The native executable, its probes compiled in (LN-2390): its
         // output, errors and exit status are `lane run`'s.
-        match super::native::run(&loaded, &ir, &model, entry, &program) {
+        match super::native::run(&loaded, &ir, &model, entry, &program, o.object) {
             Ok(run) => {
+                object = run.object;
                 hits.merge(&run.hits);
                 code = ExitCode::from(run.status);
                 if !run.stopped {
@@ -267,7 +284,7 @@ pub fn command(args: &[String]) -> ExitCode {
             return ExitCode::from(crate::diag::exit::CANT_CREATE);
         }
     }
-    if let Err(e) = report(&o, &program, &model, &hits, &files) {
+    if let Err(e) = report(&o, &program, &model, &hits, &files, object.as_deref()) {
         eprintln!("{e}");
         return ExitCode::from(crate::diag::exit::NO_INPUT);
     }
@@ -285,11 +302,12 @@ fn report(
     model: &Model,
     hits: &Hits,
     files: &[Source],
+    object: Option<&str>,
 ) -> Result<(), String> {
     let analysis = Analysis::new(model, hits, files);
     let text = match o.format {
         Format::None => return Ok(()),
-        Format::Text => analysis.text(program, o.gaps, o.checks),
+        Format::Text => analysis.text(program, o.gaps, o.checks) + object.unwrap_or(""),
         Format::Json => analysis.json(program),
     };
     match &o.output {

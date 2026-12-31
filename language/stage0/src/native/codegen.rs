@@ -54,7 +54,7 @@ mod views;
 mod wide;
 
 use coll::{Source, CAPACITY, COUNT};
-pub use cover::CoverSpec;
+pub use cover::{CoverSpec, ObjectBranch};
 
 use super::format_runtime::FormatRuntime;
 use super::io_runtime::IoRuntime;
@@ -1337,7 +1337,6 @@ fn build_ir_with<'p>(
         cg.regex.name_labels(&mut cg.a);
         cg.regex.emit(&mut cg.a, &mut cg.img);
     }
-    cg.cover_emit_dump();
     let lane_stack = init_stack.max(entry_stack) + 0x30;
     let stack = (lane_stack + STACK_BYTES + OS_STACK_BYTES).div_ceil(0x1_0000) * 0x1_0000;
     cg.section = cg.tracer.section("entry point".into());
@@ -1352,6 +1351,7 @@ fn build_ir_with<'p>(
     );
     cg.a.name_label(start, "start");
     cg.img.set_stack(stack, stack);
+    cg.cover_emit_dump();
     // Each routine's code is one stretch (`ensure_fn`): no two overlap.
     debug_assert!(
         {
@@ -1361,9 +1361,9 @@ fn build_ir_with<'p>(
         },
         "a routine's code is in the middle of another's"
     );
-    let cover = cg.cover_layout();
     let functions = cg.funcs.iter().filter(|f| f.status == Status::Done).count()
         + cg.kernel.as_ref().map_or(0, |k| k.partner_functions());
+    let branches = cg.a.take_branches();
     let code = std::mem::take(&mut cg.a).finish().map_err(|e| {
         Diagnostic::error(
             "L0701",
@@ -1372,6 +1372,7 @@ fn build_ir_with<'p>(
         )
     })?;
     let entry_offset = code.label_offset(start);
+    let cover = cg.cover_layout(&code, branches);
     let mut trace = std::mem::take(&mut cg.tracer.trace);
     trace.stubs = cg
         .stub_labels

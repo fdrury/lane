@@ -82,6 +82,25 @@ const HEADER: u32 = 40;
 pub struct CoverSpec<'m> {
     pub model: &'m Model,
     pub counts_path: String,
+    /// Count each conditional jump of the executable too (`--object`,
+    /// LN-2392).
+    pub object: bool,
+}
+
+/// The most conditional jumps `--object` counts (1 MiB of counters).
+const MAX_BRANCHES: u32 = 1 << 16;
+
+/// One conditional jump of the executable (`--object`, LN-2392).
+#[derive(Clone, Debug)]
+pub struct ObjectBranch {
+    /// The source position its code traces to (line 0: none).
+    pub span: Span,
+    /// The listing's catalogue entry of the inserted code it belongs to
+    /// (`CHK-INDEX`, `RUNTIME`, ...), or `None` for a source operation's
+    /// template.
+    pub inserted: Option<String>,
+    /// The routine it is in, as the listing names it.
+    pub routine: String,
 }
 
 /// Where each counter is in the counts block, to read it back.
@@ -101,6 +120,10 @@ pub struct Layout {
     /// instruction after one that always stops, never run): their
     /// instructions in the IR.
     pub unplaced: Vec<u32>,
+    /// With `--object`: where the branch counters start, and each
+    /// conditional jump counted, in order.
+    branch_base: u32,
+    pub branches: Vec<ObjectBranch>,
 }
 
 /// What a native run counted.
@@ -109,6 +132,9 @@ pub struct NativeRun {
     /// The run stopped at a failed run-time check: its error code, if the
     /// record is known.
     pub stopped: Option<Option<&'static str>>,
+    /// With `--object`: how often each conditional jump was taken, and
+    /// not taken (`Layout::branches`).
+    pub branches: Vec<[u64; 2]>,
 }
 
 impl Layout {
@@ -167,6 +193,8 @@ impl Layout {
             conds,
             records: Vec::new(),
             unplaced: Vec::new(),
+            branch_base: off as u32,
+            branches: Vec::new(),
         })
     }
 
@@ -250,7 +278,17 @@ impl Layout {
             }
         }
         let stopped = found.map(|f| f.map(|(code, _)| code));
-        Ok(NativeRun { hits, stopped })
+        let branches = (0..self.branches.len() as u32)
+            .map(|k| {
+                let at = self.branch_base + 16 * k;
+                [word(at), word(at + 8)]
+            })
+            .collect();
+        Ok(NativeRun {
+            hits,
+            stopped,
+            branches,
+        })
     }
 }
 
@@ -292,7 +330,12 @@ impl Cover {
     ) -> Result<Cover, Diagnostic> {
         let model = spec.model;
         let layout = Layout::new(model, ir)?;
-        let block = img.bss(layout.size, 16);
+        let extra = if spec.object { 16 * MAX_BRANCHES } else { 0 };
+        let block = img.bss(layout.size + extra, 16);
+        if spec.object {
+            // From the runtime routines on, every conditional jump.
+            a.count_branches(block, layout.size as i32, MAX_BRANCHES);
+        }
         let save = model.cond_total.next_multiple_of(8) as i32;
         let scratch = img.bss(save as u32 + 24, 16);
         let anchor = img.rdata(&[0; 8], 8);
@@ -557,6 +600,7 @@ impl Cg<'_> {
                 self.a.load(W64, Rcx, Mem::Symbol(scratch, save));
             }
             Op::CovDecide(d) => {
+                let was = self.a.pause_branches(true);
                 let base = c.cond_base[d as usize] as i32;
                 let n = c.layout.conds[d as usize];
                 let table = c.layout.tables[d as usize] as i32;
@@ -596,6 +640,7 @@ impl Cg<'_> {
                 self.a.load(W64, R8, s(2));
                 self.a.load(W64, Rdx, s(1));
                 self.a.load(W64, Rcx, s(0));
+                self.a.pause_branches(was);
             }
             Op::CovOn(probe, set, slot) => {
                 // Which label of the branch the value matched, compared as
@@ -610,6 +655,7 @@ impl Cg<'_> {
                     return;
                 };
                 let done = self.a.new_label();
+                let was = self.a.pause_branches(true);
                 self.a.load(W64, Rax, t.mem(0));
                 for (j, label) in self.ir.label_sets[set as usize].iter().enumerate() {
                     let next = self.a.new_label();
@@ -633,6 +679,7 @@ impl Cg<'_> {
                     self.a.bind(next);
                 }
                 self.a.bind(done);
+                self.a.pause_branches(was);
             }
             Op::CovForEach(_) => {}
             _ => unreachable!("a probe"),
@@ -641,7 +688,13 @@ impl Cg<'_> {
 
     /// The routine that writes the counts block out (`CovHook::dump`).
     pub(super) fn cover_emit_dump(&mut self) {
-        let Some(c) = &self.cover else { return };
+        // The last code: every branch counted is before it.
+        self.a.pause_branches(true);
+        let counted = self.a.branches_counted() as u32;
+        let Some(c) = &mut self.cover else { return };
+        if counted > 0 {
+            c.layout.size = c.layout.branch_base + 16 * counted;
+        }
         let (dump, block, anchor, path, size) = (c.dump, c.block, c.anchor, c.path, c.layout.size);
         self.section = self.tracer.section("runtime routines (coverage)".into());
         self.tag(What::Inserted(Ins::Runtime), Span::default());
@@ -658,9 +711,38 @@ impl Cg<'_> {
 
     /// Once the program is compiled: the layout `lane taste` reads the
     /// counts by, with each record's place and the probes no code counts.
-    pub(super) fn cover_layout(&mut self) -> Option<Layout> {
+    pub(super) fn cover_layout(
+        &mut self,
+        code: &super::super::x86::Assembled,
+        branches: Option<super::super::x86::Branches>,
+    ) -> Option<Layout> {
         let c = self.cover.take()?;
         let mut layout = c.layout;
+        if let Some(b) = branches {
+            let mut names: Vec<(usize, &str)> =
+                code.names.iter().map(|(o, n)| (*o, n.as_str())).collect();
+            names.sort_by_key(|n| n.0);
+            layout.branches = b
+                .sites
+                .iter()
+                .map(|&(tag, label)| {
+                    let at = code.label_offset(label);
+                    let t = &self.tracer.trace.tags[tag as usize];
+                    let routine = names
+                        .partition_point(|n| n.0 <= at)
+                        .checked_sub(1)
+                        .map_or("", |k| names[k].1);
+                    ObjectBranch {
+                        span: t.span,
+                        inserted: match t.what {
+                            What::Source => None,
+                            What::Inserted(item) => Some(item.id()),
+                        },
+                        routine: routine.to_string(),
+                    }
+                })
+                .collect();
+        }
         let place = |s: Symbol| match self.img.static_place(s) {
             Some(StaticPlace::Rdata(o)) => Some(i64::from(o)),
             _ => None,

@@ -26,6 +26,8 @@ pub struct Ran {
     /// Whether a run-time check stopped it (its report is already on the
     /// error stream, written by the executable).
     pub stopped: bool,
+    /// With `--object`: the object-code section of the report.
+    pub object: Option<String>,
 }
 
 /// Build `ir` (with `model`, its coverage model) to start at `entry`, run
@@ -37,6 +39,7 @@ pub fn run(
     model: &Model,
     entry: &str,
     program: &str,
+    object: bool,
 ) -> Result<Ran, ExitCode> {
     let start = crate::start::find(&loaded.program, entry).map(|f| {
         (
@@ -53,6 +56,7 @@ pub fn run(
     let spec = CoverSpec {
         model,
         counts_path: counts.display().to_string(),
+        object,
     };
     let built = match codegen::build_covered(
         ir,
@@ -91,6 +95,15 @@ pub fn run(
         .and_then(|b| layout.hits(model, &b));
     match run {
         Ok(run) => Ok(Ran {
+            object: object.then(|| {
+                let files: Vec<String> = loaded
+                    .sources
+                    .files
+                    .iter()
+                    .map(|f| f.path.clone())
+                    .collect();
+                object_report(&layout.branches, &run.branches, model, &files)
+            }),
             hits: run.hits,
             status: status.code().map_or(1, |c| c as u8),
             stopped: run.stopped.is_some(),
@@ -134,4 +147,115 @@ fn write_exe(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
         std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o755))?;
     }
     Ok(())
+}
+
+/// The object-code section of the report (`--object`, LN-2392): each
+/// conditional jump of the executable, from the listing's tags, taken and
+/// not taken, by source line and by what the code is (a source
+/// operation's template, or the inserted code's catalogue entry), and
+/// which no source decision accounts for.
+pub fn object_report(
+    branches: &[codegen::ObjectBranch],
+    counts: &[[u64; 2]],
+    model: &Model,
+    files: &[String],
+) -> String {
+    use std::collections::{BTreeMap, BTreeSet};
+    use std::fmt::Write;
+    // The lines a decision or a branch point is written on.
+    let mut decided: BTreeSet<(u16, u32)> = BTreeSet::new();
+    let spans = model
+        .decisions
+        .iter()
+        .map(|d| d.span)
+        .chain(model.branch_points.iter().map(|b| b.span));
+    for s in spans {
+        for line in s.line..=s.end_line.max(s.line) {
+            decided.insert((s.file, line));
+        }
+    }
+    // (file, line, what) or the routine for code of no line: [branches,
+    // both ways, taken only, not taken only, never reached].
+    let mut rows: BTreeMap<(u16, u32, String), [u64; 5]> = BTreeMap::new();
+    let mut totals = [[0u64; 5]; 2];
+    for (b, c) in branches.iter().zip(counts) {
+        let accounted = b.inserted.is_none() && decided.contains(&(b.span.file, b.span.line));
+        let what = match (&b.inserted, b.span.line) {
+            (None, _) if accounted => "source decision".to_string(),
+            (None, 0) => format!("source, in `{}`", b.routine),
+            (None, _) => "source, no decision".to_string(),
+            (Some(id), 0) => format!("{id} `{}`", b.routine),
+            (Some(id), _) => id.clone(),
+        };
+        let kind = match (c[0] > 0, c[1] > 0) {
+            (true, true) => 1,
+            (true, false) => 2,
+            (false, true) => 3,
+            (false, false) => 4,
+        };
+        let row = rows.entry((b.span.file, b.span.line, what)).or_default();
+        row[0] += 1;
+        row[kind] += 1;
+        let total = &mut totals[usize::from(!accounted)];
+        total[0] += 1;
+        total[kind] += 1;
+    }
+    let mut out = String::new();
+    let _ = writeln!(
+        out,
+        "\nObject code: the conditional jumps of the native executable (LN-2392)\n\
+         Each conditional jump the code generator emitted, counted taken and not\n\
+         taken, traced to its source line or runtime routine as `lane build\n\
+         --listing` traces it (catalogue entries: CHK-... checks, RUNTIME, ...). A\n\
+         jump in a source operation's template on a line with a decision is\n\
+         accounted for by it; no source decision accounts for the others.\n"
+    );
+    let _ = writeln!(
+        out,
+        "  {:<22} {:<30} {:>8} {:>6} {:>7} {:>7} {:>6}",
+        "where", "what", "branches", "both", "taken", "not", "never"
+    );
+    for ((file, line, what), r) in &rows {
+        let at = if *line == 0 {
+            "(no line)".to_string()
+        } else {
+            let path = files.get(usize::from(*file)).map_or("?", |p| p.as_str());
+            format!("{path}:{line}")
+        };
+        let mark = if r[1] == r[0] { "  " } else { "!!" };
+        let _ = writeln!(
+            out,
+            "{mark}{at:<22} {what:<30} {:>8} {:>6} {:>7} {:>7} {:>6}",
+            r[0], r[1], r[2], r[3], r[4]
+        );
+    }
+    let percent = |t: &[u64; 5]| {
+        if t[0] == 0 {
+            "-".to_string()
+        } else {
+            format!("{:.1}%", t[1] as f64 * 100.0 / t[0] as f64)
+        }
+    };
+    let all: [u64; 5] = std::array::from_fn(|k| totals[0][k] + totals[1][k]);
+    let _ = writeln!(
+        out,
+        "\nObject-code summary (\"taken\": taken only; \"not\": not taken only)"
+    );
+    for (name, t) in [
+        ("accounted for by a source decision", &totals[0]),
+        ("no source decision accounts for", &totals[1]),
+        ("all conditional jumps", &all),
+    ] {
+        let _ = writeln!(
+            out,
+            "  {name:<36} {:>6} branches, {:>6} both ways ({}), {} taken only, {} not taken only, {} never reached",
+            t[0],
+            t[1],
+            percent(t),
+            t[2],
+            t[3],
+            t[4]
+        );
+    }
+    out
 }

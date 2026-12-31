@@ -307,6 +307,24 @@ pub struct Asm {
     bound: Vec<Label>,
     /// The routines begun and not yet ended, outermost first.
     regions: Vec<Region>,
+    /// `lane taste --native --object` (LN-2392): each `jcc` counts the
+    /// two ways it goes. `None` in every other build.
+    branches: Option<Branches>,
+}
+
+/// Object-code branch counting (`Asm::count_branches`): each conditional
+/// jump emitted while it is on counts, in two words of `block` from
+/// `base`, how often it was taken and how often not.
+pub struct Branches {
+    pub block: Symbol,
+    pub base: i32,
+    /// The most branches counted; later ones are not.
+    pub capacity: u32,
+    /// Each branch counted: the tag current when it was emitted, and a
+    /// label bound at it.
+    pub sites: Vec<(u32, Label)>,
+    /// Whether counting is paused (the counting code's own jumps).
+    pub paused: bool,
 }
 
 fn fits_i8(v: i32) -> bool {
@@ -1002,11 +1020,72 @@ impl Asm {
         self.rel32_to(label);
     }
 
-    /// `jcc label` (rel32).
+    /// `jcc label` (rel32). While branches are counted
+    /// (`count_branches`), the jump counts its two ways first: `j!cond
+    /// over; pushf; add [taken], 1; popf; jmp label; over: pushf; add
+    /// [not taken], 1; popf`, which keeps every register and flag.
     pub fn jcc(&mut self, cond: Cond, label: Label) {
+        let counter = match &mut self.branches {
+            Some(b) if !b.paused && (b.sites.len() as u32) < b.capacity => {
+                let at = b.base + 16 * b.sites.len() as i32;
+                Some((b.block, at))
+            }
+            _ => None,
+        };
+        let Some((block, at)) = counter else {
+            self.start();
+            self.put(&[0x0F, 0x80 + cond as u8]);
+            self.rel32_to(label);
+            return;
+        };
+        let (site, over) = (self.new_label(), self.new_label());
+        self.bind(site);
+        let tag = self.tag;
+        if let Some(b) = &mut self.branches {
+            b.sites.push((tag, site));
+        }
         self.start();
-        self.put(&[0x0F, 0x80 + cond as u8]);
-        self.rel32_to(label);
+        self.put(&[0x0F, 0x80 + (cond as u8 ^ 1)]);
+        self.rel32_to(over);
+        self.bytes(&[0x9C]);
+        self.add_mem_imm8(Width::W64, Mem::Symbol(block, at), 1);
+        self.bytes(&[0x9D]);
+        self.jmp(label);
+        self.bind(over);
+        self.bytes(&[0x9C]);
+        self.add_mem_imm8(Width::W64, Mem::Symbol(block, at + 8), 1);
+        self.bytes(&[0x9D]);
+    }
+
+    /// Count each conditional jump emitted from now on (`jcc`), in pairs
+    /// of words at `block + base`, at most `capacity` of them.
+    pub fn count_branches(&mut self, block: Symbol, base: i32, capacity: u32) {
+        self.branches = Some(Branches {
+            block,
+            base,
+            capacity,
+            sites: Vec::new(),
+            paused: false,
+        });
+    }
+
+    /// Pause or resume counting branches (for code that is not the
+    /// program's: the counting itself). Returns whether it was paused.
+    pub fn pause_branches(&mut self, paused: bool) -> bool {
+        match &mut self.branches {
+            Some(b) => std::mem::replace(&mut b.paused, paused),
+            None => false,
+        }
+    }
+
+    /// How many branches are counted so far.
+    pub fn branches_counted(&self) -> usize {
+        self.branches.as_ref().map_or(0, |b| b.sites.len())
+    }
+
+    /// Stop counting branches, and give what was counted.
+    pub fn take_branches(&mut self) -> Option<Branches> {
+        self.branches.take()
     }
 
     /// `call label` (rel32).

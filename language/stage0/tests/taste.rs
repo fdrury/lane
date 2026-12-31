@@ -423,3 +423,50 @@ procedure main(void) {
         std::fs::read_to_string(d.join("v.taste")).unwrap()
     );
 }
+
+/// `lane taste --native --object` (LN-2392): the report gains the
+/// object-code section, and nothing else changes.
+#[test]
+fn native_object_coverage_reports_the_executables_branches() {
+    let dir = Folder::new("object");
+    let d = dir.0.as_path();
+    std::fs::write(d.join("main.lane"), PROGRAM).unwrap();
+    let vm = lane(
+        d,
+        &["taste", "main.lane", "--main", "t1", "--save", "v.taste"],
+    );
+    let object = lane(
+        d,
+        &[
+            "taste",
+            "main.lane",
+            "--main",
+            "t1",
+            "--native",
+            "--object",
+            "--save",
+            "o.taste",
+        ],
+    );
+    assert_eq!((&vm.0, vm.2), (&object.0, object.2));
+    assert!(object.1.starts_with(&vm.1), "{}", object.1);
+    assert!(
+        object
+            .1
+            .contains("Object code: the conditional jumps of the native executable"),
+        "{}",
+        object.1
+    );
+    assert!(object.1.contains("main.lane:6 "), "{}", object.1);
+    assert!(
+        object.1.contains("no source decision accounts for"),
+        "{}",
+        object.1
+    );
+    assert_eq!(
+        std::fs::read_to_string(d.join("v.taste")).unwrap(),
+        std::fs::read_to_string(d.join("o.taste")).unwrap()
+    );
+    let (_, err, code) = lane(d, &["taste", "main.lane", "--main", "t1", "--object"]);
+    assert_eq!(code, 64, "{err}");
+}

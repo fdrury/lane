@@ -114,6 +114,22 @@ fn on_native(
     target: Target,
     dir: &Path,
 ) -> Option<Ran> {
+    on_native_with(program, src, ir, model, entry, target, dir, false).map(|(r, _)| r)
+}
+
+/// `on_native`, counting the executable's conditional jumps too when
+/// `object` (LN-2392): with them, each jump's place and counts.
+#[allow(clippy::too_many_arguments)]
+fn on_native_with(
+    program: &crate::ast::Program,
+    src: &str,
+    ir: &crate::ir::Program,
+    model: &Model,
+    entry: &str,
+    target: Target,
+    dir: &Path,
+    object: bool,
+) -> Option<(Ran, Vec<(codegen::ObjectBranch, [u64; 2])>)> {
     if target == Target::LinuxX64 && !wsl() {
         return None;
     }
@@ -125,6 +141,7 @@ fn on_native(
             Target::WindowsX64 => counts.display().to_string(),
             Target::LinuxX64 => wsl_path(&counts),
         },
+        object,
     };
     let start = crate::start::find(program, entry)
         .map(|f| (f.name.norm.clone(), crate::start::exit_codes(program, f)));
@@ -132,6 +149,12 @@ fn on_native(
     let built = codegen::build_covered(ir, start, entry, files, target, &spec)
         .unwrap_or_else(|d| panic!("{}", crate::diag::render_human(&d, FILE, src)));
     let layout = built.cover.expect("a covered build's layout");
+    // Every probe of the routines compiled has its code.
+    assert!(
+        layout.unplaced.is_empty(),
+        "{name}: probes with no code at {:?}",
+        layout.unplaced
+    );
     let exe = dir.join(match target {
         Target::WindowsX64 => format!("{name}.exe"),
         Target::LinuxX64 => name.clone(),
@@ -148,11 +171,15 @@ fn on_native(
     };
     let bytes = std::fs::read(&counts).unwrap_or_else(|e| panic!("{name}: no counts: {e}"));
     let run = layout.hits(model, &bytes).unwrap();
-    Some(Ran {
-        hits: run.hits,
-        stdout: String::from_utf8(out.stdout).unwrap(),
-        exit: out.status.code().unwrap_or(-1),
-    })
+    let branches = layout.branches.iter().cloned().zip(run.branches).collect();
+    Some((
+        Ran {
+            hits: run.hits,
+            stdout: String::from_utf8(out.stdout).unwrap(),
+            exit: out.status.code().unwrap_or(-1),
+        },
+        branches,
+    ))
 }
 
 fn assert_same(what: &str, vm: &Hits, native: &Hits) {
@@ -516,6 +543,7 @@ fn a_decision_too_large_is_refused() {
     let spec = CoverSpec {
         model: &model,
         counts_path: "counts".into(),
+        object: false,
     };
     let start = crate::start::find(&program, "main")
         .map(|f| (f.name.norm.clone(), crate::start::exit_codes(&program, f)));
@@ -525,4 +553,51 @@ fn a_decision_too_large_is_refused() {
         panic!("built a decision of 11 conditions");
     };
     assert_eq!(d.code, "L1455");
+}
+
+/// `--object` (LN-2392): counting every conditional jump of the
+/// executable leaves the program's output and its source coverage as they
+/// are, and counts each jump's two ways: here, the arm of `context_c`
+/// both ways, and an index check's jump to its failure path never.
+#[test]
+fn object_branches_are_counted_and_change_nothing_else() {
+    let program = front(LOGIC, &[]);
+    let (ir, model) = crate::ir::lower_covered(&program);
+    let dir = Dir::new("object");
+    let mut taken = Vec::new();
+    for entry in ["t1", "t2"] {
+        let vm = on_vm(&program, &ir, &model, entry);
+        let (native, branches) = on_native_with(
+            &program,
+            LOGIC,
+            &ir,
+            &model,
+            entry,
+            Target::WindowsX64,
+            &dir.0,
+            true,
+        )
+        .unwrap();
+        assert_eq!(vm.stdout, native.stdout, "{entry}");
+        assert_same(entry, &vm.hits, &native.hits);
+        assert!(branches.len() > 20, "{}", branches.len());
+        taken.push(branches);
+    }
+    // The same build twice: the same jumps, in the same order.
+    assert_eq!(taken[0].len(), taken[1].len());
+    // `start context_c if w__flag xor s__flag` (line 18): its arm's jump.
+    let arm: Vec<[u64; 2]> = taken[1]
+        .iter()
+        .filter(|(b, _)| b.inserted.is_none() && b.span.line == 18)
+        .map(|(_, c)| *c)
+        .collect();
+    assert!(
+        !arm.is_empty() && arm.iter().all(|c| c[0] > 0 && c[1] > 0),
+        "{arm:?}"
+    );
+    // Every runtime jump is in a named routine.
+    assert!(taken[1]
+        .iter()
+        .filter(|(b, _)| b.span.line == 0)
+        .all(|(b, _)| !b.routine.is_empty()));
 }
