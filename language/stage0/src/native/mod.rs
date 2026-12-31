@@ -224,10 +224,30 @@ pub fn certify_output(
     program: &crate::ast::Program,
     entry: &str,
 ) -> Option<(Vec<crate::diag::Diagnostic>, String)> {
+    certify_trace(&built.listing.trace, program, &[entry])
+}
+
+/// `certify_output` for compiled code's trace, with the proof lines of
+/// every routine `entries` reach (a library's entry points, R54).
+pub fn certify_trace(
+    trace: &listing::Trace,
+    program: &crate::ast::Program,
+    entries: &[&str],
+) -> Option<(Vec<crate::diag::Diagnostic>, String)> {
     let calls = certify::stopping_calls(program);
-    let (list, refused) = certify::unproven(&built.listing.trace, &calls);
+    let (list, refused) = certify::unproven(trace, &calls);
     // LN-552: every proof line written is proved too.
-    let lines = certify::proof_lines(program, entry);
+    let mut lines: Vec<crate::diag::Diagnostic> = Vec::new();
+    for entry in entries {
+        for d in certify::proof_lines(program, entry) {
+            if !lines
+                .iter()
+                .any(|l| l.span == d.span && l.message == d.message)
+            {
+                lines.push(d);
+            }
+        }
+    }
     if list.is_empty() && refused.is_empty() && lines.is_empty() {
         return None;
     }
@@ -261,7 +281,7 @@ pub fn proven_program(program: &crate::ast::Program) -> crate::ast::Program {
 pub fn build_command(args: &[String]) -> ExitCode {
     let usage = || {
         eprintln!(
-            "usage: lane build <file.lane> [--main <procedure>] [--target <target>] [-o out] [--listing <file> [--listing-format text|json]] [--checks needed|all|none] [--debug-info[=embedded]] [--real-time] [--format human|json]\n       lane build --ir <file.ir> [--target <system>] [-o out] [--debug-info[=embedded]]\n       lane build <package.lane> --library [--target <system>] [-o <object>] [--header <file.h>]"
+            "usage: lane build <file.lane> [--main <procedure>] [--target <target>] [-o out] [--listing <file> [--listing-format text|json]] [--checks needed|all|none] [--debug-info[=embedded]] [--real-time] [--format human|json]\n       lane build --ir <file.ir> [--target <system>] [-o out] [--debug-info[=embedded]]\n       lane build <package.lane> --library [--target <system>] [-o <object>] [--header <file.h>] [--checks needed|all|none]"
         );
         ExitCode::from(crate::diag::exit::USAGE)
     };

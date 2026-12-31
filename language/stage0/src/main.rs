@@ -4,6 +4,8 @@
 //!   lane check <file.lane>... [--format human|json] [--target <target>]
 //!   lane run <file.lane> [--main <procedure>] [--target <target>] [--checks needed|all] [-- arguments...]
 //!   lane build <file.lane> [--main <procedure>] [--target <target>] [-o out]
+//!   lane build <package.lane> --library [--target <system>] [-o <object>] [--header <file.h>]
+//!   lane header <package.lane> [--target <system>] [-o <file.h>]
 //!   lane timing <file.lane> [--target <target>] [--checks needed|all|none]
 //!   lane test [<file.lane> | <folder>]...
 //!   lane fetch [<folder>]

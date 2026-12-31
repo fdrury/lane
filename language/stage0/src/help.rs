@@ -175,7 +175,7 @@ COMMANDS
 
   build <file.lane> [--main <procedure>] [--target <target>] [-o out] [--checks needed|all|none] [--debug-info[=embedded]]
   build --ir <file.ir> [--target <system>] [-o out] [--debug-info[=embedded]]
-  build <package.lane> --library [--target <system>] [-o <object>] [--header <file.h>]
+  build <package.lane> --library [--target <system>] [-o <object>] [--header <file.h>] [--checks needed|all|none]
       Checks the program, then compiles it to a program for this
       computer that starts at that procedure. Lane writes the machine
       code and the executable itself: no C compiler or linker is
@@ -269,7 +269,11 @@ COMMANDS
                                returns to C instead of ending the
                                process (design notes 13.4).
       --header <file.h>        where the library's header goes (beside
-                               the object by default)
+                               the object by default). `--checks` is as
+                               for a program: `none` builds the library
+                               only if every check its entry points
+                               reach is proven; the checks of what C
+                               passes are kept in every build
       A native program contains no code that can never run (R100): no
       check that can't fail (an index by a choice, `x[first]` on a
       declared array), no stop after an `on` that covers every case.

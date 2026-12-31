@@ -16,11 +16,12 @@ use std::process::ExitCode;
 use super::codegen::export::{self, Exported, FieldRanges};
 use super::target::Target;
 use crate::ast::{Item, RangeSpec};
+use crate::checks_option::Checks;
 use crate::diag::{exit, Diagnostic};
 
 fn usage() -> ExitCode {
     eprintln!(
-        "usage: lane build <package.lane> --library [--target <target>] [-o <object>] [--header <file.h>]\n       lane header <package.lane> [--target <target>] [-o <file.h>]"
+        "usage: lane build <package.lane> --library [--target <target>] [-o <object>] [--header <file.h>] [--checks needed|all|none]\n       lane header <package.lane> [--target <target>] [-o <file.h>]"
     );
     ExitCode::from(exit::USAGE)
 }
@@ -31,6 +32,7 @@ struct Request {
     target: Option<String>,
     output: Option<PathBuf>,
     header: Option<PathBuf>,
+    checks: Checks,
 }
 
 fn read_args(args: &[String], header_only: bool) -> Option<Request> {
@@ -40,12 +42,27 @@ fn read_args(args: &[String], header_only: bool) -> Option<Request> {
         target: None,
         output: None,
         header: None,
+        checks: Checks::Needed,
     };
     let mut k = 1;
     while k < args.len() {
         if args[k] == "--library" && !header_only {
             k += 1;
             continue;
+        }
+        // `--checks needed|all|none` (LN-1334, LN-2335), as for an
+        // executable: `none` builds only if every check is proven.
+        match crate::checks_option::read(args, k) {
+            Some(Ok(checks)) if !header_only => {
+                r.checks = checks;
+                k += 2;
+                continue;
+            }
+            Some(Err(message)) => {
+                eprintln!("{message}");
+                return None;
+            }
+            _ => {}
         }
         match (args[k].as_str(), args.get(k + 1)) {
             ("--target", Some(t)) => r.target = Some(t.clone()),
@@ -155,6 +172,13 @@ fn refused(d: Diagnostic) -> Outcome {
 /// Build the library of the package whose body is at `path` for
 /// `target` (a system, or a bakery `target` block; the host's when none).
 pub fn build(path: &Path, target: Option<&str>) -> Outcome {
+    build_checked(path, target, Checks::Needed)
+}
+
+/// `build`, keeping the run-time checks `checks` says (LN-1334): a proven
+/// build (`none`) is refused while a check remains unproven (L0853). The
+/// boundary's own checks of what C passes are kept in every build.
+pub fn build_checked(path: &Path, target: Option<&str>, checks: Checks) -> Outcome {
     let source = match std::fs::read_to_string(path) {
         Ok(s) => s,
         Err(e) => {
@@ -192,8 +216,9 @@ pub fn build(path: &Path, target: Option<&str>) -> Outcome {
     }
     let options = crate::project::Options {
         target: target.map(str::to_string),
-        proven: false,
+        proven: checks.proven(),
     };
+    checks.apply();
     let loaded = match crate::project::load_with(path, &source, &options) {
         Ok(l) => l,
         Err(e) => {
@@ -223,7 +248,16 @@ pub fn build(path: &Path, target: Option<&str>) -> Outcome {
     let target = loaded.target.system;
     let mut diags = Vec::new();
     let items = crate::project::parse_spec(&spec, 0, &crate::limits::Limits::default(), &mut diags);
-    let ir = crate::ir::lower(&loaded.program);
+    // A proven build lowers no code for proof lines, which are proved
+    // instead (LN-150), as an executable's.
+    let lowered;
+    let program = if checks.proven() {
+        lowered = super::proven_program(&loaded.program);
+        &lowered
+    } else {
+        &loaded.program
+    };
+    let ir = crate::ir::lower(program);
     let mut exports = Vec::new();
     for (norm, signature) in listed(&spec, &items) {
         let Some(&func) = ir.func_index.get(&norm) else {
@@ -251,6 +285,10 @@ pub fn build(path: &Path, target: Option<&str>) -> Outcome {
         s.to_string_lossy().to_ascii_lowercase()
     });
     let ranges = field_ranges(&loaded.program, &ir);
+    let routines: Vec<String> = exports
+        .iter()
+        .map(|e| ir.funcs[e.func].name.clone())
+        .collect();
     match export::build_library(
         &ir,
         &exports,
@@ -259,11 +297,29 @@ pub fn build(path: &Path, target: Option<&str>) -> Outcome {
         target,
         &ranges,
     ) {
-        Ok(b) => Outcome {
-            built: Some((b, target)),
-            messages,
-            exit: 0,
-        },
+        Ok(b) => {
+            // R115: a proven build refuses while a run-time check the
+            // entry points reach remains unproven (L0853).
+            if checks.proven() {
+                let entries: Vec<&str> = routines.iter().map(String::as_str).collect();
+                if let Some((diags, summary)) = super::certify_trace(&b.trace, program, &entries) {
+                    for d in &diags {
+                        messages.push_str(&loaded.sources.render(d));
+                    }
+                    messages.push_str(&format!("proven build refused: {summary}\n"));
+                    return Outcome {
+                        built: None,
+                        messages,
+                        exit: exit::COMPILE,
+                    };
+                }
+            }
+            Outcome {
+                built: Some((b, target)),
+                messages,
+                exit: 0,
+            }
+        }
         Err(d) => {
             messages.push_str(&loaded.sources.render(&d));
             Outcome {
@@ -277,7 +333,7 @@ pub fn build(path: &Path, target: Option<&str>) -> Outcome {
 
 fn run(r: Request, header_only: bool) -> ExitCode {
     let path = Path::new(&r.file);
-    let outcome = build(path, r.target.as_deref());
+    let outcome = build_checked(path, r.target.as_deref(), r.checks);
     eprint!("{}", outcome.messages);
     let Some((built, target)) = outcome.built else {
         return ExitCode::from(outcome.exit);
