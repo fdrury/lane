@@ -3780,10 +3780,10 @@ pub const EXPLANATIONS: &[(&str, &str, &str)] = &[
       or `float`, flags as `uint8_t` (0 or 1), characters as `char` (0 to 127), bit patterns \
       and bytes as `uint8_t` to `uint64_t`, members of a choice as `int32_t`, records of those \
       (and of text kept in a record) as a C struct with Lane's layout, and arrays and text of \
-      scalars as a pointer and lengths, and array results of fixed lengths as a buffer C \
-      gives. Fixed-point numbers (LN-2327), nullable values, collections, 128-bit numbers, \
-      arrays of records or texts, named text types, text results, and array results whose \
-      length is known only when running (LN-2328) don't cross yet. The message names the parameter or result.\n\
+      scalars as a pointer and lengths, nullable values as a pointer (null for null), and \
+      array and text results as a buffer C gives (and a place for the length, when it is \
+      known only when running). Fixed-point numbers (LN-2327), collections, 128-bit \
+      numbers, arrays of records or texts, and named text types (LN-2328) don't cross yet. The message names the parameter or result.\n\
       Fix: give C a routine that takes and gives values that cross, and call the rest from \
       it; or leave the routine out of the `.liner`.",
     ),

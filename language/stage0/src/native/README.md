@@ -119,8 +119,9 @@ convention's callee-saved registers (Lane's code may change any but rsp
 and rbp), stores its register arguments, and reads every argument from
 there or from the caller's stack, so the two conventions differ only in
 where each argument is (`c_places`). The result goes to a slot in the
-entry point's frame on Lane's stack, and a record or an array of fixed
-lengths is copied from there to C's buffer once the call returns. A
+entry point's frame on Lane's stack, and a record, an array or text is
+copied from there to C's buffer once the call returns (with the length
+Lane gives in rax when it is known only when running, LN-452). A
 proven build (`--checks none`) checks the library's trace as an
 executable's is checked (`certify_trace`).
 

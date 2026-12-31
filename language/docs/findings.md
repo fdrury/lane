@@ -17827,22 +17827,24 @@ so the boundary can't check it, and a routine taking or giving one is
 refused (L1421). To build: fold the bounds to steps where the IR is
 lowered, then cross as `int64_t` with "steps of 0.1" in the comment.
 
-#### LN-2328: Text results, nullable values, arrays of records and named text types don't cross yet
+#### LN-2328: Arrays of records and named text types don't cross yet
 - Status: open
 - Source: C interoperability build, 2026-12-31
 - Rules: R54
 
 The boundary takes whole numbers, floats, flags, characters, bit
 patterns, bytes, members of a choice, records of those (with text kept
-in a record), arrays and text of scalars, and array results of fixed
-lengths (C gives a buffer of the lengths the header's `#define`s state,
-`P_SPREAD__COUNT_I_RESULT_LENGTH_1`, and Lane fills it). A routine whose
-result is text or an array whose length is known only when running, or
-which takes or gives a nullable value, a collection, a 128-bit number,
-an array of records or texts, or a named text type, is refused (L1421).
-A text result is the next to build: C gives a buffer of the longest
-`return`'s capacity and gets the length back beside it. A nullable value
-would cross as its value and a presence flag.
+in a record), arrays and text of scalars, nullable values and records (a
+pointer, null for null; a nullable result is the value and a presence
+flag), and array and text results: C gives a buffer of the lengths the
+header's `#define`s state (`P_SPREAD__COUNT_I_RESULT_LENGTH_1`), or, for
+text and an array whose `return`s differ in length (LN-452), of its
+capacity (`P_LABEL__TEXT_RESULT_CAPACITY`) and a place for the length.
+A routine which takes or gives a collection, a 128-bit number, an array
+of records or texts, or a named text type is refused (L1421). An array
+of records needs a copy on Lane's stack whose size is known only when
+running (the records' padding must be zero for Lane's comparisons); a
+named text type would cross as the text struct records already use.
 
 #### LN-2329: The library runs on its own stack; a stop's return conflicts with hardware shadow stacks
 - Status: open

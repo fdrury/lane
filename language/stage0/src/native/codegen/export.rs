@@ -26,11 +26,14 @@
 //!    as an executable's (on Windows the thread's stack bounds in its TEB
 //!    are moved with it, as a fibre library does), copies each record
 //!    argument into it field by field over zeroes (Lane compares records
-//!    by their bytes, so C's padding never reaches Lane), and calls the
-//!    routine as Lane code calls it (`stmts.rs`: one word per scalar, a
-//!    record's address, an array's address and lengths);
-//! 5. writes what Lane printed, and moves back; then writes the result
-//!    through the pointer and returns `P__OK`.
+//!    by their bytes, so C's padding never reaches Lane), a nullable
+//!    argument too, with its presence byte (all zeroes for null), and
+//!    calls the routine as Lane code calls it (`stmts.rs`: one word per
+//!    scalar, a record's address, an array's address and lengths, the
+//!    result's address last);
+//! 5. writes what Lane printed, and moves back; then copies the result
+//!    to C's buffer (and an array's length, or whether a nullable result
+//!    is present, to the place after it) and returns `P__OK`.
 //!
 //! An array argument is read in place, for the call only: Lane has no
 //! pointers, so it can't keep one (LN-2324).
@@ -154,6 +157,14 @@ enum BLeaf {
 enum BParam {
     Scalar(BLeaf),
     Record(Sc),
+    /// A nullable value (`sc`, Lane's: the value, then a presence byte)
+    /// of a scalar (`leaf`) or a record (`leaf` none): C passes a pointer
+    /// to the value, or null for null (LN-2328).
+    Nullable {
+        sc: Sc,
+        base: Sc,
+        leaf: Option<BLeaf>,
+    },
     /// An array of scalars: its element, its number of dimensions, text
     /// (which takes its capacity after its length), and steps (a
     /// parameter that may be passed a view with steps of its own).
@@ -172,11 +183,23 @@ enum Result_ {
     None,
     Scalar(BLeaf, Sc),
     Record(Sc),
-    /// An array of fixed lengths: C passes a buffer of them (LN-2328).
+    /// A nullable value, as `BParam::Nullable`: C passes a place for the
+    /// value and one for whether there is one.
+    Nullable {
+        sc: Sc,
+        base: Sc,
+        leaf: Option<BLeaf>,
+    },
+    /// An array: C passes a buffer of its lengths (LN-2328). When
+    /// `varying`, its one length is known only when running (text, or an
+    /// array whose `return`s differ in length, LN-452): `dims` is the
+    /// longest, and C passes a place for the length too.
     Array {
         elem: BLeaf,
         sc: Sc,
         dims: Vec<u64>,
+        varying: bool,
+        text: bool,
     },
 }
 
@@ -184,7 +207,7 @@ impl Result_ {
     /// Bytes the result takes in Lane's frame (and in C's buffer).
     fn bytes(&self) -> u64 {
         match self {
-            Result_::Record(sc) => u64::from(sc.size()),
+            Result_::Record(sc) | Result_::Nullable { sc, .. } => u64::from(sc.size()),
             Result_::Array { sc, dims, .. } => dims
                 .iter()
                 .fold(u64::from(sc.size()), |n, d| n.saturating_mul(*d)),
@@ -327,6 +350,33 @@ impl<'p> Cg<'p> {
         Ok(())
     }
 
+    /// What a nullable value of `base` crosses as: `Some(leaf)` for a
+    /// scalar, `None` for a record; or why it can't.
+    fn nullable_crosses(
+        &self,
+        base: Sc,
+        name: &str,
+        range: Option<(i128, i128)>,
+        ranges: &FieldRanges,
+    ) -> Result<Option<BLeaf>, String> {
+        match self.agg_kind(base) {
+            Some(AggKind::Record { .. }) => {
+                self.record_crosses(base, ranges, 0)
+                    .map_err(|w| format!("record's {w}"))?;
+                Ok(None)
+            }
+            Some(_) => Err("value is text, a wide number or another nullable value".into()),
+            // The value's name is the nullable one's without its `_n`.
+            None => match self.boundary_leaf(base, name.strip_suffix("_n").unwrap_or(name), range) {
+                Some(l) => Ok(Some(l)),
+                None => Err(
+                    "value is a fixed-point number (LN-2327) or a type the boundary doesn't take"
+                        .into(),
+                ),
+            },
+        }
+    }
+
     /// Work out an export's parameters and result, or why it can't cross.
     fn plan(
         &mut self,
@@ -345,7 +395,7 @@ impl<'p> Cg<'p> {
         let strided = entry.strided.clone();
         let result_ty = entry.result.clone();
         let result_cap = entry.result_cap;
-        let help = "the boundary takes whole numbers (`_i`, with ranges), floats, flags, characters, bit patterns, bytes, members of a choice, records of those, and arrays and text of scalars; give the C side a routine that takes those, and call the rest from it";
+        let help = "the boundary takes whole numbers (`_i`, with ranges), floats, flags, characters, bit patterns, bytes, members of a choice, records of those, arrays and text of scalars, and nullable values and records; give the C side a routine that takes those, and call the rest from it";
         let mut params = Vec::new();
         for (k, ty) in tys.iter().enumerate() {
             let slot = &info.locals[k];
@@ -367,7 +417,14 @@ impl<'p> Cg<'p> {
                         }
                         BParam::Record(*s)
                     }
-                    _ => return Err(why("is a nullable value or a 128-bit number")),
+                    Some(AggKind::Nullable(base)) => {
+                        let (sc, base) = (*s, *base);
+                        match self.nullable_crosses(base, &slot.name.norm, slot.range, ranges) {
+                            Ok(leaf) => BParam::Nullable { sc, base, leaf },
+                            Err(w) => return Err(why(&format!("is a nullable value whose {w}"))),
+                        }
+                    }
+                    _ => return Err(why("is a 128-bit number or a named text type (LN-2328)")),
                 },
                 Ty::S(s) => {
                     match self.boundary_leaf(*s, &slot.name.norm, slot.range) {
@@ -415,7 +472,14 @@ impl<'p> Cg<'p> {
                     }
                     Result_::Record(*s)
                 }
-                _ => return Err(why_result("is a nullable value or a 128-bit number")),
+                Some(AggKind::Nullable(base)) => {
+                    let (sc, base) = (*s, *base);
+                    match self.nullable_crosses(base, &info.fname.norm, info.result_range, ranges) {
+                        Ok(leaf) => Result_::Nullable { sc, base, leaf },
+                        Err(w) => return Err(why_result(&format!("is a nullable value whose {w}"))),
+                    }
+                }
+                _ => return Err(why_result("is a 128-bit number or a named text type (LN-2328)")),
             },
             (Some(Ty::S(s)), true) => {
                 match self.boundary_leaf(*s, &info.fname.norm, info.result_range) {
@@ -424,9 +488,9 @@ impl<'p> Cg<'p> {
                 }
             }
             (Some(Ty::A(sc, dims)), true)
-                if result_cap.is_none()
-                    && !matches!(info.ty, Type::Text(_))
-                    && dims.iter().all(|d| matches!(d, Dim::Fixed(_))) =>
+                if result_cap.is_some()
+                    || (!matches!(info.ty, Type::Text(_))
+                        && dims.iter().all(|d| matches!(d, Dim::Fixed(_)))) =>
             {
                 let Some(elem) = self.boundary_leaf(*sc, &info.fname.norm, info.result_range)
                 else {
@@ -434,17 +498,22 @@ impl<'p> Cg<'p> {
                         "is an array whose elements can't cross (an array of records, texts or nullable values: LN-2328)",
                     ));
                 };
-                let dims = dims
-                    .iter()
-                    .map(|d| match d {
-                        Dim::Fixed(n) => *n,
-                        Dim::Dynamic => 0,
-                    })
-                    .collect();
+                let dims = match result_cap {
+                    Some(cap) => vec![cap],
+                    None => dims
+                        .iter()
+                        .map(|d| match d {
+                            Dim::Fixed(n) => *n,
+                            Dim::Dynamic => 0,
+                        })
+                        .collect(),
+                };
                 let r = Result_::Array {
                     elem,
                     sc: *sc,
                     dims,
+                    varying: result_cap.is_some(),
+                    text: matches!(info.ty, Type::Text(_)),
                 };
                 if r.bytes() > MAX_RESULT_BYTES {
                     return Err(why_result(&format!(
@@ -456,7 +525,7 @@ impl<'p> Cg<'p> {
             }
             (Some(_), true) => {
                 return Err(why_result(
-                    "is text, an array whose length is known only when running, or a collection: those cross later (LN-2328)",
+                    "is text whose capacity isn't known when compiling, or a collection: those cross later (LN-2328)",
                 ))
             }
         };
@@ -478,7 +547,7 @@ impl<'p> Cg<'p> {
                 BParam::Scalar(BLeaf::Float | BLeaf::Float32) => {
                     out.push(CArg { class: CClass::Sse })
                 }
-                BParam::Scalar(_) | BParam::Record(_) => out.push(int),
+                BParam::Scalar(_) | BParam::Record(_) | BParam::Nullable { .. } => out.push(int),
                 BParam::Array { dims, .. } => {
                     out.push(int);
                     for _ in 0..*dims {
@@ -488,6 +557,9 @@ impl<'p> Cg<'p> {
             }
         }
         if !matches!(plan.result, Result_::None) {
+            out.push(int);
+        }
+        if let Result_::Array { varying: true, .. } | Result_::Nullable { .. } = plan.result {
             out.push(int);
         }
         out
@@ -660,6 +732,16 @@ impl<'p> Cg<'p> {
         }
     }
 
+    /// Store rax as a scalar of type `sc` at `mem`, in its width.
+    fn store_sc(&mut self, sc: Sc, mem: Mem) {
+        match sc.size() {
+            1 => self.a.store8(mem, Rax),
+            2 => self.a.store16(mem, Rax),
+            4 => self.a.store(W32, mem, Rax),
+            _ => self.a.store(W64, mem, Rax),
+        }
+    }
+
     /// Walk the value of type `sc` at `[src + off]`: check each scalar in
     /// it (`dst` none), jumping to `bad`; or copy each scalar to `[dst +
     /// off]` (over zeroes), a text's characters in use only. `pool` holds
@@ -815,6 +897,25 @@ impl<'p> Cg<'p> {
                     self.boundary_walk(*sc, "", None, Rsi, None, 0, bad, ranges, &pool);
                     c += 1;
                 }
+                BParam::Nullable { base, leaf, .. } => {
+                    // Null is null; otherwise the value is checked as one
+                    // that isn't nullable.
+                    let null = self.a.new_label();
+                    self.a.load(W64, Rsi, places[c]);
+                    self.a.test_rr(W64, Rsi, Rsi);
+                    self.a.jcc(Cond::E, null);
+                    match leaf {
+                        Some(l) => {
+                            self.load_c(l, Mem::Base(Rsi, 0));
+                            self.check_leaf(l, bad);
+                        }
+                        None => {
+                            self.boundary_walk(*base, "", None, Rsi, None, 0, bad, ranges, &pool)
+                        }
+                    }
+                    self.a.bind(null);
+                    c += 1;
+                }
                 BParam::Array { elem, sc, dims, .. } => {
                     // Each length at least 0 and below 2^40, their product
                     // (the element count) too; the pointer not null unless
@@ -858,18 +959,33 @@ impl<'p> Cg<'p> {
             self.a.test_rr(W64, Rax, Rax);
             self.a.jcc(Cond::E, bad);
         }
+        // Where a varying result's length goes, after the result.
+        let length_place = match plan.result {
+            Result_::Array { varying: true, .. } | Result_::Nullable { .. } => Some(places[c + 1]),
+            _ => None,
+        };
+        if let Some(lp) = length_place {
+            let bad = self.a.new_label();
+            bads.push((bad, plan.params.len() + 2));
+            self.a.load(W64, Rax, lp);
+            self.a.test_rr(W64, Rax, Rax);
+            self.a.jcc(Cond::E, bad);
+        }
         // 4. Lane's stack: the outgoing words at its bottom, then the
         // records' copies and the result.
         let mut words = 0usize;
         for p in &plan.params {
             words += match p {
-                BParam::Scalar(_) | BParam::Record(_) => 1,
+                BParam::Scalar(_) | BParam::Record(_) | BParam::Nullable { .. } => 1,
                 BParam::Array {
                     dims, text, steps, ..
                 } => 1 + dims + usize::from(*text) + if *steps { *dims } else { 0 },
             };
         }
-        if matches!(plan.result, Result_::Record(_) | Result_::Array { .. }) {
+        if matches!(
+            plan.result,
+            Result_::Record(_) | Result_::Array { .. } | Result_::Nullable { .. }
+        ) {
             words += 1;
         }
         if words > MAX_WORDS {
@@ -883,7 +999,7 @@ impl<'p> Cg<'p> {
         let mut objs = Vec::new();
         let mut top = out_bytes;
         for p in &plan.params {
-            if let BParam::Record(sc) = p {
+            if let BParam::Record(sc) | BParam::Nullable { sc, .. } = p {
                 top = top.div_ceil(16) * 16;
                 objs.push(top);
                 top += sc.size();
@@ -891,6 +1007,10 @@ impl<'p> Cg<'p> {
         }
         let result_at = top.div_ceil(16) * 16;
         top = result_at + plan.result.bytes() as u32;
+        let length_at = top.div_ceil(8) * 8;
+        if length_place.is_some() {
+            top = length_at + 8;
+        }
         let frame = top.div_ceil(16) * 16;
         self.a.store(W64, Mem::Symbol(lib.c_rsp, 0), Rsp);
         self.a.store(W64, Mem::Symbol(lib.c_rbp, 0), Rbp);
@@ -927,6 +1047,44 @@ impl<'p> Cg<'p> {
                     self.a.lea(Rdi, Mem::Base(Rsp, objs[obj] as i32));
                     self.boundary_walk(*sc, "", None, Rsi, Some(Rdi), 0, ret, ranges, &pool);
                     self.a.lea(Rax, Mem::Base(Rsp, objs[obj] as i32));
+                    self.a.store(W64, Mem::Base(Rsp, 8 * w), Rax);
+                    obj += 1;
+                    c += 1;
+                    w += 1;
+                }
+                BParam::Nullable { base, leaf, .. } => {
+                    // Over zeroes (null): the value and its presence byte.
+                    let at = objs[obj] as i32;
+                    let null = self.a.new_label();
+                    self.a.load(W64, Rsi, places[c]);
+                    self.a.test_rr(W64, Rsi, Rsi);
+                    self.a.jcc(Cond::E, null);
+                    match leaf {
+                        Some(l) => {
+                            // Each leaf's C width is its width in Lane's
+                            // memory (a binary32 float as its bits).
+                            self.load_c(l, Mem::Base(Rsi, 0));
+                            self.store_sc(*base, Mem::Base(Rsp, at));
+                        }
+                        None => {
+                            self.a.lea(Rdi, Mem::Base(Rsp, at));
+                            self.boundary_walk(
+                                *base,
+                                "",
+                                None,
+                                Rsi,
+                                Some(Rdi),
+                                0,
+                                ret,
+                                ranges,
+                                &pool,
+                            );
+                        }
+                    }
+                    self.a.mov_ri(W32, Rax, 1);
+                    self.a.store8(Mem::Base(Rsp, at + base.size() as i32), Rax);
+                    self.a.bind(null);
+                    self.a.lea(Rax, Mem::Base(Rsp, at));
                     self.a.store(W64, Mem::Base(Rsp, 8 * w), Rax);
                     obj += 1;
                     c += 1;
@@ -970,7 +1128,10 @@ impl<'p> Cg<'p> {
                 }
             }
         }
-        if matches!(plan.result, Result_::Record(_) | Result_::Array { .. }) {
+        if matches!(
+            plan.result,
+            Result_::Record(_) | Result_::Array { .. } | Result_::Nullable { .. }
+        ) {
             self.a.lea(Rax, Mem::Base(Rsp, result_at as i32));
             self.a.store(W64, Mem::Base(Rsp, 8 * w), Rax);
         }
@@ -979,6 +1140,10 @@ impl<'p> Cg<'p> {
         self.a.call(self.funcs[plan.func].label);
         if let Result_::Scalar(..) = plan.result {
             self.a.store(W64, Mem::Base(Rsp, result_at as i32), Rax);
+        }
+        if let Result_::Array { varying: true, .. } = plan.result {
+            // The length of a varying result comes back in rax (LN-452).
+            self.a.store(W64, Mem::Base(Rsp, length_at as i32), Rax);
         }
         // 5. What Lane printed, then back to the C stack and the result.
         self.a.call(self.rt.flush);
@@ -1006,8 +1171,26 @@ impl<'p> Cg<'p> {
                     self.a.mov_ri(W32, Rcx, plan.result.bytes() as i32);
                     self.a.rep_movsb();
                 }
+                Result_::Nullable { base, .. } => {
+                    // The value (zeroes for null), without its presence
+                    // byte, which goes to the second place.
+                    self.a.lea(Rsi, Mem::Base(Rsp, result_at as i32));
+                    self.a.mov_ri(W32, Rcx, base.size() as i32);
+                    self.a.rep_movsb();
+                }
                 Result_::None => {}
             }
+        }
+        if let (Some(lp), Result_::Array { .. }) = (length_place, &plan.result) {
+            self.a.load(W64, Rdi, lp);
+            self.a.load(W64, Rax, Mem::Base(Rsp, length_at as i32));
+            self.a.store(W64, Mem::Base(Rdi, 0), Rax);
+        }
+        if let (Some(lp), Result_::Nullable { base, .. }) = (length_place, &plan.result) {
+            self.a.load(W64, Rdi, lp);
+            self.a
+                .load_u8(Rax, Mem::Base(Rsp, result_at as i32 + base.size() as i32));
+            self.a.store8(Mem::Base(Rdi, 0), Rax);
         }
         self.teb_swap(lib, false);
         self.a.load(W64, Rsp, Mem::Symbol(lib.c_rsp, 0));
@@ -1272,7 +1455,7 @@ pub fn build_library(
                 .params
                 .iter()
                 .map(|q| match q {
-                    BParam::Record(sc) => u64::from(sc.size()) + 16,
+                    BParam::Record(sc) | BParam::Nullable { sc, .. } => u64::from(sc.size()) + 16,
                     _ => 0,
                 })
                 .sum();
@@ -1440,6 +1623,8 @@ impl<'p> Cg<'p> {
                         note_leaf(l, &mut used_choices)
                     }
                     BParam::Record(sc) => self.needs(*sc, &mut records),
+                    BParam::Nullable { leaf: Some(l), .. } => note_leaf(l, &mut used_choices),
+                    BParam::Nullable { base, .. } => self.needs(*base, &mut records),
                 }
             }
             match &p.result {
@@ -1447,6 +1632,8 @@ impl<'p> Cg<'p> {
                     note_leaf(l, &mut used_choices)
                 }
                 Result_::Record(sc) => self.needs(*sc, &mut records),
+                Result_::Nullable { leaf: Some(l), .. } => note_leaf(l, &mut used_choices),
+                Result_::Nullable { base, .. } => self.needs(*base, &mut records),
                 Result_::None => {}
             }
         }
@@ -1549,6 +1736,20 @@ impl<'p> Cg<'p> {
                     BParam::Record(sc) => {
                         args.push(format!("const {} *{name}", self.c_type(*sc, name, prefix)));
                     }
+                    BParam::Nullable { base, leaf, .. } => {
+                        let ty = match leaf {
+                            Some(l) => c_scalar(l, prefix, &choices),
+                            None => self.c_type(*base, name, prefix),
+                        };
+                        args.push(format!("const {ty} *{name}"));
+                        match leaf {
+                            Some(l) => h.push_str(&format!(
+                                "   {name}: NULL for null, else points to {}\n",
+                                leaf_note(l)
+                            )),
+                            None => h.push_str(&format!("   {name}: NULL for null\n")),
+                        }
+                    }
                     BParam::Array {
                         elem, dims, text, ..
                     } => {
@@ -1579,7 +1780,27 @@ impl<'p> Cg<'p> {
                 Result_::Record(sc) => {
                     args.push(format!("{} *result", self.c_type(*sc, "", prefix)));
                 }
-                Result_::Array { elem, dims, .. } => {
+                Result_::Nullable { base, leaf, .. } => {
+                    let ty = match leaf {
+                        Some(l) => c_scalar(l, prefix, &choices),
+                        None => self.c_type(*base, "", prefix),
+                    };
+                    args.push(format!("{ty} *result"));
+                    args.push("uint8_t *result_present".into());
+                    let note = match leaf {
+                        Some(l) => leaf_note(l),
+                        None => "the record".into(),
+                    };
+                    h.push_str(&format!(
+                        "   result: {note} or null: result_present is 1 when there is a value,\n   0 for null (and the result all zeroes)\n"
+                    ));
+                }
+                Result_::Array {
+                    elem,
+                    dims,
+                    varying: false,
+                    ..
+                } => {
                     args.push(format!("{} *result", c_scalar(elem, prefix, &choices)));
                     let shape: Vec<String> = dims.iter().map(|d| group(i128::from(*d))).collect();
                     h.push_str(&format!(
@@ -1588,15 +1809,36 @@ impl<'p> Cg<'p> {
                         shape.join(" by ")
                     ));
                 }
+                Result_::Array {
+                    elem,
+                    dims,
+                    varying: true,
+                    text,
+                    ..
+                } => {
+                    args.push(format!("{} *result", c_scalar(elem, prefix, &choices)));
+                    args.push("int64_t *result_length".into());
+                    let cap = group(i128::from(dims[0]));
+                    h.push_str(&if *text {
+                        format!("   result: text of at most {cap} characters (each 0 to 127), written to a\n   buffer of {cap}, and its length to result_length\n")
+                    } else {
+                        format!(
+                            "   result: each {}, at most {cap} written to a buffer of {cap}, and how\n   many to result_length\n",
+                            leaf_note(elem)
+                        )
+                    });
+                }
                 Result_::None => {}
             }
             if args.is_empty() {
                 args.push("void".into());
             }
             h.push_str("*/\n");
-            if let Result_::Array { dims, .. } = &p.result {
+            if let Result_::Array { dims, varying, .. } = &p.result {
                 let up_name = p.c_name.to_ascii_uppercase();
-                if dims.len() == 1 {
+                if *varying {
+                    h.push_str(&format!("#define {up_name}_RESULT_CAPACITY {}\n", dims[0]));
+                } else if dims.len() == 1 {
                     h.push_str(&format!("#define {up_name}_RESULT_LENGTH {}\n", dims[0]));
                 } else {
                     for (d, n) in dims.iter().enumerate() {

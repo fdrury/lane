@@ -324,8 +324,9 @@ fn a_c_program_calls_the_library_on_windows() {
 
 /// A package whose boundary has every kind of leaf the example lacks: a
 /// record inside a record, a text field, a float 32, bits, a choice field,
-/// an array field, a two-dimensional array parameter, and array results
-/// (LN-2328).
+/// an array field, a two-dimensional array parameter, array and text
+/// results, of fixed lengths and of lengths known only when running, and
+/// nullable values and records (LN-2328).
 const PROBES_LINER: &str = r#"unit volts float 32;
 unit metres;
 type tag_name is text[8__count_i];
@@ -357,6 +358,11 @@ function flipped__bits16(mask__bits16);
 function tagged__flag(old__probe, tag__text[]);
 function spread__count_i(base__count_i range 0 .. 100__count_i) range 0 .. 200__count_i;
 function halves__volts_f(level__volts_f);
+function label__text(hot__flag);
+function firsts__count_i(many__flag) range 0 .. 9__count_i;
+function or_default__count_i(limit__count_i_n range 0 .. 10__count_i) range 0 .. 10__count_i;
+function halved__volts_f_n(level__volts_f_n);
+function nudged__point_n(old__point_n);
 "#;
 
 const PROBES_LANE: &str = r#"function moved__probe(old__probe, by__metres_i range -10__metres_i .. 10__metres_i) {
@@ -405,6 +411,48 @@ function halves__volts_f(level__volts_f) {
     parts__volts_f[first + 2__count_i] := level__volts_f / 4.0__count_f;
     return parts__volts_f;
 } end halves__volts_f;
+
+function label__text(hot__flag) {
+    variable word__text[8__count_i] := "mild";
+    start context_hot if hot__flag {
+        word__text := "hot!!";
+        leave context_hot;
+    } end context_hot;
+    return word__text;
+} end label__text;
+
+function firsts__count_i(many__flag) range 0 .. 9__count_i {
+    variable few__count_i[2__count_i] range 0 .. 9__count_i := { all := 1__count_i };
+    variable lots__count_i[4__count_i] range 0 .. 9__count_i := { all := 2__count_i };
+    start context_many if many__flag {
+        return lots__count_i;
+    } end context_many;
+    return few__count_i;
+} end firsts__count_i;
+
+function or_default__count_i(limit__count_i_n range 0 .. 10__count_i) range 0 .. 10__count_i {
+    start context_some if limit__count_i_n is not null {
+        return limit__count_i_n;
+    } end context_some;
+    return 7__count_i;
+} end or_default__count_i;
+
+function halved__volts_f_n(level__volts_f_n) {
+    start context_some if level__volts_f_n is not null {
+        return level__volts_f_n / 2.0__count_f;
+    } end context_some;
+    return null;
+} end halved__volts_f_n;
+
+function nudged__point_n(old__point_n) {
+    start context_some if old__point_n is not null {
+        return point {
+            x__metres_i := minimum(old__point_n.x__metres_i + 1__metres_i, 1_000__metres_i),
+            y__metres_i := old__point_n.y__metres_i,
+        };
+    } end context_some;
+    return null;
+} end nudged__point_n;
 "#;
 
 const PROBES_MAIN: &str = r#"#include <stdio.h>
@@ -425,6 +473,15 @@ int main(void) {
     uint8_t tagged = 9;
     int64_t spread[PROBES_SPREAD__COUNT_I_RESULT_LENGTH_1][PROBES_SPREAD__COUNT_I_RESULT_LENGTH_2];
     float parts[PROBES_HALVES__VOLTS_F_RESULT_LENGTH];
+    char word[PROBES_LABEL__TEXT_RESULT_CAPACITY];
+    int64_t firsts[PROBES_FIRSTS__COUNT_I_RESULT_CAPACITY];
+    int64_t length = -1;
+    int64_t limit = 3;
+    int64_t chosen = -1;
+    float half = -1.0f;
+    uint8_t present = 9;
+    probes_point at = {41, -2};
+    probes_point nudged = {0, 0};
     setvbuf(stdout, NULL, _IONBF, 0);
     memset(&p, 0x55, sizeof p); /* padding full of junk */
     p.at__point.x__metres_i = 995;
@@ -466,6 +523,33 @@ int main(void) {
     show("halves", probes_halves__volts_f(3.0f, parts));
     printf("halves %.2f %.2f %.2f\n", parts[0], parts[1], parts[2]);
     show("null result", probes_halves__volts_f(3.0f, NULL));
+    show("label hot", probes_label__text(1, word, &length));
+    printf("label %.*s (%lld)\n", (int)length, word, (long long)length);
+    show("label mild", probes_label__text(0, word, &length));
+    printf("label %.*s (%lld)\n", (int)length, word, (long long)length);
+    show("firsts many", probes_firsts__count_i(1, firsts, &length));
+    printf("firsts %lld %lld %lld %lld (%lld)\n", (long long)firsts[0], (long long)firsts[1],
+           (long long)firsts[2], (long long)firsts[3], (long long)length);
+    show("firsts few", probes_firsts__count_i(0, firsts, &length));
+    printf("firsts %lld %lld (%lld)\n", (long long)firsts[0], (long long)firsts[1], (long long)length);
+    show("null length", probes_firsts__count_i(0, firsts, NULL));
+    show("or default given", probes_or_default__count_i(&limit, &chosen));
+    printf("or default %lld\n", (long long)chosen);
+    show("or default null", probes_or_default__count_i(NULL, &chosen));
+    printf("or default %lld\n", (long long)chosen);
+    limit = 11;
+    show("limit too big", probes_or_default__count_i(&limit, &chosen));
+    show("halved", probes_halved__volts_f_n(&parts[0], &half, &present));
+    printf("halved %.2f present %d\n", half, present);
+    show("halved null", probes_halved__volts_f_n(NULL, &half, &present));
+    printf("halved %.2f present %d\n", half, present);
+    show("nudged", probes_nudged__point_n(&at, &nudged, &present));
+    printf("nudged %lld %lld present %d\n", (long long)nudged.x__metres_i,
+           (long long)nudged.y__metres_i, present);
+    show("nudged null", probes_nudged__point_n(NULL, &nudged, &present));
+    printf("nudged %lld %lld present %d\n", (long long)nudged.x__metres_i,
+           (long long)nudged.y__metres_i, present);
+    show("null present", probes_nudged__point_n(NULL, &nudged, NULL));
     p.counts__count_i[1] = 10;
     show("count too big", probes_moved__probe(&p, 1, &out));
     p.counts__count_i[1] = 2;
@@ -505,6 +589,29 @@ spread too big: status 2, detail 1
 halves: status 0, detail 0
 halves 3.00 1.50 0.75
 null result: status 2, detail 2
+label hot: status 0, detail 0
+label hot!! (5)
+label mild: status 0, detail 0
+label mild (4)
+firsts many: status 0, detail 0
+firsts 2 2 2 2 (4)
+firsts few: status 0, detail 0
+firsts 1 1 (2)
+null length: status 2, detail 3
+or default given: status 0, detail 0
+or default 3
+or default null: status 0, detail 0
+or default 7
+limit too big: status 2, detail 1
+halved: status 0, detail 0
+halved 1.50 present 1
+halved null: status 0, detail 0
+halved 0.00 present 0
+nudged: status 0, detail 0
+nudged 42 -2 present 1
+nudged null: status 0, detail 0
+nudged 0 0 present 0
+null present: status 2, detail 3
 count too big: status 2, detail 1
 name too long: status 2, detail 1
 bad colour: status 2, detail 1
