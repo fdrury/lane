@@ -94,7 +94,7 @@ sits in the section where it was registered, whatever its ID):
 | Prover phase 3, part 2 | 2270-2274 | 2 | 0 | 0 | 2 | 0 | 0 | 1 | 5 |
 | Native kernel build | 2240-2253 | 1 | 11 | 0 | 2 | 0 | 0 | 0 | 14 |
 | Test and fuzz hygiene build, 2026-12-30 | 2300-2308 | 1 | 0 | 0 | 7 | 1 | 0 | 0 | 9 |
-| Kernel round 3 build, 2026-12-31 | 2340-2359 | 1 | 8 | 0 | 1 | 0 | 0 | 0 | 10 |
+| Kernel round 3 build, 2026-12-31 | 2340-2359 | 2 | 8 | 0 | 2 | 0 | 0 | 0 | 12 |
 | **Total** | | **383** | **166** | **107** | **576** | **10** | **1** | **8** | **1251** |
 
 Duplicates: LN-626 is a duplicate of LN-960, LN-1319 of LN-470, LN-1581, LN-1839 and LN-1888 of LN-1693, LN-1951 of LN-1944, LN-2063 of LN-2171, and LN-2274 of LN-1580. The register's counts are
@@ -17814,6 +17814,42 @@ also stores `0x0004` there once at start. Built: (a), which needs no
 emulator option and is right only in a test program's image (a scenario
 is a test bench); (c) is what a board's own image would need, which
 writes nothing at start.
+
+#### LN-2346: A step within its budget on the VM can overrun it on the Cortex-M4
+- Status: fixed (7f20f11)
+- Source: kernel round 3 build, 2026-12-31
+- Rules: LN-508, LN-2342; L0874
+
+The tests compare every scenario's output on the Cortex-M4 with the
+VM's. The VM runs in logical time: a job takes no time, and only a
+scenario's `overrun` stops one. The M4 kernel's budget timer measures
+each job in cycles, so a step that really takes longer than its budget
+at 168 MHz is stopped there, and the outputs differ though both are
+right. The full suite found one: `binner` in the FPGA block RAM test
+has a 50 microsecond budget (8,400 cycles at 168 MHz) and its step
+took more in the emulator, so every job was stopped and the health
+step told. Fixed in the tests: where the M4 writes more overrun faults
+than the VM, the run is noted and built again at a clock a hundred
+times faster, where every budget is large enough and the comparison
+checks the kernel's logic, not the chip's speed. On a real build,
+`lane timing` with the chip's target block is the check that each
+step's worst case fits its budget (L0874); the emulator counts one
+cycle an instruction, so it is no measure of a real chip's time.
+
+#### LN-2347: Fuzz seed 34 builds an invalid WebAssembly module
+- Status: open
+- Source: kernel round 3 build, 2026-12-31 (the full suite)
+- Rules: LN-2030, LN-2009
+
+`wasm::tests::fuzz_seeds_agree_with_the_vm` failed in this branch's
+full suite: seed 34 builds a module the runtime refuses ("type
+mismatch: expected i64, found i32" in `main`), where the VM stops with
+L1002, division by zero, at `(a4__count_i / a3__count_i).round_nearest_even()`.
+This branch changes neither the WebAssembly back end nor the fuzzer;
+the fuzzer's changes merged before it (6672f2a) generate new programs
+for the same seeds, so the seed is new rather than the bug. Left for
+the WebAssembly work (LN-2009), not looked into here: the module's
+`main` leaves an i32 where an i64 is expected.
 
 #### LN-2352: What the kernel does with a job past its budget, on every engine
 - Status: decision needed (built as (a), 1b42e0a)
