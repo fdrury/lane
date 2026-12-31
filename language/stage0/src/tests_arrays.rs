@@ -316,7 +316,7 @@ fn overlap_is_refused() {
         ("    g__count_i[x: first] := g__count_i[x: first + 1__count_i] + 1__count_i;\n", vec![]),
         ("    a__count_i[first + 1__count_i .. first + THREE__COUNT_I] := a__count_i[first .. first + (THREE__COUNT_I - 1__count_i)] + 1__count_i;\n", vec!["L0923"]),
         ("    a__count_i[first .. first + (THREE__COUNT_I - 1__count_i)] := a__count_i[first + 1__count_i .. first + THREE__COUNT_I] + 1__count_i;\n", vec!["L0923"]),
-        ("    g__count_i[x: first] := g__count_i[x: all][y: first] + 1__count_i;\n", vec!["L0923"]),
+        ("    g__count_i[x: first] := g__count_i[y: first] + 1__count_i;\n", vec!["L0923"]),
         ("    a__count_i := a__count_i - a__count_i[first];\n", vec!["L0924"]),
         ("    a__count_i := a__count_i - a__count_i.capacity();\n", vec![]),
     ] {
@@ -493,12 +493,11 @@ fn views_rename_their_dimensions() {
         "    g__count_i := g__count_i + h__count_i[row is x];\n"
     ))
     .contains(&"L0637"));
-    assert_eq!(
-        codes(&with(
-            "    g__count_i := g__count_i + h__count_i[col is y][row is x];\n"
-        )),
-        vec!["L0639"]
-    );
+    // In any order (LN-2600): the brackets match by name.
+    assert!(codes(&with(
+        "    g__count_i := g__count_i + h__count_i[col is y][row is x];\n"
+    ))
+    .is_empty());
     assert_eq!(
         codes(&with(
             "    g__count_i := g__count_i + h__count_i[row is x][col is x];\n"

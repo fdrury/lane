@@ -549,8 +549,8 @@ pub const EXPLANATIONS: &[(&str, &str, &str)] = &[
         "Each dimension of an array is written in its own bracket, with its name (R56, \
       LN-1656): declared `variable grid__count_i[y: 3__count_i][x: 3__count_i] range 0 .. \
       9__count_i := { all := 0 };`, an element `grid__count_i[y: first + 1__count_i][x: \
-      first + 2__count_i]`, a row `grid__count_i[y: first + 1__count_i]` (a whole dimension \
-      at the end is left out, R84), and a parameter `grid__count_i[y:][x:]`. Every \
+      first + 2__count_i]`, a row `grid__count_i[y: first + 1__count_i]` (a dimension an \
+      index doesn't name is whole, R84), and a parameter `grid__count_i[y:][x:]`. Every \
       dimension in one bracket with commas, `[y: first, x: first]`, was the form before \
       LN-1656; it is this error, reported once, and read as if each `,` were `][`, so \
       nothing else is reported. One form means a row and an element read alike: the \
@@ -2630,18 +2630,19 @@ pub const EXPLANATIONS: &[(&str, &str, &str)] = &[
         "An array of two or more dimensions names them (R56), so rows and columns can't be \
       mixed up: `variable grid__flag[x: 140__count_i][y: 140__count_i] := { all := false };`, a record field \
       `cells__count_i[x: 10__count_i][y: 10__count_i];`, a parameter `grid__flag[x:][y:]` (any length, R75). \
-      Every index and view names its dimensions, one bracket each (LN-1656): \
-      `grid__flag[x: first + 3__count_i][y: first + 5__count_i]` is an element, \
-      `grid__flag[x: all][y: first + 2__count_i]` a column, `grid__flag[x: first + 2__count_i]` \
-      a row, and `grid__flag[x: first + 2__count_i .. first + 4__count_i]` three rows (`all` \
-      is a whole dimension, and whole dimensions at the end are left out, R84). A length \
+      Every index and view names the dimensions it fixes or narrows, one bracket each \
+      (LN-1656), in any order, and every dimension it doesn't name is whole (LN-2600): \
+      `grid__flag[x: first + 3__count_i][y: first + 5__count_i]` is an element, the same \
+      as `grid__flag[y: first + 5__count_i][x: first + 3__count_i]`; `grid__flag[y: first + \
+      2__count_i]` is a column, `grid__flag[x: first + 2__count_i]` a row, and \
+      `grid__flag[x: first + 2__count_i .. first + 4__count_i]` three rows (R84). A length \
       names its dimension, `grid__flag.x.capacity()`. This error is a missing name: an \
-      unnamed size or parameter of a multi-dimensional array, a dimension left out before \
-      one that is written (`grid__flag[y: first]` leaves out `x`: write `[x: all][y: \
-      first]`), brackets without names (`grid[i][j]`), or a `.capacity()` that doesn't say \
-      which. Compared: Fortran, C, and NumPy index by position only; \
-      xarray (`da.isel(x=3, y=5)`) and Julia's NamedDims (`A[x=3, y=5]`) name dimensions \
-      as Lane does, there optionally.",
+      unnamed size or parameter of a multi-dimensional array, brackets without names \
+      (`grid[i][j]`, whose help names them), a mapped argument that leaves a dimension \
+      unmapped, or a `.capacity()` that doesn't say which. Compared: Fortran, C, and NumPy \
+      index by position only, so a column needs `a(:, j)` or `a[:, j]`; xarray \
+      (`da.isel(x=3)`) and Julia's NamedDims (`A[x=3]`) name the dimensions they fix, in any \
+      order, and keep the rest whole, as Lane does, there optionally.",
     ),
     (
         "L0634",
@@ -2659,22 +2660,19 @@ pub const EXPLANATIONS: &[(&str, &str, &str)] = &[
         "Dimension named twice",
         "Each dimension has its own name, once (R56): `grid__flag[x: 10__count_i][x: 10__count_i]` declares \
       two dimensions with one name, and `grid__flag[x: first][x: last]` writes one \
-      dimension twice and the other not at all. Name each dimension once, in a declaration \
-      and in every index.",
+      dimension twice. Name each dimension once, in a declaration and in every index; a \
+      dimension an index doesn't name is whole (LN-2600).",
     ),
     (
         "L0636",
-        "Dimensions in declaration order",
-        "An index or view writes the dimensions in the order the array declares them (R56): \
-      for `grid__flag[x: 140__count_i][y: 140__count_i]`, `grid__flag[x: first + 3__count_i][y: first + 5__count_i]`, never \
-      `grid__flag[y: first + 5__count_i][x: first + 3__count_i]`. The names catch a swapped pair; the one \
-      order means each element is written one way, so a search finds every use and the \
-      brackets read as the declaration, the nested list of its starting value (the outer \
-      list is the first dimension), and a for-each (which visits the first dimension) do. \
-      The fix-it gives the declared order. Compared: Ada's named associations, Python's \
-      keyword arguments (xarray's `isel`), and Julia's NamedDims take any order; Fortran \
-      and C have one order, by position, and no names. Lane keeps Fortran's one order and \
-      adds the names as a check.",
+        "Retired: dimensions in declaration order",
+        "An index once wrote the dimensions in the order the array declares them. An index \
+      now names the dimensions it fixes or narrows in any order (LN-2600): for \
+      `grid__flag[x: 140__count_i][y: 140__count_i]`, `grid__flag[x: first + 3__count_i][y: \
+      first + 5__count_i]` and `grid__flag[y: first + 5__count_i][x: first + 3__count_i]` \
+      are the same element, and a dimension it doesn't name is whole (L0633). The \
+      declaration's order still fixes how the array is laid out in memory and how a \
+      nested list fills it.",
     ),
     (
         "L0637",
@@ -2684,7 +2682,11 @@ pub const EXPLANATIONS: &[(&str, &str, &str)] = &[
       `grid__flag[x:][y:]` is an array whose dimensions are `x` and `y`. An array declared \
       `[row: 3][column: 5]` passed there is an error even though both have two dimensions: \
       the names say which is which, and a `[y, x]` array passed as `[x, y]` would be turned \
-      without a word. A view keeps the names of the dimensions it keeps \
+      without a word. An index names dimensions in any order (LN-2600), but a whole array \
+      is laid out in its declaration's order, so passing or storing it in another order \
+      would turn it: map the names in the call, `f(grid__flag[x is x][y is y])` for a \
+      parameter `[y:][x:]`, to pass it turned (LN-2603). A view keeps the names of the \
+      dimensions it keeps \
       (`grid__flag[x: first + 1__count_i .. first + 2__count_i]` is `x` by `y`); a view of one dimension \
       (a row or a column) has no names, and passes to a `name[]` parameter. To pass an \
       array to a parameter whose dimensions have other names, map them in the call \
@@ -2701,9 +2703,11 @@ pub const EXPLANATIONS: &[(&str, &str, &str)] = &[
       than the array's turns it: `[y is row][x is column]` passes it transposed, a view with \
       its steps swapped natively, never a copy. Anywhere else, or beside a position or a \
       range, `x is row` renames a dimension a view keeps whole (LN-596): \
-      `grid__count_i + other__count_i[row is x][col is y]` adds an array named `[row, \
-      col]` to one named `[x, y]`, moving no data; `[row: first][col is y]` mixes. A view \
-      keeps its dimensions in their declared order, so only an argument with every \
+      `grid__count_i + other__count_i[row is x][col is y]` adds an array named `row` by \
+      `col` to one named `x` by `y`, moving no data; `[row: first][col is y]` mixes. Its \
+      brackets, as an index's, match the dimensions by name in any order (LN-2600), and \
+      a dimension it doesn't name keeps its name, whole. A view keeps its dimensions in \
+      their declared order, so only an argument with every \
       dimension mapped turns the array; an array without named dimensions has none to \
       rename. Compared: Ada's named associations map a parameter's name to an argument; \
       NumPy's `transpose` and Fortran's `TRANSPOSE` reorder by position, and Fortran's \
@@ -2988,15 +2992,17 @@ pub const EXPLANATIONS: &[(&str, &str, &str)] = &[
         "A view (R84) is a window into an array: `line__text[first + at__count_i .. first + \
       at__count_i + WIDTH__COUNT_I - 1__count_i]` is the `WIDTH__COUNT_I` elements \
       from `at__count_i` after `first`, and `line__text[first + at__count_i .. last]` \
-      runs to the end. An array of more dimensions names each one (R56), in declaration \
-      order: a position drops its dimension, a range keeps it, and `all` keeps it whole: \
-      `grid[x: first + 2__count_i .. first + 4__count_i][y: first + 4__count_i .. first \
-      + 8__count_i]` is a 3 by 5 block, `grid[x: all][y: first + 2__count_i]` a column, \
-      `grid[x: first + 2__count_i]` a row (`x: first .. last` is written `x: \
-      all`, and naming every dimension `all` is the array itself). Whole dimensions at the \
-      end are left out, so a row is `grid[x: first + 2__count_i]` and never `grid[x: first + \
-      2__count_i][y: all]`, which is this error with the short form as its fix (LN-1656). \
-      On a one-dimensional array, `x[all]` adds nothing and is refused: the array is `x`. A view is read \
+      runs to the end. An array of more dimensions names the ones a view fixes or narrows \
+      (R56), in any order: a position drops its dimension, a range keeps it, and a \
+      dimension the view doesn't name is kept whole (LN-2600): `grid[x: first + 2__count_i \
+      .. first + 4__count_i][y: first + 4__count_i .. first + 8__count_i]` is a 3 by 5 \
+      block, `grid[y: first + 2__count_i]` a column, `grid[x: first + 2__count_i]` a row. \
+      `all` is not written in an index, so each view is written one way: `grid[x: \
+      all][y: first + 2__count_i]` is this error, whose fix drops the bracket, `grid[y: \
+      first + 2__count_i]`, and so is `[x: first .. last]`; naming no dimension but whole \
+      ones is the array itself. On a one-dimensional array, `x[all]` is refused the same \
+      way: the array is `x`. `{ all := 0 }`, which fills every element, is another use of \
+      the word and stays. A view is read \
       where it is written: passed to a parameter with as many dimensions (`b[x:][y:]` \
       for a block, with the same names) or a text method, looped over with `for` (row by \
       row: each item is a row of the view, or an element of a one-dimensional view), \

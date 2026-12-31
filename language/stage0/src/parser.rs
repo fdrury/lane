@@ -4285,10 +4285,11 @@ impl<'a> Parser<'a> {
         Ok((dims, names))
     }
 
-    /// `base[x: first + 3__count_i][y: first]`: an array's dimensions,
-    /// one bracket each, every one named (R56, LN-1656), as written.
-    /// `dims::resolve` checks the names and puts them in declaration
-    /// order. Inside a part, `last` is that dimension's last position,
+    /// `base[x: first + 3__count_i][y: first]`: the dimensions an index
+    /// fixes or narrows, one bracket each, every one named (R56, LN-1656),
+    /// in any order (LN-2600), as written. `dims::resolve` checks the names,
+    /// puts them in declaration order, and fills in the dimensions not
+    /// named, whole. Inside a part, `last` is that dimension's last position,
     /// filled in there. The form before LN-1656, every dimension in one
     /// bracket with commas, is L0221, read as if each `,` were `][`.
     fn named_bracket(&mut self, base: Expr) -> PResult<Expr> {
@@ -4332,7 +4333,7 @@ impl<'a> Parser<'a> {
                     let index = self.inner_expr();
                     self.last_of.pop();
                     let index = index?;
-                    let whole = format!("{}: all", name.text);
+                    let whole = format!("{}: first .. last", name.text);
                     match self.range_tail(&index, placeholder, &whole)? {
                         Some(length) => NamedKind::Range(index, length),
                         None => NamedKind::Index(index),
@@ -4356,13 +4357,11 @@ impl<'a> Parser<'a> {
             }
         }
         if let Some(at) = comma {
-            // Written with commas: the whole dimensions at the end are left
-            // out, as `dims::resolve` would say again (L0823), and the
-            // help writes the brackets so (LN-254).
+            // Written with commas: the whole dimensions are left out, as
+            // `dims::resolve` would say again (L0823), and the help writes
+            // the brackets so (LN-2600).
             if !parts.iter().all(|p| matches!(p.kind, NamedKind::All(_))) {
-                while matches!(parts.last().map(|p| &p.kind), Some(NamedKind::All(_))) {
-                    parts.pop();
-                }
+                parts.retain(|p| !matches!(p.kind, NamedKind::All(_)));
             }
             let written: Vec<String> = parts.iter().map(crate::dims::show_part).collect();
             self.diags
@@ -4399,8 +4398,9 @@ impl<'a> Parser<'a> {
 
     /// One `[...]` of `of`: an index, or a view's start and length (R84):
     /// `[first + 6__count_i .. first + 12__count_i]` gives `Some(Some(7))`, `[first + 6 ..
-    /// last]` gives `Some(None)`, and `[all]`, the whole dimension
-    /// (LN-254), is `[first .. last]`, which is never written itself.
+    /// last]` gives `Some(None)`, and `[all]` is read as `[first ..
+    /// last]`, the whole dimension, which the checker refuses (L0823): a
+    /// dimension an index doesn't write is whole (LN-254, LN-2600).
     /// Inside the index and both ends, `last` is `of`'s last position
     /// (R99).
     #[allow(clippy::type_complexity)]
@@ -4432,7 +4432,7 @@ impl<'a> Parser<'a> {
         let index = self.inner_expr();
         self.last_of.pop();
         let index = index?;
-        let tail = self.range_tail(&index, length, "[all]")?;
+        let tail = self.range_tail(&index, length, "first .. last")?;
         if tail.is_none() && *self.peek() == Tok::Comma {
             // `grid[first + i, first + j]`: the dimensions of a named
             // array are named (R56), which the checker says with the
@@ -4448,7 +4448,7 @@ impl<'a> Parser<'a> {
     /// After a view's start, `index`: `.. end` (LN-010), which gives the
     /// view's length (`None` for one to the end, `view_ends`), or nothing,
     /// for an index. `last_of` is what `last` is the last position of, and
-    /// `whole` how the whole dimension is written, for L0823. The form
+    /// `whole` the bracket `[first .. last]` as written, for L0823. The form
     /// before LN-010, `for length` or `for all`, is L0231, whose help gives
     /// the end; it is still read, so nothing else is reported.
     #[allow(clippy::option_option)]
@@ -4490,15 +4490,16 @@ impl<'a> Parser<'a> {
         let end = end?;
         self.diags.extend(crate::literals::in_expr(&end));
         if matches!(index.kind, ExprKind::First) && matches!(end.kind, ExprKind::Last { .. }) {
-            // One way to write each view: the whole dimension is `all`.
+            // One way to write each view: a whole dimension is left out
+            // (LN-2600).
             self.diags.push(
                 Diagnostic::error(
                     "L0823",
                     index.span.to(end.span),
-                    format!("a whole dimension is written `{whole}`, not `{}`", whole.replace("all", "first .. last")),
+                    format!("a whole dimension is left out, not written `[{whole}]`"),
                 )
                 .with_help(
-                    "`first + i .. last` runs from `first + i` to the end; `all` is the whole dimension, and a whole dimension at the end of a view is left out",
+                    "drop the bracket: a dimension an index doesn't write is whole; `first + i .. last` runs from `first + i` to the end",
                 ),
             );
         }

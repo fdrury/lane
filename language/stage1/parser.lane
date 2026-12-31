@@ -3982,8 +3982,10 @@ procedure parsed__syntax_status(source__byte[], tokens__token[],
                 leave context_routine;
             }
             NAMED__ROUTINE {
-                // named_bracket: `[x: first + i][y: all]`, every dimension
-                // named (R56); the array is on the value stack, below
+                // named_bracket: `[x: first + i][y: first + j]`, the
+                // dimensions an index fixes or narrows, each named (R56),
+                // in any order (LN-2600); `[y: all]` is read too, for the
+                // checker to refuse; the array is on the value stack, below
                 // `mark__count_i`.
                 start context_named if STEP__COUNT_I == 0 {
                     constant NAME__TOKEN := token_at__token(tokens__token, pos__count_i + 1__count_i);

@@ -4255,7 +4255,7 @@ impl Checker {
                         "{} has {g} dimension(s), and `{what}` has {w}",
                         self.show(e)
                     ),
-                    "a view keeps a dimension for each range and drops one for each index: `grid[all][first + x]` is a column, `grid[first + y .. first + y + 2__count_i][first + x .. first + x + 2__count_i]` a block",
+                    "a view keeps a dimension for each range and drops one for each index, and a dimension it doesn't name is whole: `grid[x: first + j]` is a column, `grid[y: first + i .. first + i + 2__count_i][x: first + j .. first + j + 2__count_i]` a block",
                 );
             }
         }
@@ -6716,8 +6716,9 @@ impl Checker {
     /// following dimension of what is viewed: an index drops the dimension
     /// (`grid[all][first + 2__count_i]`, a column), a range keeps it
     /// (`grid[first + 2__count_i .. first + 4__count_i][first + 4__count_i .. first + 8__count_i]`, a block). Dimensions not
-    /// written are whole, so a last bracket `[all]` adds nothing and is
-    /// refused: one way to write each view.
+    /// written are whole, so `all` is not written: a last bracket `[all]`
+    /// is refused (LN-2600; a named index's `[x: all]` is `dims`' to
+    /// refuse).
     fn view_rest(&mut self, e: &Expr, base: &Expr, alone: bool, start: &Expr, rest: &[ViewPart]) {
         let b = self.ty_of(base, true);
         if let Some(dims) = b.dims {
@@ -6762,7 +6763,7 @@ impl Checker {
             }
         }
         // `[all]` last covers the whole of its dimension, which is what
-        // leaving it out says.
+        // leaving it out says (LN-2600).
         let (last_start, whole_last) = match rest.last() {
             Some(p) => (&p.start, matches!(p.length, Some(None))),
             None => (start, alone),
@@ -6775,7 +6776,7 @@ impl Checker {
             self.err_help(
                 "L0823",
                 last_start.span,
-                "a whole dimension at the end of a view adds nothing: the dimensions a view doesn't write are whole",
+                "`all` is not written in an index: a dimension an index doesn't write is whole",
                 format!("drop `[all]`: `{shorter}`"),
             );
         }

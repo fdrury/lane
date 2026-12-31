@@ -57,7 +57,7 @@ or **MANY**.
 | `start` | Opens a context: `start context_x ...`. It named the program's entry point too, until K10 renamed that the main procedure (bakery key `main:`, command line `--main`). |
 | `end` | Closes a context: `end context_x`. One meaning. |
 | `for` **TWO** | The for-each head `start c for x in a`. A proof quantifier `for all` (decided, LN-551). Views no longer use it (LN-010). See K14. |
-| `all` **MANY** | A fill `{ all := v }`. A whole dimension `[all]`. A proof quantifier `for all`. See K13. |
+| `all` **TWO** | A fill `{ all := v }`. A proof quantifier `for all`. Never in an index: a dimension an index doesn't name is whole (LN-2600). See K13. |
 | `on` **TWO** | The branch head `start c on value { ... }`. Also a bakery key (`on: samples`). See K16. |
 | `narrow` | Checked narrowing, `start c on narrow(raw to dest) { ... }` (LN-547). |
 | `is` **MANY** | Null test `x is null`. Dimension mapping `x is row`. A unit's definition. A type's definition. See K15. (An encoding member and a bit field are written `:=` now, L0836.) |

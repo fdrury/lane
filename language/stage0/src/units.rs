@@ -6092,17 +6092,26 @@ pub fn show(e: &Expr) -> String {
         },
         ExprKind::Restarts(n) => format!("{}.restarts()", n.text),
         ExprKind::DimLength { base, name, .. } => format!("{}.{name}.capacity()", show(base)),
+        // One bracket per dimension, in the array's order (LN-2600).
         ExprKind::Transposed {
-            base, names, from, ..
-        } => format!(
-            "{}[{}]",
-            show(base),
-            from.iter()
+            base,
+            order,
+            names,
+            from,
+        } => {
+            let mut pairs: Vec<(usize, String)> = from
+                .iter()
                 .zip(names)
-                .map(|(f, t)| format!("{} is {}", f.text, t.text))
-                .collect::<Vec<_>>()
-                .join(", ")
-        ),
+                .enumerate()
+                .map(|(k, (f, t))| {
+                    let at = order.get(k).copied().unwrap_or(k);
+                    (at, format!("[{} is {}]", f.text, t.text))
+                })
+                .collect();
+            pairs.sort_by_key(|(at, _)| *at);
+            let brackets: String = pairs.into_iter().map(|(_, b)| b).collect();
+            format!("{}{brackets}", show(base))
+        }
         ExprKind::Length { base, used } => {
             format!(
                 "{}.{}",
