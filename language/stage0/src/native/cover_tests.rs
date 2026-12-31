@@ -279,7 +279,7 @@ procedure fast(void) {
 
 #[test]
 fn if_and_else_if_count_the_same() {
-    agree("band", BAND, &[], &["slow", "middle", "fast"], false);
+    agree("band", BAND, &[], &["slow", "middle", "fast"], true);
 }
 
 const LOGIC: &str = "constant LIMIT__COUNT_I := 160__count_i;
