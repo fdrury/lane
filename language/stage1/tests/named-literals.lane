@@ -2,7 +2,8 @@
 // LN-1144): the number, `__`, and its unit and letter are one token,
 // listed with its name, a binary or hex one's value in decimal; one whose
 // name or form is wrong (L0312) is listed as the number alone, a binary
-// or hex one as 0. This file is not a valid program.
+// or hex one as 0; up to 2^255 - 1 (LN-1940). This file is not a valid
+// program.
 x__count_i := y__count_i + 1__count_i;
 1.5__volts_q 5__volts_q 0.5__count_f 6.022e+23__count_f 1.0e5__count_f 10_000__metres_i 12_34__count_i
 1__0 1__ 1___x 1__x1 1.0e+5__x 1__count_if 2.5__volts_i 1__volts_f 1e+5__count_q 5__METRES_I
@@ -10,4 +11,5 @@ x__count_i := y__count_i + 1__count_i;
 0x1__count_i 0b1111_1111_1111__kilopascals_i 0xFFFF_FFFF_FFFF_FFFF__count_i 0x7FFF_FFFF_FFFF_FFFF__count_i
 0x7FFF_FFFF_FFFF_FFFF_FFFF_FFFF_FFFF_FFFF__count_i 0x8000_0000_0000_0000_0000_0000_0000_0000__count_i 0x0000_7FFF_FFFF_FFFF_FFFF_FFFF_FFFF_FFFF_FFFF__count_i
 0b111_1111_1111_1111_1111_1111_1111_1111_1111_1111_1111_1111_1111_1111_1111_1111_1111_1111_1111_1111_1111_1111_1111_1111_1111_1111_1111_1111_1111_1111_1111_1111__count_i 0b1000_0000_0000_0000_0000_0000_0000_0000_0000_0000_0000_0000_0000_0000_0000_0000_0000_0000_0000_0000_0000_0000_0000_0000_0000_0000_0000_0000_0000_0000_0000_0000__count_i
+0x7FFF_FFFF_FFFF_FFFF_FFFF_FFFF_FFFF_FFFF_FFFF_FFFF_FFFF_FFFF_FFFF_FFFF_FFFF_FFFF__count_i 0x8000_0000_0000_0000_0000_0000_0000_0000_0000_0000_0000_0000_0000_0000_0000_0000__count_i 0x0000_7FFF_FFFF_FFFF_FFFF_FFFF_FFFF_FFFF_FFFF_FFFF_FFFF_FFFF_FFFF_FFFF_FFFF_FFFF_FFFF__count_i
 0x1__count_q 0x__count_i 0x1__ 0xG__count_i 0x_1__count_i 0b10__x

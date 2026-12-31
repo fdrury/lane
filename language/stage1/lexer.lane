@@ -21,10 +21,10 @@ constant SIGNED_EXPONENT_DIGIT__COUNT_I := 2__count_i;
 // of one letter, `_`, and the letter of the form: `x_i` (LN-1144).
 constant NAME_MARK_LENGTH__COUNT_I := 2__count_i;
 constant SHORTEST_NAME__COUNT_I := 3__count_i;
-// A whole number written in binary or hex and named is at most 2^127 - 1
-// (CODE_LIMIT__COUNT_I, LN-1576), as one in decimal is: of 127 bits at
-// most.
-constant CODE_BIT_LIMIT__COUNT_I := 127__count_i;
+// A whole number written in binary or hex and named is at most 2^255 - 1
+// (CODE_LIMIT__COUNT_I, LN-1576, LN-1940), as one in decimal is: of 255
+// bits at most.
+constant CODE_BIT_LIMIT__COUNT_I := 255__count_i;
 constant HEX_BASE__COUNT_I := 16__count_i;
 constant BINARY_BASE__COUNT_I := 2__count_i;
 
@@ -579,8 +579,8 @@ function digit_bits__count_i(digit__count_i range 1__count_i .. 15__count_i)
 
 // Whether a binary or hex number's digits are a whole number stage 0
 // takes (LN-994): at least one digit, each of its base, `_` anywhere
-// between, and at most 2^127 - 1 (LN-1576), so at most 127 bits from its
-// first digit other than 0.
+// between, and at most 2^255 - 1 (LN-1576, LN-1940), so at most 255 bits
+// from its first digit other than 0.
 function code_digits__flag(written__byte[], hex__flag) {
     variable digits__count_i range 0 .. SOURCE_LIMIT__COUNT_I := 0;
     variable bits__count_i range 0 .. CODE_BIT_LIMIT__COUNT_I := 0;
@@ -610,7 +610,8 @@ function code_digits__flag(written__byte[], hex__flag) {
 } end code_digits__flag;
 
 // The value of a binary or hex number's digits, `_` anywhere between,
-// which `code_digits__flag` takes: computed in 128 bits (LN-1576).
+// which `code_digits__flag` takes: computed in 256 bits (LN-1576,
+// LN-1940).
 function code_value__count_i(written__byte[], hex__flag) range 0 .. CODE_LIMIT__COUNT_I {
     variable value__count_i range 0 .. CODE_LIMIT__COUNT_I := 0;
     variable base__count_i range BINARY_BASE__COUNT_I .. HEX_BASE__COUNT_I := BINARY_BASE__COUNT_I;
@@ -646,8 +647,8 @@ function bits__scan(source__byte[], state__lexer_state) {
         return made__scan(state__lexer_state, INTEGER__TOKEN_KIND, REFUSED_CODE__COUNT_I, NO_BITS__BITS64, END__CURSOR)
                 if (not WHOLE__FLAG) or (not code_digits__flag(source__byte[first + DIGITS__CURSOR.at__count_i
                     .. first + (NAME_MARK__CURSOR.at__count_i - 1__count_i)], HEX__FLAG));
-        // Its value, of up to 127 bits, is `code_value__count_i` of its
-        // digits (LN-1576); the token holds none.
+        // Its value, of up to 255 bits, is `code_value__count_i` of its
+        // digits (LN-1576, LN-1940); the token holds none.
         return made__scan(state__lexer_state, INTEGER__TOKEN_KIND, NAMED_CODE__COUNT_I, NO_BITS__BITS64, END__CURSOR);
     } end context_named;
     value__bits64 := bits_value__bits64(source__byte[first + DIGITS__CURSOR.at__count_i

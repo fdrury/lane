@@ -91,7 +91,7 @@ procedure write_code(source__byte[], token__token) {
         return;
     } end context_refused;
     start context_value {
-        // Its value, of up to 127 bits (LN-1576), from its digits after
+        // Its value, of up to 255 bits (LN-1576, LN-1940), from its digits after
         // `0x` or `0b`.
         constant VALUE__COUNT_I := code_value__count_i(source__byte[first + START__COUNT_I + CODE_PREFIX__COUNT_I
                 .. first + START__COUNT_I + (DIGITS__COUNT_I - 1__count_i)],

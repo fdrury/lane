@@ -9,9 +9,9 @@
 // the repository, coreutils' numfmt.lane, is 135_232 bytes.
 constant SOURCE_LIMIT__COUNT_I := 1_048_576__count_i;
 
-// The largest whole number written in binary or hex and named, 2^127 - 1
-// (LN-1576), as for one in decimal.
-constant CODE_LIMIT__COUNT_I := 170_141_183_460_469_231_731_687_303_715_884_105_727__count_i;
+// The largest whole number written in binary or hex and named, 2^255 - 1
+// (LN-1576, LN-1940), as for one in decimal.
+constant CODE_LIMIT__COUNT_I := 57_896_044_618_658_097_711_785_492_504_343_953_926_634_992_332_820_282_019_728_792_003_956_564_819_967__count_i;
 
 // What a number token's `keyword__count_i` says (LN-1144): 0 for a bare
 // number; NAMED_NUMBER__COUNT_I for a named one, whose unit and letter
