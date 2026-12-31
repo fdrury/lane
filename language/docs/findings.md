@@ -17827,20 +17827,22 @@ so the boundary can't check it, and a routine taking or giving one is
 refused (L1421). To build: fold the bounds to steps where the IR is
 lowered, then cross as `int64_t` with "steps of 0.1" in the comment.
 
-#### LN-2328: Array and text results, nullable values, arrays of records and named text types don't cross yet
+#### LN-2328: Text results, nullable values, arrays of records and named text types don't cross yet
 - Status: open
 - Source: C interoperability build, 2026-12-31
 - Rules: R54
 
 The boundary takes whole numbers, floats, flags, characters, bit
 patterns, bytes, members of a choice, records of those (with text kept
-in a record), and arrays and text of scalars; a routine whose result is
-an array or text, or which takes or gives a nullable value, a
-collection, a 128-bit number, an array of records or texts, or a named
-text type, is refused (L1421). An array result is the next to build: C
-passes a buffer of the size the header gives (`#define
-THERMOSTAT_..._LENGTH 16`), as Lane passes a destination today. A
-nullable value would cross as its value and a presence flag.
+in a record), arrays and text of scalars, and array results of fixed
+lengths (C gives a buffer of the lengths the header's `#define`s state,
+`P_SPREAD__COUNT_I_RESULT_LENGTH_1`, and Lane fills it). A routine whose
+result is text or an array whose length is known only when running, or
+which takes or gives a nullable value, a collection, a 128-bit number,
+an array of records or texts, or a named text type, is refused (L1421).
+A text result is the next to build: C gives a buffer of the longest
+`return`'s capacity and gets the length back beside it. A nullable value
+would cross as its value and a presence flag.
 
 #### LN-2329: The library runs on its own stack; a stop's return conflicts with hardware shadow stacks
 - Status: open
@@ -17927,16 +17929,18 @@ dropped. The error should be at the declaration and say that `reading`
 is a keyword (as L0410 says a name is taken). The example names its
 record `room_state`.
 
-#### LN-2335: A library is always a development build
+#### LN-2335: A library takes no listing or debug information yet
 - Status: open
 - Source: C interoperability build, 2026-12-31
 - Rules: R54, R115
 
-`--library` keeps every run-time check the compiler can't prove never
-fails, as `--checks needed` does; `--checks none` (a proven build) and
-`--checks all` are not taken with it yet, nor `--listing` or
-`--debug-info`. The boundary's own checks are always kept: they are the
-argument checks a proven build would rely on.
+`--library` takes `--checks needed|all|none` as an executable's build
+does: `none` builds only if every run-time check the entry points reach
+is proven (L0853), and the boundary's own checks of what C passes are
+kept in every build, as the checks a proof of the body relies on. It
+doesn't take `--listing` or `--debug-info` yet: the trace for a listing
+is recorded (a proven build reads it), but no listing is written, and
+the object has no DWARF or CodeView for a C debugger to step into Lane.
 
 #### LN-2336: The Linux C runs skip when WSL is down
 - Status: open
@@ -17948,7 +17952,10 @@ The two Linux tests that build a C program against the library with gcc
 `every_kind_of_boundary_value_crosses_and_is_checked_on_linux`) run it in
 WSL. During this build WSL did not answer (the service timed out), so
 both tests passed with only a note: the Linux object was read back and
-checked by the ELF test, but no C program linked it. The same C programs
-pass against the Windows object with the Microsoft C compiler. A skipped
+checked by the ELF test, and LLVM's linker (`rust-lld`, which rustup
+installs) links it into an executable and into a shared library
+(`a_linker_takes_the_elf_object`), but no C program ran against it. The
+same C programs pass against the Windows object with the Microsoft C
+compiler. A skipped
 run should be visible in the suite's summary rather than only in the
 test's output; until then, run the two tests again when WSL answers.

@@ -118,7 +118,11 @@ through the entry point's epilogue. Each entry point saves the C
 convention's callee-saved registers (Lane's code may change any but rsp
 and rbp), stores its register arguments, and reads every argument from
 there or from the caller's stack, so the two conventions differ only in
-where each argument is (`c_places`).
+where each argument is (`c_places`). The result goes to a slot in the
+entry point's frame on Lane's stack, and a record or an array of fixed
+lengths is copied from there to C's buffer once the call returns. A
+proven build (`--checks none`) checks the library's trace as an
+executable's is checked (`certify_trace`).
 
 ## The Cortex-M4 target (`thumb/`, LN-1879)
 

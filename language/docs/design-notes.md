@@ -156,7 +156,7 @@ a real name carries its unit (L0406).
 | R51 | Retired (LN-316): there is no `++`, `--`, `+=`, `-=`, `*=`, or `/=`. A change is an assignment, `x := x + 1__count_i;` (6.2). Each shortcut is a targeted error whose fix-it is the assignment (L0111, L0110). | Retired; the errors are implemented |
 | R52 | Lane stands alone: a self-hosted native toolchain takes priority over using existing tools as a certification shortcut. Reviewer advice is adopted only where it doesn't compromise this. | Decided |
 | R53 | **No program-wide globals.** State is passed as parameters and returned, often as records. State that persists is the state a task's step takes and returns (LN-500). Tasks and interrupts share data only through shared values and channels; there are no protected objects (LN-502). External data uses the calibration and register storage classes. | Decided; tasks, shared values, channels, and the health step built in stage 0 on the VM, a program with tasks refusing module-level variables (11.1, L0854 to L0859, L0863, L0864), with WCET and response times from `lane timing` (12.3); the kernel not yet (LN-500 to LN-512) |
-| R54 | Lane is callable from C: C-ABI exports, C headers generated from `.liner` specs, explicit boundary layouts, an initialization entry point, and validation of incoming values at the boundary. | Decided; built in stage 0 for x86-64 Windows and Linux (`lane build --library`, 13.4; LN-2320 to LN-2335); the Cortex-M4 not yet (LN-2330) |
+| R54 | Lane is callable from C: C-ABI exports, C headers generated from `.liner` specs, explicit boundary layouts, an initialization entry point, and validation of incoming values at the boundary. | Decided; built in stage 0 for x86-64 Windows and Linux (`lane build --library`, 13.4; LN-2320 to LN-2336); the Cortex-M4 not yet (LN-2330) |
 | R55 | `else if` arms are evaluated in order and the first true arm runs, as in C. Arms need not be exclusive, but an arm whose condition the checker proves always false where it is tested, the arms above it false, never runs, and one proved always true makes the arms below it dead: both are errors (L0728, R100, LN-1488). | Decided; implemented |
 | R56 | Multi-dimensional arrays name their dimensions, e.g. `variable grid__flag[x: 140__count_i][y: 140__count_i] := { all := false };`, indexed `grid__flag[x: first + 3__count_i][y: first + 5__count_i]`, viewed `grid__flag[x: all][y: first + 2__count_i]`, with length `grid__flag.x.capacity()`. Each dimension has its own bracket with its name (LN-1656), so a row `grid__flag[x: first + 3__count_i]` reads as the start of an element; the form before LN-1656, every dimension in one bracket with commas, is L0221. Every index and view names its dimensions in declaration order, whole dimensions at the end left out (R84); a parameter names them without sizes, `grid__flag[x:][y:]`, and an argument (or a whole array assigned or returned) names the same ones in the same order, or maps its own to them in the call, in any order, `total__count_i(grid__flag[x is row][y is column])`, which turns it when the order differs (LN-475). A one-dimensional array names none. See 10.1. A view may rename a dimension it keeps whole, `other__count_i[row is x][col is y]`, in the declared order, so arrays of other names meet in one array operation (LN-596, 10.7); the arrays of an operation name the same dimensions in the same order (L0637). | Decided (owner, 2026-11-20; mapping, 2026-11-21); implemented in stage 0, on every engine and natively (L0633-L0639), renaming in a view (LN-596) too |
 | R57 | No overloading of names or operators. | Decided |
@@ -5862,7 +5862,7 @@ use local flight::control::pid { update };
 Linux).** A package's `.liner` says what C may call:
 
 ```
-lane build thermostat.lane --library [--target linux-x86-64] [-o thermostat.o] [--header thermostat.h]
+lane build thermostat.lane --library [--target linux-x86-64] [-o thermostat.o] [--header thermostat.h] [--checks needed|all|none]
 lane header thermostat.lane [-o thermostat.h]
 ```
 
@@ -5876,7 +5876,11 @@ and only `kernel32` on Windows, and its only global symbols are the
 entry points, so nothing else clashes with a name of the C program
 (`native/object.rs`, `native/library.rs`, `native/codegen/export.rs`).
 `projects/examples/c-interop` is a package, `thermostat`, and a C
-program that calls it, `main.c`.
+program that calls it, `main.c`. `--checks` is as for a program
+(LN-1334): `none` is a proven library, built only if every run-time
+check the entry points reach is proven (L0853 lists each one that
+isn't); the boundary's checks of what C passes stay in every build, as
+they are the checks a proof of the body relies on.
 
 - **Names.** Routine `gap__tenths_celsius_i` of package `thermostat` is
   `thermostat_gap__tenths_celsius_i` in C, its unit still in its name;
@@ -5905,14 +5909,16 @@ program that calls it, `main.c`.
   | member of a choice | `int32_t`, its position, with a `#define` per member |
   | record | a struct with Lane's own layout (each field at its natural alignment, as C lays it out), passed by `const` pointer; text kept in a record is `struct { int64_t length; char characters[n]; }` |
   | array or text of scalars | `const T *` and an `int64_t` length per dimension |
+  | array result of fixed lengths | `T *result`, a buffer C gives of the lengths the header's `#define`s state (`THERMOSTAT_SPREAD__COUNT_I_RESULT_LENGTH`), filled row after row |
 
   The header checks each record's size and every field's offset with
   the C compiler (an array of size -1 if they differ), states each
   value's range or kind in a comment, and copies each routine's Lane
   signature, its ranges and proof lines, above its prototype. Fixed-point
   numbers (LN-2327), nullable values, collections, 128-bit numbers,
-  arrays of records or texts, named text types, and array or text
-  results (LN-2328) don't cross yet: a routine that takes or gives one
+  arrays of records or texts, named text types, text results and array
+  results whose length is known only when running (LN-2328) don't cross
+  yet: a routine that takes or gives one
   is refused (L1421). Nor may a library's routines use the process
   built-ins, whose process belongs to the C program (L1422).
 - **Initialization.** `thermostat__init()` sets up the standard handles
@@ -6100,7 +6106,7 @@ interpolation, lookup tables; unit- and frame-aware) and `plotting`
   checked before anything runs, and a stop returned to C as a status.
   Tested by compiling a C program against it with gcc (WSL) and the
   Microsoft C compiler. Not yet: the Cortex-M4 (LN-2330), fixed-point
-  values and array results (LN-2327, LN-2328).
+  values, text results and arrays of records (LN-2327, LN-2328).
 - **Cortex-M4 target** (`lane build file.lane --main <procedure>
   --target cortex-m4`, or a bakery target whose chip's core is one;
   LN-1879): an ELF32 image for bare metal, from the same IR, with no
