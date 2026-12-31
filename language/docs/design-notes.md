@@ -4418,8 +4418,10 @@ listed at the end.
 - **On the VM**, which has no real time, a scenario's
   `overrun(IDLE_CONTROL__TASK_PART);` makes that task's next job
   overrun: it runs, then is stopped before it returns, and the fault is
-  reported at its release plus its budget (LN-1302). Every fault is
-  written to the run's output, with or without a health step (LN-1303).
+  reported at its release plus its budget (LN-1302). Every job takes no
+  logical time; a mode where each takes its budget is not built
+  (LN-1266, LN-2353). Every fault is written to the run's output, with
+  or without a health step (LN-1303).
 - **Timing** (12.3): `lane timing` gives each function's WCET, each
   step's against its budget, and each task's response time against its
   deadline, with the connections between tasks and the steps that read
@@ -4470,13 +4472,32 @@ listed at the end.
   - **Real time on a host** (LN-2242, LN-2248): `lane build test.lane
     --real-time` paces the same instants by the host's clock: each
     waits until its time comes (no tick: one wait to the next instant),
-    each job is measured, and one past its budget is written as a fault
-    with the time it took, its results kept, since a host can't stop a
-    job as a target's timer can; `clock_time()` reads the host's clock.
-    The clock counts seconds, milliseconds, microseconds or
-    nanoseconds, known by name (L1401). The host calls are a clock
-    layer of three routines (start, now, wait until), which a target
-    gives from its timer.
+    and `clock_time()` reads the host's clock. The clock counts
+    seconds, milliseconds, microseconds or nanoseconds, known by name
+    (L1401). The host calls are a clock layer of three routines (start,
+    now, wait until), which a target gives from its timer.
+  - **Budgets, one response on every engine** (LN-508, LN-2352): each
+    job is measured on the host, and one past its budget is stopped at
+    its end, as the VM stops a job a scenario overruns: its task keeps
+    its old state, nothing it published is seen, what it sent stays
+    sent, the fault is reported at its release plus its budget (with
+    how long it ran: "fault: `worker` overran its budget and was
+    stopped, after 3130000 ns on the host against 1 microseconds"), and
+    the health step is told. A host can't interrupt a job as a target's
+    budget timer can, so this is the latest such a timer could stop it;
+    the results are those of a stopped job, and the real-time run of a
+    scenario writes what the VM writes for the same scenario with
+    `overrun` for those jobs (tested). What follows a stop is the health
+    step's: the kernel neither stops the task for good nor the system
+    (LN-2352). ARINC 653's health monitor hands a process's deadline
+    miss to its partition's error handler; OSEK and AUTOSAR OS timing
+    protection call a ProtectionHook that answers terminate the task,
+    the application, or shut down; Ada's `Ada.Execution_Time.Timers`
+    call a handler the program gives, though the Ravenscar profile
+    excludes them, so a Ravenscar program checks at the job's end, as
+    Lane's host does. Lane's kernel does the one thing every one of
+    them does first (stop the job, keep the invariants) and leaves the
+    rest to a step the bakery declares.
   - **How others do it.** OSEK and AUTOSAR OS generate a configuration
     (tasks, priorities, alarms, counters) that a kernel written in C
     reads; Oven's tables are that configuration, and a later AUTOSAR
@@ -4532,7 +4553,8 @@ listed at the end.
   that stop an overrunning job; its tests match the VM's runs.
 
 Not built yet: budgets enforced on a target, by the kernel's budget
-timer (LN-508); Taster's coverage of the coupling (5.3); Oven on a
+timer interrupting the job (LN-508; on the VM and a host a job is
+stopped at its end, LN-2352); Taster's coverage of the coupling (5.3); Oven on a
 target, with a partition's windows on its timer; budgets per window in
 `lane timing` (LN-2252); and multicore (3.9),
 with data placed per core, cross-core communication only through
@@ -5022,6 +5044,20 @@ function on the shared IR (13.11), for one simple core:
   `cost_div: 40,`. Such a target needs no `system` until Lane has a back
   end for its core. With none, the abstract core runs one cycle per unit
   of the clock (LN-1307). No `.lane` source states a time.
+- **Function budgets** (LN-1315): the target block may hold any
+  function to a time on its chip, `budget_filtered__rpm_i:
+  50__microseconds_i,`, so a library routine has a time on one chip
+  without a time in its source. `lane timing` turns the budget into the
+  core's cycles (by `cycles_per__<unit>`, or one cycle per unit of the
+  clock with no speed), rounded down, and checks the function's WCET
+  against it: over it, or with no bound, is L1436, reported as L0874 is
+  for a step (a warning, an error with `--checks none`). The name is the
+  function's as the table of functions writes it, or its last part
+  after the module's; a name no function has is L1437, with the nearest
+  name, as L0883 gives the nearest opcode for `cost_`; a unit that
+  doesn't convert to the core's is L1438. aiT and OTAWA check a time
+  against a WCET too, from an annotation file beside the binary; SPARK
+  and Ada state none; Lane keeps the time in the bakery, per chip.
 - **Paths.** Every loop is a context a `restart` jumps back to, and every
   other jump goes forward, so a WCET is the longest path: each loop
   counts as its passes times its longest pass, innermost first, and each
@@ -5047,9 +5083,10 @@ function on the shared IR (13.11), for one simple core:
   warning, and an error with `--checks none`; `lane check` reports L0875
   alone, since a missing loop bound needs no timing model (a warning,
   and an error with `lane check --checks none`); and a proven build refuses
-  all three. `lane build` refuses every program with tasks until the
-  kernel exists (L0701), so today `lane build --checks none` reports L0873 to
-  L0875 first, with the target's model, then that.
+  all three. `lane build` builds a program with tasks only through a test
+  program (L0701), so `lane build --checks none` on the program alone
+  reports L0873 to L0875 and L1436 first, with the target's model, then
+  that.
 
 ```
 $ lane timing idle_speed.lane
@@ -5065,10 +5102,13 @@ tasks, highest priority first
   name               kind       priority  release                  deadline  budget  blocking  response  verdict
   overspeed_switch   interrupt  1         vector exti3, 500 apart  200       5       1         6         met
   ...
+
+function budgets (target ecu, LN-1315)
+  function                  WCET cycles  budget           budget cycles  verdict
+  filtered__speed_filter    193          50 microseconds  5000           covered
 ```
 
-Not built: the WCET of the proven build's code (LN-1313), budgets on
-functions in a target block (LN-1315), the stack depth, the kernel's own
+Not built: the WCET of the proven build's code (LN-1313), the stack depth, the kernel's own
 time (LN-1312), and cores with caches or multicore interference, which
 need abstract cache models or measurement (the proposal exports Lane's
 loop bounds to such tools instead).
@@ -5584,16 +5624,27 @@ for the owner (LN-833).
   `lane timing` uses: `cycles_per__<unit>`, its core's cycles in one unit
   of time the recipes declare (L0876 if it isn't one; a speed, not a
   time, so its key names the unit, LN-1260), and
-  `cost_<opcode>`, any IR opcode's cycles. A target with a speed needs no
-  `system`: Lane analyses it, and `lane build --target` refuses it until
-  Lane has a back end for its core (LN-1306).
+  `cost_<opcode>`, any IR opcode's cycles, and `budget_<function>`, a
+  time a function must fit on this chip (LN-1315), written as a task's
+  budget is, a named number (`budget_filtered__rpm_i: 50__microseconds_i,`;
+  the unit in the key, `budget_filtered__rpm_i__microseconds: 50,`, is
+  L0314, LN-2354). A target with a timing model needs no `system`: Lane
+  analyses it, and `lane build --target` refuses it until Lane has a back
+  end for its core (LN-1306).
 
   ```
   target ecu {
       cycles_per__microseconds: 100,
       cost_div: 40,
+      budget_filtered__rpm_i: 50__microseconds_i,
   }
   ```
+
+  A task's budget stays in its block, chip-independent in the sense that
+  the kernel enforces it on every target; a function's budget belongs to
+  one chip, so it lives in that chip's target block (LN-510), as an
+  AUTOSAR timing extension gives a runnable an execution time per ECU
+  configuration, not in the component's code.
 - **`limits`** sets the parser's `nesting` (256 by default, up to 4096),
   the `operators` in one expression (10,000, up to 100,000), and an
   array's `dimensions` (8, at most 8), for every file of the build

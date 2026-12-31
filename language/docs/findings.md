@@ -1119,7 +1119,7 @@ the runtime (AUTOSAR category 1) that only touch registers. Recommended:
 (a): one kind of handler, always analysed.
 
 #### LN-508: A job that overruns its budget
-- Status: fixed in part (79cc311, a9391c1): decided (owner, 2026-11-26): (a) an overrunning job is stopped, its old state kept, and a health step told. Built: a `health` block declares the health step (LN-1300), told of each fault as a `Task_Fault` (LN-1301); on the VM a script's `overrun` line stops a job at its end, its task keeping its old state and its publications never seen, and the fault is reported when its budget runs out (LN-1302); `lane timing` checks each step's WCET against its budget (L0874); still to build: the kernel's budget timer on a target (LN-511)
+- Status: fixed in part (79cc311, a9391c1, 1b42e0a): decided (owner, 2026-11-26): (a) an overrunning job is stopped, its old state kept, and a health step told. Built: a `health` block declares the health step (LN-1300), told of each fault as a `Task_Fault` (LN-1301); on the VM a script's `overrun` line stops a job at its end, its task keeping its old state and its publications never seen, and the fault is reported when its budget runs out (LN-1302); `lane timing` checks each step's WCET against its budget (L0874); Oven's real-time mode on a host stops a job measured past its budget at its end, with the VM's response (LN-2352); still to build: the kernel's budget timer on a target (LN-511)
 - Source: [proposal](proposals/concurrency-and-timing.md) 4.4
 - Rules: R38, R53
 
@@ -1141,7 +1141,7 @@ clock. The bakery names the time unit, a reading from the recipe.
 Recommended: (b).
 
 #### LN-510: Timing budgets in source
-- Status: fixed in part (7ad1d00, a9391c1): decided (owner, 2026-11-26), no absolute times in `.lane` source (no `within`); task budgets in the bakery, optional per-function budgets in a target block; source holds only chip-independent bounds. Built: budgets per task in the bakery, at most the deadline (L0863), and no `within`; the timing model in a target block, `cycles_per__<unit>` and `cost_<opcode>` (LN-1306); `lane timing` with every function's WCET and each step's against its budget (L0874); still to build: enforcing budgets (the kernel, LN-511), and per-function budgets in a target block (LN-1315)
+- Status: fixed in part (7ad1d00, a9391c1, 1b42e0a, 84c162c): decided (owner, 2026-11-26), no absolute times in `.lane` source (no `within`); task budgets in the bakery, optional per-function budgets in a target block; source holds only chip-independent bounds. Built: budgets per task in the bakery, at most the deadline (L0863), and no `within`; the timing model in a target block, `cycles_per__<unit>` and `cost_<opcode>` (LN-1306); `lane timing` with every function's WCET and each step's against its budget (L0874); per-function budgets in a target block, `budget_<function>: 50__microseconds_i,`, checked by `lane timing` (L1436 to L1438, LN-1315, LN-2354); budgets enforced on the VM (a scenario's `overrun`) and by Oven on a host in real time, a job measured past its budget stopped at its end with the VM's response (LN-2352); still to build: a target's budget timer that interrupts the job (the Cortex-M4 kernel, LN-511)
 - Source: [proposal](proposals/concurrency-and-timing.md) 4.3
 - Rules: R93, R115; related LN-206
 
@@ -1151,7 +1151,7 @@ WCET reported by `lane timing`; (b) also a proof line on a function,
 (a) now; (b) later, for libraries.
 
 #### LN-511: The runtime
-- Status: fixed in part (bfaa10a; Oven, native kernel build 2026-12-30): decided (owner, 2026-11-26), (c). Built: Oven, Lane's own kernel, phase 1: `lane build` on a test program compiles its scenario and the program with tasks it drives into one x86-64 executable (PE and ELF) whose kernel runs the tasks in logical time as the VM does (releases, priorities, deadlines, budgets and overruns, logical execution time, channels that drop their oldest item, interrupts the scenario raises, the health step), its tables generated from the bakery as data and its loop as native code (LN-2240, LN-2244), checked byte for byte against the VM for every scenario the tests run and the idle speed example; two programs run together and joined by links (LN-2247), checked against the brake-by-wire example; device registers simulated as the VM does; a program with tasks alone still has no main to build (L0701). Still to build: what Oven refuses (L1400, LN-2243: watching some kinds of value, arrays and text on connections), a real-time mode (LN-2242), a target's kernel (Thumb-2 with SysTick), then AUTOSAR Classic
+- Status: fixed in part (bfaa10a; Oven, native kernel build 2026-12-30): decided (owner, 2026-11-26), (c). Built: Oven, Lane's own kernel, phase 1: `lane build` on a test program compiles its scenario and the program with tasks it drives into one x86-64 executable (PE and ELF) whose kernel runs the tasks in logical time as the VM does (releases, priorities, deadlines, budgets and overruns, logical execution time, channels that drop their oldest item, interrupts the scenario raises, the health step), its tables generated from the bakery as data and its loop as native code (LN-2240, LN-2244), checked byte for byte against the VM for every scenario the tests run and the idle speed example; two programs run together and joined by links (LN-2247), checked against the brake-by-wire example; device registers simulated as the VM does; a program with tasks alone still has no main to build (L0701). Still to build: what Oven refuses (L1400, LN-2243: watching some kinds of value, arrays and text on connections), a target's kernel (Thumb-2 with SysTick), then AUTOSAR Classic. Real-time mode on a host is built (LN-2242, LN-2248), and enforces budgets (1b42e0a): a job measured past its budget is stopped at its end, its state and publications dropped and the health step told, as the VM does (LN-2352)
 - Source: [proposal](proposals/concurrency-and-timing.md) 7
 - Rules: R15, R52
 
@@ -11333,7 +11333,7 @@ checks its types, units, ranges, and names, which the script reader
 checked only in part). The order at one instant changed too (LN-1362).
 
 #### LN-1266: On the VM every job takes no logical time
-- Status: decided (owner, 2026-11-30): as built (bfaa10a), every job takes no logical time on the VM; a mode where jobs take their budget comes later
+- Status: decided (owner, 2026-11-30): as built (bfaa10a), every job takes no logical time on the VM; a mode where jobs take their budget comes later (not built: LN-2353, which explains why); `lane timing` names each channel a target may deliver sooner than the VM (84c162c)
 - Source: concurrency build, 2026-11-29; proposal 3.5, 7.2
 - Rules: R110; LN-503, LN-509
 
@@ -11669,7 +11669,7 @@ ranges don't bound the length. Expected: the list to show such a
 function's WCET per item of the length.
 
 #### LN-1315: Budgets on functions in a target block are not built
-- Status: open
+- Status: fixed (84c162c): `budget_<function>: 50__microseconds_i,` in a target block, a named number as any time (LN-2354); `lane timing` checks the function's WCET against it in the core's cycles (L1436, a warning, an error with `--checks none`), an unknown name is L1437 with the nearest, and a unit that doesn't convert is L1438
 - Source: concurrency build, 2026-11-29; LN-510's status ("optional per-function budgets in a target block")
 - Rules: LN-510
 
@@ -17256,7 +17256,7 @@ Recommended: (a) as the default, and (c) when the real-time mode is
 built, since only (a) can be compared with the VM.
 
 #### LN-2242: A real-time mode on the host
-- Status: decision needed (built in part as (1)(a), (2)(a), (3)(a): LN-2248)
+- Status: decision needed (built in part as (1)(a), (2)(a), (3)(a): LN-2248; (2) now stops a job measured past its budget at its end, its results dropped, LN-2352, 1b42e0a)
 - Source: native kernel build, 2026-12-30; LN-511, LN-508
 - Rules: LN-508, LN-509
 
@@ -17402,7 +17402,7 @@ the partner's code is reported without its source line: the partner's
 source files aren't passed to the build. That part is open.
 
 #### LN-2248: Real-time mode on a host: how long one unit of the clock is
-- Status: decision needed (built as (a))
+- Status: decision needed (built as (a)); a job past its budget no longer keeps its results (LN-2352, 1b42e0a)
 - Source: native kernel build, 2026-12-30; LN-2242
 - Rules: R25, R101, LN-508, LN-2241
 
@@ -17685,3 +17685,125 @@ Oven, round 3: tasks under a SysTick kernel on the Cortex-M4 (LN-2005),
 the device registers they own (LN-2006), budgets the kernel enforces
 (LN-508, LN-510, LN-511), and per-function budgets in a target block
 (LN-1315).
+
+#### LN-2352: What the kernel does with a job past its budget, on every engine
+- Status: decision needed (built as (a), 1b42e0a)
+- Source: kernel round 3 build, 2026-12-31; LN-508, LN-2242 (2), LN-2248
+- Rules: R38, R53; LN-508, LN-1302, LN-1303
+
+LN-508 decided that a job past its budget is stopped, its task keeps
+its old state, nothing it published is seen, and the health step is
+told. The VM did that for a job a scenario overruns (LN-1302); real-time
+mode on a host measured each job and wrote a late fault but kept the
+job's results (LN-2242 (2)(a)). Built: a job measured on the host past
+its budget is now stopped at its end, exactly as the VM stops one: its
+state is dropped (the task keeps the old one), its publications are
+dropped (under logical execution time they were still waiting for the
+deadline), what it sent stays sent, the fault is reported at its release
+plus its budget, and the health step is told. That is the latest a
+budget timer could stop it, so every engine gives one coded response,
+and the real-time run of a scenario writes what the VM writes for the
+same scenario with `overrun` for those jobs, but for the time each ran:
+"10001 microseconds: fault: `worker` overran its budget and was stopped,
+after 3130000 ns on the host against 1 microseconds
+(OVERRUN__TASK_FAULT_KIND, WORKER__TASK_PART)"
+(`real_time_mode_paces_the_instants_and_stops_a_job_past_its_budget`).
+
+The choice still to make is what follows a stop. Options: (a) the job
+is stopped and the health step told; the task is released again at its
+next period as usual, and anything more is the health step's to do
+(built); (b) the kernel stops the task for good after N overruns, a
+count in its block (`overruns: 3,`), and tells the health step; (c) the
+kernel stops the whole system at the first overrun and runs a safe-state
+routine. A tiny example: `worker` runs every 40 ms and overruns at 10,
+50 and 90 ms. With (a) each of those jobs is stopped, the health step
+hears three times, and `worker` runs again at 130 ms; with (b) and
+`overruns: 2,` it never runs after 50 ms; with (c) nothing runs after
+10 ms. How others do it: ARINC 653's health monitor looks the error up
+in tables configured when integrating and gives a process-level error
+to the partition's error handler, a process the application writes,
+which may stop the process, restart the partition, or carry on; OSEK and
+AUTOSAR OS timing protection call a ProtectionHook the integrator
+writes, whose answer is to terminate the task, terminate or restart its
+application, or shut the system down; Ada's
+`Ada.Execution_Time.Timers` call a handler the program gives when a
+task's processor time reaches a limit, but the Ravenscar profile
+excludes that package (it keeps `Ada.Execution_Time`, to read a task's
+time), so a Ravenscar program detects an overrun itself, at the job's
+end, as Lane's host does. Every one of these first stops the job and
+then asks code the system's builder wrote; none fixes (b) or (c) in the
+kernel. Recommended: (a), with (b) and (c) as the health step's own
+choices once it can make them: two built-ins only the health step may
+call, `stop_task(PART)` and `stop_system()`, are not built (LN-2355 is
+the case where the health step itself overruns).
+
+#### LN-2353: A VM mode where every job takes its budget: not built
+- Status: decision needed (not built; recommended (b), built in 84c162c)
+- Source: kernel round 3 build, 2026-12-31; LN-1266, LN-1302 (c)
+- Rules: R110; LN-503, LN-1266
+
+LN-1266 left for later a VM mode where each job takes its budget as
+logical time. Not built here, because it is neither cheap nor, alone,
+useful. Under logical execution time a shared value's reads and
+publications depend only on release times and deadlines, so a job's
+length changes nothing there; it changes only what a channel delivers,
+when a job above a receiver preempts the receiver's running job and
+sends, and that job's next `received` takes the item. To show that the
+VM must stop a job in the middle and resume it after the higher job:
+the interpreter would keep a stack per job and switch between them, and
+map executed instructions to time by the timing model's cycles; Oven
+would need the same to stay byte for byte equal. And a job taking
+exactly its budget (or its WCET) is still one timing among many: where
+in the job the `received` falls decides what it sees. A rough estimate:
+an agent day and a few million tokens for both engines, for a result a
+test can't rely on. Options: (a) nothing now; (b) `lane timing` names
+each channel where a target may deliver sooner than the VM: a receiver
+that takes items with `received` (not an event task, whose item is its
+parameter) and a sender above it; (c) the preemptive VM mode, each job
+its budget or its WCET as logical time. A tiny example of (b):
+`sender` (deadline 500 microseconds) sends on `samples__count_i_channel`
+and `poller` (deadline 1 ms) takes from it with `received`; the report
+writes "samples__count_i_channel: on a target, `sender` may send while
+a job of `poller` runs, and that job's `received` may take the item; on
+the VM it never does". Recommended and built: (b), which costs one
+table walk and names the coupling a reviewer must think about;
+(c) when a test needs a target's interleavings, together with Taster's
+coverage of the coupling (5.3).
+
+#### LN-2354: A function's budget is a named number, not a unit in its key
+- Status: decision needed (built as (a), 84c162c)
+- Source: kernel round 3 build, 2026-12-31; LN-1315 ("`budget_<function>__<unit>: N,`"), LN-1260
+- Rules: LN-510, LN-1260
+
+LN-1315 wrote a function's budget with its unit in the key, as a core's
+speed is (`cycles_per__microseconds: 100,`). Options: (a) a named
+number, as every other time in the bakery: `budget_filtered__rpm_i:
+50__microseconds_i,`; (b) the unit in the key: `budget_filtered__rpm_i__microseconds:
+50,`; (c) a block per function, `budget filtered__rpm_i { target: ecu,
+time: 50__microseconds_i, }`. Built: (a). LN-1260 made every time a
+named number and refuses a time's unit in its key (`every__milliseconds`
+is L0314); `cycles_per__` keeps its unit in the key only because a speed
+is cycles in a unit, not a time. And a function's own name holds `__`
+(`filtered__rpm_i`), so (b) puts two in one key and must split at the
+last. (b) as written is L0314, whose help gives the (a) form. (c) would
+let a budget name its function with its module's path, but splits one
+chip's timing model over several blocks.
+
+#### LN-2355: A health step that overruns is told of its own overrun
+- Status: decision needed (built as (a))
+- Source: kernel round 3 build, 2026-12-31; LN-2352
+- Rules: LN-508, LN-1300
+
+The health step is an event task with a budget like any other. Stopped
+at its budget (measured past it in real time, or by a scenario's
+`overrun(MONITOR__TASK_PART)` on the VM), its fault goes on its own
+fault channel, which releases it again after its separation; a health
+step that always overruns then runs once per separation forever, each
+time stopped, telling itself. Options: (a) as built, it is told like
+any task; (b) its own overrun is written to the run's output (and on a
+target counted) but not told to it; (c) its overrun is the safe state
+(LN-2352 (c)). A tiny example: with a 5 ms separation, (a) gives a fault
+every 5 ms until the run ends, (b) one line, (c) a stop. ARINC 653
+raises an error in a partition's error handler to the partition level
+(the module's tables decide, often a restart), never to the handler
+again. Recommended: (b) now, (c) once a safe state exists.
