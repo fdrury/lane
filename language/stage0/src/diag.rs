@@ -3763,6 +3763,26 @@ pub const EXPLANATIONS: &[(&str, &str, &str)] = &[
         "A job runs inside one window of its partition (LN-2249, LN-2252); an event task's job waits for a window with room for its budget.\n      Fix: make a window of the partition at least as long as the task's budget, or shorten the budget.",
     ),
     (
+        "L1430",
+        "A test program the Cortex-M4 kernel doesn't run yet",
+        "`lane build --target cortex-m4` on a test program (LN-1265) compiles its scenario and \
+      the program with tasks it drives into one image, with Oven running the tasks on SysTick \
+      (LN-2005). It runs periodic, event and interrupt tasks, the health step, shared values \
+      and channels of single values (not characters) and records of them, and device \
+      registers; not yet programs joined by links, a time table of partitions, or a \
+      connection or state that holds an array, text or nullable value (LN-2343). The message \
+      names what it doesn't run.\n\
+      Fix: run the test program on the VM, `lane run`, or build it for x86-64.",
+    ),
+    (
+        "L1431",
+        "The Cortex-M4 kernel needs a clock counting a known unit of time",
+        "Oven on the Cortex-M4 sets SysTick in the core's cycles (LN-2341), so it must know how \
+      long one unit of the program's clock is: the clock counts seconds, milliseconds, \
+      microseconds or nanoseconds, by those names, as `--real-time` asks on a host (L1401).\n\
+      Fix: `unit release_microseconds is reading of microseconds;` as the clock.",
+    ),
+    (
         "L1080",
         "More publications wait for their deadlines than Oven keeps (run time)",
         "Under logical execution time (LN-503) what a job publishes is seen at its deadline, so \

@@ -174,7 +174,55 @@ pub(crate) fn agree(l: &Loaded, entry: &str) -> String {
             }
         }
     }
+    // The Cortex-M4 kernel too (LN-2005), where the scenario's results
+    // don't depend on the target's clock: a step that reads
+    // `clock_time()` reads the cycles counted, which the VM can't know.
+    let reads_clock = l
+        .sources
+        .file_table()
+        .iter()
+        .any(|(_, src)| src.contains("clock_time("));
+    if !reads_clock {
+        if let Some(m4) = on_cortex_m4(l, entry) {
+            assert_eq!(m4, vm, "the Cortex-M4 kernel and the VM disagree on `{entry}`");
+        }
+    }
     vm.stdout
+}
+
+/// The scenario built for the Cortex-M4 with Oven on SysTick (LN-2005)
+/// and run in the emulator: `None` where the emulator isn't installed;
+/// a note and `None` for what the kernel doesn't run yet (L1430).
+pub(crate) fn on_cortex_m4(l: &Loaded, entry: &str) -> Option<Ran> {
+    let system = l.system.as_ref().expect("a test program's system");
+    let built = crate::native::thumb::build_tasks(
+        &l.program,
+        system,
+        entry,
+        l.sources.file_table(),
+        &crate::native::thumb::Layout::default_map(),
+        std::env::var("LANE_M4_MHZ")
+            .ok()
+            .and_then(|m| m.parse().ok())
+            .unwrap_or(crate::native::thumb::gen::kernel::DEFAULT_MHZ),
+    );
+    let elf = match built {
+        Ok(o) => o.elf,
+        Err(d) if d.code == "L1430" || d.code == "L1300" || d.code == "L1304" => {
+            eprintln!("note: the cortex-m4 kernel doesn't run `{entry}` yet: {}", d.message);
+            return None;
+        }
+        Err(d) => panic!(
+            "the scenario `{entry}` must build for the cortex-m4:\n{}",
+            l.sources.render(&d)
+        ),
+    };
+    let r = crate::native::thumb::tests::run_elf(entry, &elf, &[])?;
+    Some(Ran {
+        stdout: r.stdout,
+        error: code_in(&r.stderr),
+        exit: r.exit,
+    })
 }
 
 /// A project's test program, loaded and checked.

@@ -32,7 +32,7 @@ pub mod gen;
 pub mod layout;
 pub mod runtime;
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;
 
 use std::collections::HashSet;
 use std::process::ExitCode;
@@ -131,8 +131,41 @@ pub fn build_ir(
     files: Vec<(String, String)>,
     layout: &Layout,
 ) -> Result<Output, Diagnostic> {
+    build_inner(ir, start, exit_codes, files, layout, None)
+}
+
+/// The kernel's own stack, above the deepest step or scenario: its
+/// routines, and the exception frame of SysTick (LN-2005).
+const KERNEL_STACK: u64 = 512;
+
+/// Compile a test program's scenario and the program with tasks it
+/// drives, `system`, with Oven on SysTick (`gen/kernel.rs`, LN-2005), the
+/// core counting `cpu` cycles in one unit of the clock.
+pub fn build_tasks_ir(
+    ir: &Program,
+    start: &str,
+    exit_codes: Option<&[u8]>,
+    files: Vec<(String, String)>,
+    layout: &Layout,
+    system: &crate::tasks::System,
+    cpu: u64,
+) -> Result<Output, Diagnostic> {
+    build_inner(ir, start, exit_codes, files, layout, Some((system, cpu)))
+}
+
+fn build_inner(
+    ir: &Program,
+    start: &str,
+    exit_codes: Option<&[u8]>,
+    files: Vec<(String, String)>,
+    layout: &Layout,
+    tasks: Option<(&crate::tasks::System, u64)>,
+) -> Result<Output, Diagnostic> {
     refuse_binary64(ir)?;
     for (at, op) in ir.code.iter().enumerate() {
+        if tasks.is_some() {
+            break;
+        }
         match op {
             Op::CallBuiltin(ir::Builtin::Task(k), _) => {
                 let name = crate::builtins::TASK_BUILTINS[*k as usize];
@@ -154,6 +187,9 @@ pub fn build_ir(
     let entry = entry as usize;
     let mut g = gen::Gen::new(ir, files);
     g.declare_funcs()?;
+    if let Some((system, cpu)) = tasks {
+        g.k_setup(system, entry, cpu)?;
+    }
     let init = g.a.new_label();
     g.a.name_label(init, "lane_init");
     // The initialisation code's calls, and the main procedure's.
@@ -163,11 +199,17 @@ pub fn build_ir(
             roots.push(f as usize);
         }
     }
+    if tasks.is_some() {
+        roots.extend(g.k_roots());
+    }
     let order = reachable(ir, &roots);
     g.compile(None, init)?;
     for &f in &order {
         let label = g.funcs[f].label;
         g.compile(Some(f), label)?;
+    }
+    if tasks.is_some() {
+        g.k_emit()?;
     }
     // The stack: the deepest chain of frames from the main procedure or
     // the initialisation code. A recursion cycle (`-- recursion <= N;`)
@@ -220,8 +262,27 @@ pub fn build_ir(
         })?;
         stack = stack.max(d);
     }
+    // With tasks, a job runs below the scenario's `run_until` and the
+    // kernel's routines: the deepest step on top of the deepest
+    // scenario.
+    let mut tick = None;
+    let main_label = match &g.kern {
+        Some(k) => {
+            let (steps, main) = (k.k_steps(), k.main);
+            tick = Some(k.tick);
+            let mut most = 0u64;
+            for f in steps {
+                let d = deepest(&g, ir, f, &mut Vec::new()).ok_or_else(|| {
+                    gen::unsupported(ir.funcs[f].span, "recursion outside a stated cycle")
+                })?;
+                most = most.max(d);
+            }
+            stack += most + KERNEL_STACK;
+            main
+        }
+        None => g.funcs[entry].label,
+    };
     stack = stack.max(g.init_frame as u64) + RUNTIME_STACK as u64;
-    let main_label = g.funcs[entry].label;
     let (reset, patches) =
         g.rt.emit_reset(&mut g.a, &mut g.d, init, main_label, exit_codes, g.uses_fpu);
     let functions = order.len();
@@ -277,6 +338,13 @@ pub fn build_ir(
     let mut table = vec![stack_top, (code_base + code.label(reset)) | 1];
     let fault_addr = (code_base + code.label(fault)) | 1;
     while table.len() < vectors as usize {
+        // SysTick, exception 15: the kernel's timer (LN-2005).
+        if table.len() == 15 {
+            if let Some(t) = tick {
+                table.push((code_base + code.label(t)) | 1);
+                continue;
+            }
+        }
         // NMI, the four faults, the reserved words, SVCall, PendSV,
         // SysTick and the interrupts: the fault handler (the reserved
         // words are never taken).
@@ -328,6 +396,47 @@ pub fn build_ir(
         flash_bytes,
         ram_bytes: ram_needed,
     })
+}
+
+/// Build the test program `program`'s scenario `entry` and the program
+/// with tasks `system` it drives, with Oven on SysTick (LN-2005): the core
+/// clocked at `mhz` (`kernel::DEFAULT_MHZ` when the bakery names no
+/// speed, LN-2341).
+pub fn build_tasks(
+    program: &crate::ast::Program,
+    system: &crate::tasks::System,
+    entry: &str,
+    files: Vec<(String, String)>,
+    layout: &Layout,
+    mhz: u64,
+) -> Result<Output, Diagnostic> {
+    let Some(cpu) = gen::kernel::cycles_per_unit(&system.base, mhz) else {
+        return Err(Diagnostic::error(
+            "L1431",
+            Span::default(),
+            format!(
+                "the cortex-m4 kernel needs a clock that counts a unit of time it knows by name, and `{}` counts `{}` (LN-2341)",
+                system.program, system.base
+            ),
+        )
+        .with_help("count the clock in seconds, milliseconds, microseconds or nanoseconds: `unit release_microseconds is reading of microseconds;`"));
+    };
+    let lowered = ir::lower(program);
+    let (f, _) = crate::tasks::run::scenario(program, system, entry)?;
+    let codes = if f.result.is_some() {
+        crate::start::exit_codes(program, f)
+    } else {
+        None
+    };
+    build_tasks_ir(
+        &lowered,
+        &f.name.norm,
+        codes.as_deref(),
+        files,
+        layout,
+        system,
+        cpu,
+    )
 }
 
 /// Build a checked program (tests): lower it and compile it.
