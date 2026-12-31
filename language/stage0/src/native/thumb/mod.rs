@@ -171,6 +171,7 @@ pub fn build_ir(
         let label = g.funcs[f].label;
         g.compile(Some(f), label)?;
     }
+    g.emit_text_routines();
     // The stack: the deepest chain of frames from the main procedure or
     // the initialisation code. A recursion cycle (`-- recursion <= N;`)
     // runs at most N + 1 calls of its routines at once (the VM's depth

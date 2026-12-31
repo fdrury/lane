@@ -320,6 +320,86 @@ fn stage0_programs() -> Vec<Prog> {
     out
 }
 
+/// `find`, `find_last`, `starts_with` and `parse_integer` (LN-2000): on
+/// text, literals, parameters, views and a character, found and not.
+const TEXT_METHODS: &str = r#"procedure show_count(n__count_i_n range -9_223_372_036_854_775_808__count_i .. 9_223_372_036_854_775_807__count_i, if_null__count_i range -1_000__count_i .. 1_000__count_i) {
+    start context_show on n__count_i_n {
+        null {
+            write_output("null {if_null__count_i}\n");
+            leave context_show;
+        }
+        not null {
+            write_output("{n__count_i_n}\n");
+            leave context_show;
+        }
+    } end context_show;
+    return;
+} end show_count;
+
+procedure show_index(n__index_i_n range 0 .. 1_000_000_000__index_i, if_null__count_i range -1_000__count_i .. 1_000__count_i) {
+    start context_show on n__index_i_n {
+        null {
+            write_output("none {if_null__count_i}\n");
+            leave context_show;
+        }
+        not null {
+            constant N__COUNT_I := n__index_i_n - first;
+            write_output("at {N__COUNT_I}\n");
+            leave context_show;
+        }
+    } end context_show;
+    return;
+} end show_index;
+
+procedure search(line__text[], word__text[]) {
+    show_index(line__text.find(word__text), 1__count_i);
+    show_index(line__text.find_last(word__text), 2__count_i);
+    start context_starts if line__text.starts_with(word__text) {
+        write_output("starts\n");
+        leave context_starts;
+    } end context_starts;
+    show_count(word__text.parse_integer(), 3__count_i);
+    return;
+} end search;
+
+procedure main(void) {
+    variable line__text[24__count_i] := "ab ab abcy 12 -7";
+    constant LETTERS__CHARACTER[4__count_i] := {
+        "x",
+        "y",
+        "x",
+        "y",
+    };
+    constant V__COUNT_I_N := line__text[first + 14__count_i .. last].parse_integer();
+    show_index(line__text.find("ab"), 0);
+    show_index(line__text.find_last("ab"), 0);
+    show_index(line__text.find("abcd"), 0);
+    show_index(line__text.find(""), 0);
+    show_index(line__text.find_last(""), 0);
+    show_index(line__text.find(LETTERS__CHARACTER[first + 1__count_i]), 0);
+    show_index(line__text.find_last(LETTERS__CHARACTER[first + 1__count_i]), 0);
+    search(line__text, "ab");
+    search("12", "12");
+    search("x", "-9223372036854775808");
+    search("x", "9223372036854775807");
+    search("x", "9223372036854775808");
+    search("x", "-9223372036854775809");
+    search("x", "+42z");
+    search("x", "-");
+    search("x", "");
+    search("x", "0007");
+    search("", "x");
+    show_count("  5".parse_integer(), 4__count_i);
+    show_count(line__text[first + 11__count_i .. last].parse_integer(), 5__count_i);
+    start context_present if V__COUNT_I_N is not null {
+        constant W__COUNT_I := V__COUNT_I_N * 2__count_i;
+        write_output("{W__COUNT_I}\n");
+        leave context_present;
+    } end context_present;
+    return;
+} end main;
+"#;
+
 /// The recipe of the programs written for this target.
 fn own_recipe() -> Vec<crate::Recipe> {
     recipe(
@@ -359,6 +439,139 @@ unit minutes equals 60 * seconds;
 /// run-time checks it keeps.
 fn own_programs() -> Vec<Prog> {
     let list: Vec<(&str, &str, Vec<crate::Recipe>, &str)> = vec![
+        ("text_methods", TEXT_METHODS, Vec::new(), "main"),
+        (
+            "path_view_index",
+            r#"procedure main(void) {
+    variable cube__count_i[layer: 2__count_i][row: 3__count_i][col: 4__count_i] range 0 .. 99__count_i := { all := 2__count_i };
+    variable k__count_i range 0 .. 9__count_i := 1__count_i;
+    start loop_k if loop_k.restarts() < 5__count_i {
+        write_output("{cube__count_i[layer: first + 1__count_i][row: first + k__count_i .. last][col: first + 1__count_i .. last].sum()}\n");
+        write_output("{cube__count_i[layer: first + (k__count_i - 2__count_i)][row: all][col: first + 1__count_i .. last].sum()}\n");
+        k__count_i := k__count_i + 1__count_i;
+        restart loop_k;
+    } end loop_k;
+    return;
+} end main;
+"#,
+            Vec::new(),
+            "main",
+        ),
+        (
+            "path_view_start",
+            r#"procedure main(void) {
+    variable cube__count_i[layer: 2__count_i][row: 3__count_i][col: 4__count_i] range 0 .. 99__count_i := { all := 2__count_i };
+    variable k__count_i range 0 .. 9__count_i := 1__count_i;
+    start loop_k if loop_k.restarts() < 5__count_i {
+        write_output("{cube__count_i[layer: first + 1__count_i][row: first + k__count_i .. last][col: first + 1__count_i .. last].sum()}\n");
+        k__count_i := k__count_i + 1__count_i;
+        restart loop_k;
+    } end loop_k;
+    return;
+} end main;
+"#,
+            Vec::new(),
+            "main",
+        ),
+        (
+            "gapped_views",
+            r#"function total__count_i(xs__count_i[row:][col:] range 0 .. 99__count_i) range 0 .. 100_000__count_i {
+    return xs__count_i.sum();
+} end total__count_i;
+
+procedure show(xs__count_i[row:][col:] range 0 .. 99__count_i) {
+    write_output("{xs__count_i.sum()} {xs__count_i[row: first][col: first]} {xs__count_i[row: first][col: last]} {xs__count_i[row: last][col: first]} {xs__count_i[row: last][col: last]}\n");
+    return;
+} end show;
+
+procedure rows_of(xs__count_i[row:][col:] range 0 .. 99__count_i, k__count_i range 0 .. 9__count_i) {
+    show(xs__count_i[row: first + k__count_i .. last]);
+    return;
+} end rows_of;
+
+procedure main(void) {
+    variable grid__count_i[row: 4__count_i][col: 5__count_i] range 0 .. 99__count_i := { all := 1__count_i };
+    variable cube__count_i[layer: 2__count_i][row: 3__count_i][col: 4__count_i] range 0 .. 99__count_i := { all := 2__count_i };
+    variable k__count_i range 0 .. 9__count_i := 1__count_i;
+    variable n__count_i range 0 .. 9__count_i := 2__count_i;
+    grid__count_i[row: first + 1__count_i][col: first + 2__count_i] := 7__count_i;
+    grid__count_i[row: first + 2__count_i][col: first + 3__count_i] := 9__count_i;
+    cube__count_i[layer: first + 1__count_i][row: first + 2__count_i][col: first + 3__count_i] := 5__count_i;
+    show(grid__count_i[row: first + k__count_i .. first + k__count_i + (n__count_i - 1__count_i)][col: first + 1__count_i .. first + 3__count_i]);
+    write_output("{total__count_i(grid__count_i[row: first + k__count_i .. last][col: first + 2__count_i .. last])}\n");
+    show(cube__count_i[layer: first + 1__count_i][row: first + k__count_i .. last][col: first + n__count_i .. last]);
+    write_output("{total__count_i(grid__count_i[row: first + k__count_i .. first + (k__count_i - 1__count_i)][col: first + 1__count_i .. last])}\n");
+    show(grid__count_i[row: first + 1__count_i .. last][col: first + k__count_i .. first + (k__count_i + n__count_i + 1__count_i)]);
+    rows_of(grid__count_i, 1__count_i);
+    rows_of(cube__count_i[layer: first + 1__count_i], 2__count_i);
+    rows_of(grid__count_i, 4__count_i);
+    show(grid__count_i[row: first + 1__count_i .. last][col: first + n__count_i .. first + (k__count_i + 4__count_i)]);
+    return;
+} end main;
+"#,
+            Vec::new(),
+            "main",
+        ),
+        (
+            "text_view_long",
+            r#"procedure show(line__text[], n__count_i range 0 .. 9__count_i) {
+    write_output("{line__text[first + 2__count_i .. first + (n__count_i + 2__count_i)].used()}\n");
+    return;
+} end show;
+
+procedure main(void) {
+    variable line__text[12__count_i] := "hello";
+    variable none__text[4__count_i] := "";
+    show(line__text, 1__count_i);
+    show(line__text, 5__count_i);
+    show(none__text, 0);
+    show(none__text, 1__count_i);
+    return;
+} end main;
+"#,
+            Vec::new(),
+            "main",
+        ),
+        (
+            "text_view_past",
+            r#"procedure show(line__text[], n__count_i range 0 .. 9__count_i) {
+    write_output("{line__text[first + (n__count_i + 7__count_i) .. last].used()}\n");
+    return;
+} end show;
+
+procedure main(void) {
+    variable line__text[12__count_i] := "hello";
+    variable none__text[4__count_i] := "";
+    show(line__text, 1__count_i);
+    show(line__text, 5__count_i);
+    show(none__text, 0);
+    show(none__text, 1__count_i);
+    return;
+} end main;
+"#,
+            Vec::new(),
+            "main",
+        ),
+        (
+            "text_view_empty",
+            r#"procedure show(line__text[], n__count_i range 0 .. 9__count_i) {
+    write_output("{line__text[first + n__count_i .. last].used()}\n");
+    return;
+} end show;
+
+procedure main(void) {
+    variable line__text[12__count_i] := "hello";
+    variable none__text[4__count_i] := "";
+    show(line__text, 1__count_i);
+    show(line__text, 5__count_i);
+    show(none__text, 0);
+    show(none__text, 1__count_i);
+    return;
+} end main;
+"#,
+            Vec::new(),
+            "main",
+        ),
         (
             "arithmetic",
             r#"procedure main(void) {
@@ -1249,4 +1462,31 @@ procedure main(void) {
 ";
     assert_eq!(run("unproven", unproven), (false, false));
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// Programs of the subset grown in round 2 (LN-2000) are built, not
+/// refused, and match the VM.
+#[test]
+fn round_two_programs_are_built_and_match_the_vm() {
+    if unicorn().is_none() {
+        return;
+    }
+    let wanted = [
+        "text_methods",
+        "text_view_long",
+        "text_view_past",
+        "text_view_empty",
+        "gapped_views",
+        "path_view_index",
+        "path_view_start",
+    ];
+    let programs: Vec<Prog> = own_programs()
+        .into_iter()
+        .filter(|p| wanted.contains(&p.name.as_str()))
+        .collect();
+    assert_eq!(programs.len(), wanted.len());
+    let (same, unsupported, differs) = compare_all(programs);
+    assert!(differs.is_empty(), "{}", differs.join("\n"));
+    assert!(unsupported.is_empty(), "{}", unsupported.join("\n"));
+    assert_eq!(same, wanted.len());
 }

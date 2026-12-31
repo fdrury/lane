@@ -42,6 +42,9 @@ use crate::span::Span;
 use crate::types::{Dim, Type};
 use crate::value::Value;
 
+#[path = "text.rs"]
+mod text;
+
 /// A code generation error: a build error with its diagnostic.
 pub type G<T> = Result<T, Diagnostic>;
 
@@ -267,6 +270,8 @@ enum StubArg {
     A1FromR8,
     /// Argument 0 is the calling line, in this frame word.
     Line(u32),
+    /// Argument 2 is the word in this frame word (unsigned).
+    Word2(u32),
 }
 
 pub struct FnInfo {
@@ -342,6 +347,8 @@ pub struct Gen<'a> {
     /// The length of the view just made, when it has one dimension and
     /// its brackets are known when compiling and inside its array.
     known_view_len: Option<u64>,
+    /// The text routines (`text.rs`), once a method needs them.
+    text_rt: Option<(Label, Label)>,
 }
 
 const FP: Reg = R11;
@@ -400,6 +407,7 @@ impl<'a> Gen<'a> {
             cycle_state: HashMap::new(),
             trace: Default::default(),
             known_view_len: None,
+            text_rt: None,
         }
     }
 
@@ -692,6 +700,13 @@ impl<'a> Gen<'a> {
                     StubArg::A1FromR8 => {
                         self.a.mov(R4, R8);
                         self.a.mov(R5, R9);
+                    }
+                    StubArg::Word2(w) => {
+                        self.a.ldr(R0, FP, *w as i64);
+                        self.a.movw(R1, 0);
+                        self.a.data_address(R12, self.rt.arg2, 0);
+                        self.a.str(R0, R12, 0);
+                        self.a.str(R1, R12, 4);
                     }
                 }
             }
@@ -1613,6 +1628,12 @@ impl<'a> Gen<'a> {
             }
             Op::Call(f, argc, _) => self.call(f as usize, argc as usize, at, span)?,
             Op::CallBuiltin(b, argc) => self.builtin(b, argc as usize, at, &ty, span)?,
+            // A character passed for a text parameter is made a text of
+            // one by the caller (`call`), so the parameter is text already.
+            // An array of one character isn't built that way: refused.
+            Op::CharAsText(_, true) => {}
+            Op::MethodAt(s, m, _) => self.text_method(Some(s), m, &ty, span)?,
+            Op::MethodTop(m, _) => self.text_method(None, m, &ty, span)?,
             Op::Return => {
                 let l = self.f.epilogue.unwrap();
                 self.a.b(l);
@@ -1644,12 +1665,19 @@ impl<'a> Gen<'a> {
                 let base = match self.slot_storage(slot, span)? {
                     SlotLoc::Agg(p, lay) => V::Agg(p, lay),
                     SlotLoc::Dyn(w, e, n) => V::Dyn(w, e, n),
+                    SlotLoc::DynText(w) => V::DynText(w),
                     _ => return Err(unsupported(span, "a view of this value")),
                 };
                 self.view(Some(base), shape, at, span)?;
             }
             // The array is under the brackets.
             Op::ViewTop(shape) => self.view(None, shape, at, span)?,
+            Op::ViewPath(slot, v, shape) => {
+                self.view_made(None, shape, at, span, true, Some((Some(slot), v)))?
+            }
+            Op::ViewPathTop(v, shape) => {
+                self.view_made(None, shape, at, span, true, Some((None, v)))?
+            }
             Op::ViewStore(slot, path, shape) => self.view_store(slot, path, shape, at, span)?,
             Op::DeclareView(slot, copy) => {
                 let (v, _) = self.pop();
@@ -2519,7 +2547,7 @@ impl<'a> Gen<'a> {
             SlotLoc::Agg(p, lay @ Lay::Arr(..)) => V::Agg(p, lay),
             _ => return Err(unsupported(span, "a store into a view of this array")),
         };
-        self.view(Some(base), shape, at, span)?;
+        self.view_made(Some(base), shape, at, span, false, None)?;
         let known_len = self.known_view_len;
         let (view, _) = self.pop();
         let (v, _) = self.pop();
@@ -2582,6 +2610,169 @@ impl<'a> Gen<'a> {
     }
 
     fn view(&mut self, base: Option<V>, shape: u32, at: u32, span: Span) -> G<()> {
+        self.view_made(base, shape, at, span, true, None)
+    }
+
+    /// The array a view through a path reads (`Op::ViewPath`, from a slot,
+    /// or `Op::ViewPathTop`, from the value under the path's indices):
+    /// where the path ends, held by a frame word.
+    fn path_base(&mut self, slot: Option<Slot>, view: u32, at: u32, span: Span) -> G<V> {
+        // The path's own failures name the array expression, as the VM's
+        // do (`Op::ViewPath`).
+        let (p, base_span) = self.ir.views[view as usize];
+        let span_of_view = span;
+        let span = base_span;
+        let lay = match slot {
+            Some(s) => self.path(s, p, at, span)?,
+            None => {
+                let steps = self.ir.paths[p as usize].clone();
+                let nidx: usize = steps
+                    .iter()
+                    .map(|s| match s {
+                        PStep::Index(n) => *n,
+                        PStep::Field(..) => 0,
+                    })
+                    .sum();
+                let idx = self.pop_n(nidx);
+                let (base, _) = self.pop();
+                let V::Agg(pl, lay) = base else {
+                    return Err(unsupported(span, "a view through a path into this value"));
+                };
+                self.addr(R10, pl, 0);
+                self.walk(steps, idx, lay, at, span)?
+            }
+        };
+        if !matches!(lay, Lay::Arr(..) | Lay::Text(_)) {
+            return Err(unsupported(span_of_view, "a view of this value"));
+        }
+        let w = self.alloc(4, 4);
+        self.a.str(R10, FP, w as i64);
+        Ok(V::Agg(Place::Ptr(w, 0), lay))
+    }
+
+    /// The elements of a gapped view (`view_made`), r4 the offset in
+    /// bytes of its first, copied in order into a buffer the size of the
+    /// whole array, an odometer over the view's dimensions; pushed as an
+    /// array parameter is held.
+    #[allow(clippy::too_many_arguments)]
+    fn copy_gapped_view(
+        &mut self,
+        base: &V,
+        elem: &Lay,
+        dims: &[Len],
+        kinds: &[CutKind],
+        strides: &[u64],
+        lens: &[u32],
+        span: Span,
+    ) -> G<()> {
+        let mut total = elem.size();
+        for d in dims {
+            match d {
+                Len::K(n) => total *= n,
+                Len::Word(_) => {
+                    return Err(unsupported(
+                        span,
+                        "a view with gaps of an array whose size is known only when running",
+                    ))
+                }
+            }
+        }
+        if total > 64 * 1024 {
+            return Err(unsupported(span, "a view with gaps of an array this large"));
+        }
+        let buf = self.alloc(total, 8);
+        // Each dimension the view keeps: its stride, and its length (a
+        // frame word, or known).
+        let mut out: Vec<(u64, Len)> = Vec::new();
+        for (k, d) in dims.iter().enumerate() {
+            match kinds.get(k) {
+                Some(CutKind::Index) => {}
+                Some(_) => out.push((strides[k], Len::Word(lens[k]))),
+                None => out.push((strides[k], *d)),
+            }
+        }
+        let src = self.alloc(4, 4);
+        let dst = self.alloc(4, 4);
+        let counters: Vec<u32> = out.iter().map(|_| self.alloc(4, 4)).collect();
+        match base {
+            V::Agg(p, _) => self.addr(R10, *p, 0),
+            V::Dyn(w, ..) => self.a.ldr(R10, FP, *w as i64),
+            _ => return Err(unsupported(span, "a view of this value")),
+        }
+        self.a.alu(Alu::Add, false, R10, R10, R4);
+        self.a.str(R10, FP, src as i64);
+        self.addr(R0, Place::Frame(buf), 0);
+        self.a.str(R0, FP, dst as i64);
+        let done = self.a.new_label();
+        self.a.movw(R1, 0);
+        for (j, (_, l)) in out.iter().enumerate() {
+            self.a.str(R1, FP, counters[j] as i64);
+            if let Len::Word(w) = l {
+                self.a.ldr(R0, FP, *w as i64);
+                self.a.cmp_imm(R0, 0);
+                self.a.bcond(Cond::Eq, done);
+            } else if *l == Len::K(0) {
+                self.a.b(done);
+            }
+        }
+        let top = self.a.new_label();
+        self.a.bind(top);
+        self.a.ldr(R1, FP, src as i64);
+        for (j, (stride, _)) in out.iter().enumerate() {
+            self.a.ldr(R0, FP, counters[j] as i64);
+            self.a.mov32(R12, *stride as u32);
+            self.a.mla(R1, R0, R12, R1);
+        }
+        self.a.ldr(R0, FP, dst as i64);
+        self.a.mov32(R2, elem.size() as u32);
+        self.a.bl(self.rt.copy);
+        self.a.ldr(R0, FP, dst as i64);
+        self.a.add_const(R0, R0, elem.size() as i64);
+        self.a.str(R0, FP, dst as i64);
+        // The odometer: the last dimension first.
+        for j in (0..out.len()).rev() {
+            self.a.ldr(R0, FP, counters[j] as i64);
+            self.a.addw(R0, R0, 1);
+            match out[j].1 {
+                Len::Word(w) => self.a.ldr(R1, FP, w as i64),
+                Len::K(n) => self.a.mov32(R1, n as u32),
+            }
+            self.a.cmp(R0, R1);
+            let wrap = self.a.new_label();
+            self.a.bcond(Cond::Cs, wrap);
+            self.a.str(R0, FP, counters[j] as i64);
+            self.a.b(top);
+            self.a.bind(wrap);
+            self.a.movw(R0, 0);
+            self.a.str(R0, FP, counters[j] as i64);
+        }
+        self.a.bind(done);
+        let block = self.alloc(4 * (1 + out.len() as u64), 4);
+        self.addr(R0, Place::Frame(buf), 0);
+        self.a.str(R0, FP, block as i64);
+        for (j, (_, l)) in out.iter().enumerate() {
+            match l {
+                Len::Word(w) => self.a.ldr(R0, FP, *w as i64),
+                Len::K(n) => self.a.mov32(R0, *n as u32),
+            }
+            self.a.str(R0, FP, block as i64 + 4 + 4 * j as i64);
+        }
+        self.known_view_len = None;
+        self.f.stack.push(V::Dyn(block, elem.clone(), out.len()));
+        Ok(())
+    }
+
+    /// A view (`view`), or one to store into (`copy_ok` false: it must be
+    /// read in place, as `view_store` writes through it).
+    fn view_made(
+        &mut self,
+        base: Option<V>,
+        shape: u32,
+        at: u32,
+        span: Span,
+        copy_ok: bool,
+        path: Option<(Option<Slot>, u32)>,
+    ) -> G<()> {
         let kinds = self.ir.shapes[shape as usize].clone();
         let n_cuts = kinds.len();
         // The brackets' values, first bracket first: (start or index,
@@ -2600,9 +2791,30 @@ impl<'a> Gen<'a> {
         cuts.reverse();
         // The array (popped after the brackets, which stay in their homes
         // until loaded: nothing is pushed meanwhile).
+        let base = match (base, path) {
+            (Some(b), _) => b,
+            (None, Some((slot, p))) => self.path_base(slot, p, at, span)?,
+            (None, None) => self.pop().0,
+        };
+        // A view of text is of its characters in use, as the VM's text
+        // is an array of them (R84): the characters' address and the
+        // count, an array parameter's block.
         let base = match base {
-            Some(b) => b,
-            None => self.pop().0,
+            V::Agg(_, Lay::Text(_)) | V::DynText(_) | V::Str(..) => {
+                let block = self.alloc(8, 4);
+                match &base {
+                    V::Agg(p, _) => self.addr(R12, *p, 0),
+                    V::DynText(w) => self.a.ldr(R12, FP, *w as i64),
+                    V::Str(s, _) => self.a.data_address(R12, *s, 0),
+                    _ => unreachable!("text"),
+                }
+                self.a.ldr(R10, R12, 0);
+                self.a.str(R10, FP, block as i64 + 4);
+                self.a.addw(R12, R12, 8);
+                self.a.str(R12, FP, block as i64);
+                V::Dyn(block, Lay::Sc(Sc::Char), 1)
+            }
+            b => b,
         };
         let (elem, dims): (Lay, Vec<Len>) = match &base {
             V::Agg(_, Lay::Arr(e, ds)) => ((**e).clone(), ds.iter().map(|&n| Len::K(n)).collect()),
@@ -2623,33 +2835,49 @@ impl<'a> Gen<'a> {
         let Some(r) = kinds.iter().position(|k| *k != CutKind::Index) else {
             return Err(unsupported(span, "a view of one element"));
         };
-        // Whole dimensions after the range: their starts must be `first`.
-        for (kind, (v, _), _) in &cuts[r + 1..] {
-            if *kind != CutKind::All || !matches!(v, V::Imm(0, _)) {
-                return Err(unsupported(
-                    span,
-                    "a view whose elements aren't next to each other",
-                ));
-            }
+        // Whole dimensions after the range, from `first`, keep the
+        // elements next to each other: the view is read in place. Any
+        // other bracket after the range leaves gaps: the view is copied
+        // into a buffer of its own, as the VM's view keeps the elements it
+        // was made with (LN-1103), which a store into a view can't use.
+        let gapped = cuts[r + 1..]
+            .iter()
+            .any(|(kind, (v, _), _)| *kind != CutKind::All || !matches!(v, V::Imm(0, _)));
+        if gapped && !copy_ok {
+            return Err(unsupported(
+                span,
+                "a store into a view whose elements aren't next to each other",
+            ));
         }
-        // The dimensions after the range are known when compiling, or the
-        // view is of a parameter of one dimension.
-        let mut stride = elem.size();
-        let mut strides = vec![0u64; dims.len()];
+        // Each dimension's stride in bytes: known when compiling, or,
+        // past a length known only when running (a parameter of more than
+        // one dimension), worked out into a frame word.
+        let mut stride = Len::K(elem.size());
+        let mut strides = vec![Len::K(0); dims.len()];
         for k in (0..dims.len()).rev() {
             strides[k] = stride;
             if k > 0 {
-                match dims[k] {
-                    Len::K(n) => stride *= n,
-                    Len::Word(_) => {
-                        return Err(unsupported(
-                            span,
-                            "a view of an array parameter of more than one dimension",
-                        ))
+                stride = match (stride, dims[k]) {
+                    (Len::K(s), Len::K(n)) => Len::K(s * n),
+                    (s, n) => {
+                        let w = self.alloc(4, 4);
+                        for (l, reg) in [(s, R0), (n, R1)] {
+                            match l {
+                                Len::K(x) => self.a.mov32(reg, x as u32),
+                                Len::Word(at) => self.a.ldr(reg, FP, at as i64),
+                            }
+                        }
+                        self.a.mul(R0, R0, R1);
+                        self.a.str(R0, FP, w as i64);
+                        Len::Word(w)
                     }
-                }
+                };
             }
         }
+        let stride_into = |g: &mut Gen, k: usize| match strides[k] {
+            Len::K(s) => g.a.mov32(R12, s as u32),
+            Len::Word(w) => g.a.ldr(R12, FP, w as i64),
+        };
         self.asked.borrow_mut().insert("L1001".to_string());
         // A view whose brackets and dimensions are all known when
         // compiling is checked then: one inside its array needs no code
@@ -2657,7 +2885,8 @@ impl<'a> Gen<'a> {
         let known: Option<u64> = {
             let mut length = None;
             let mut fine = true;
-            for (k, (kind, (v, _), len)) in cuts.iter().enumerate().take(r + 1) {
+            let checked = if gapped { n_cuts } else { r + 1 };
+            for (k, (kind, (v, _), len)) in cuts.iter().enumerate().take(checked) {
                 let (Len::K(n), V::Imm(s, _)) = (&dims[k], v) else {
                     fine = false;
                     break;
@@ -2685,16 +2914,11 @@ impl<'a> Gen<'a> {
             }
         };
         self.known_view_len = known.filter(|_| dims.len() - r == 1);
-        let check = known.is_none()
-            && self
-                .sites
-                .get(&at)
-                .map(Vec::as_slice)
-                .unwrap_or(&[])
-                .iter()
-                .any(|&k| {
-                    self.ir.sites[k].code == "L1001" && self.ir.sites[k].decision == Decision::Kept
-                });
+        // Each bracket is checked unless the ranges prove it (the IR's
+        // view proofs, below), as x86-64 decides: the instruction's own
+        // L1001 site is a path's index for a view through a path, not
+        // the brackets'.
+        let check = known.is_none();
         let len_into = |g: &mut Gen, l: &Len, lo: Reg, hi: Reg| {
             match l {
                 Len::K(n) => g.a.mov32(lo, *n as u32),
@@ -2702,17 +2926,32 @@ impl<'a> Gen<'a> {
             }
             g.a.movw(hi, 0);
         };
-        // r4: the offset in bytes of the first element.
+        // r4: the offset in bytes of the first element. A gapped view
+        // keeps each range's length in a frame word.
+        let lens: Vec<u32> = if gapped {
+            (0..n_cuts).map(|_| self.alloc(4, 4)).collect()
+        } else {
+            Vec::new()
+        };
         self.a.movw(R4, 0);
         for (k, (kind, (v, d), len)) in cuts.iter().enumerate() {
-            if k > r {
+            if k > r && !gapped {
                 break;
             }
             let dim = crate::value::dimension(k, n_cuts);
             let within = crate::value::in_dimension(dim);
+            // A bracket the ranges prove inside its dimension (R100, the
+            // IR's view proofs): its start (or index), its length.
+            let (start_proved, length_proved) = self
+                .ir
+                .view_proofs
+                .get(&(span, k))
+                .map_or((false, false), |(s, l)| (s.is_some(), l.is_some()));
+            let check_start = check && !start_proved;
+            let check_length = check && !length_proved;
             self.load(v, *d, R0, R1, span)?;
             if *kind == CutKind::Index {
-                if check {
+                if check_start {
                     len_into(self, &dims[k], R8, R9);
                     let stub = self.bounds_stub(span, dim);
                     self.a.mov(R6, R0);
@@ -2721,7 +2960,7 @@ impl<'a> Gen<'a> {
                     self.a.alu(Alu::Sbc, true, R12, R1, R9);
                     self.a.bcond(Cond::Cs, stub);
                 }
-                self.a.mov32(R12, strides[k] as u32);
+                stride_into(self, k);
                 self.a.mla(R4, R0, R12, R4);
                 continue;
             }
@@ -2730,8 +2969,8 @@ impl<'a> Gen<'a> {
                 self.load(lv, *ld, R2, R3, span)?;
             }
             len_into(self, &dims[k], R8, R9);
-            if check {
-                let p0 = "\u{1}p0\u{1}";
+            let p0 = "\u{1}p0\u{1}";
+            if check_start {
                 let before = self.stub(
                     &Diagnostic::error(
                         "L1001",
@@ -2746,54 +2985,74 @@ impl<'a> Gen<'a> {
                 self.a.bcond(Cond::Lt, before);
                 // past last: the length less the start below zero, with
                 // last (the length less one) as argument 1.
-                let past = match dims[k] {
-                    Len::K(0) => self.stub(
+                let empty = |g: &mut Gen| {
+                    g.stub(
                         &Diagnostic::error(
                             "L1001",
                             span,
                             format!("a view starts at {p0}, in an empty array{within}"),
                         ),
                         vec![StubArg::A0FromR6],
-                    ),
-                    Len::K(_) => self.stub(
+                    )
+                };
+                let past = |g: &mut Gen| {
+                    g.stub(
                         &Diagnostic::error(
                             "L1001",
                             span,
                             format!("a view starts at {p0}, past last (\u{1}p1\u{1}){within}"),
                         ),
                         vec![StubArg::A0FromR6, StubArg::A1FromR8],
-                    ),
-                    Len::Word(_) => {
-                        return Err(unsupported(span, "a checked view of an array parameter"));
-                    }
+                    )
+                };
+                // A length known only when running picks the VM's message
+                // then: an empty array, or past last.
+                let (past, if_empty) = match dims[k] {
+                    Len::K(0) => (empty(self), None),
+                    Len::K(_) => (past(self), None),
+                    Len::Word(_) => (past(self), Some(empty(self))),
                 };
                 self.a.cmp(R8, R0);
                 self.a.alu(Alu::Sbc, true, R12, R9, R1);
                 let fine = self.a.new_label();
                 self.a.bcond(Cond::Ge, fine);
+                if let Some(e) = if_empty {
+                    self.a.alu(Alu::Orr, true, R12, R8, R9);
+                    self.a.bcond(Cond::Eq, e);
+                }
                 self.a.alu_imm(Alu::Sub, true, R8, R8, 1);
                 self.a.alu_imm(Alu::Sbc, false, R9, R9, 0);
                 self.a.b(past);
                 self.a.bind(fine);
+            }
+            if check_length {
                 if len.is_some() {
-                    let Len::K(n) = dims[k] else {
-                        return Err(unsupported(span, "a checked view of an array parameter"));
+                    let (n_text, mut args) = match dims[k] {
+                        Len::K(n) => (n.to_string(), vec![]),
+                        Len::Word(w) => ("\u{1}d2\u{1}".to_string(), vec![StubArg::Word2(w)]),
                     };
+                    args.extend([StubArg::A0FromR6, StubArg::A1FromR8]);
                     let long = self.stub(
                         &Diagnostic::error(
                             "L1001",
                             span,
-                            format!("the view from {p0}, \u{1}d1\u{1} long, goes past the end of an array of {n}{within}"),
+                            format!("the view from {p0}, \u{1}d1\u{1} long, goes past the end of an array of {n_text}{within}"),
                         ),
-                        vec![StubArg::A0FromR6, StubArg::A1FromR8],
+                        args,
                     );
-                    // r8:r9 the length (argument 1); below 0, or above the
-                    // dimension less the start.
+                    // r6:r7 the start (argument 0), r8:r9 the length
+                    // (argument 1); below 0, or above the dimension less
+                    // the start.
+                    self.a.mov(R6, R0);
+                    self.a.mov(R7, R1);
                     self.a.mov(R8, R2);
                     self.a.mov(R9, R3);
                     self.a.cmp_imm(R3, 0);
                     self.a.bcond(Cond::Lt, long);
-                    self.a.mov32(R12, n as u32);
+                    match dims[k] {
+                        Len::K(n) => self.a.mov32(R12, n as u32),
+                        Len::Word(w) => self.a.ldr(R12, FP, w as i64),
+                    }
                     self.a.alu(Alu::Sub, true, R12, R12, R0);
                     self.a.movw(R5, 0);
                     self.a.alu(Alu::Sbc, false, R5, R5, R1);
@@ -2808,8 +3067,27 @@ impl<'a> Gen<'a> {
                 len_into(self, &dims[k], R2, R3);
                 self.a.alu(Alu::Sub, false, R2, R2, R0);
             }
-            self.a.mov32(R12, strides[k] as u32);
+            if gapped {
+                self.a.str(R2, FP, lens[k] as i64);
+            }
+            stride_into(self, k);
             self.a.mla(R4, R0, R12, R4);
+        }
+        if gapped {
+            let known: Option<Vec<u64>> = strides
+                .iter()
+                .map(|s| match s {
+                    Len::K(n) => Some(*n),
+                    Len::Word(_) => None,
+                })
+                .collect();
+            let Some(strides) = known else {
+                return Err(unsupported(
+                    span,
+                    "a view with gaps of an array whose size is known only when running",
+                ));
+            };
+            return self.copy_gapped_view(&base, &elem, &dims, &kinds, &strides, &lens, span);
         }
         // The block: the first element's address, then each length.
         let rank_out = dims.len() - r;
@@ -4645,7 +4923,7 @@ fn eq_plan(lay: &Lay, off: u64, out: &mut Vec<EqStep>) -> bool {
 }
 
 /// A dimension's length: constant, or in a frame word.
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 enum Len {
     K(u64),
     Word(u32),
