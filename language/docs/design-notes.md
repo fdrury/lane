@@ -5905,6 +5905,7 @@ proves each `requires` at its calls, and C's calls are proved nowhere
   | Lane | C |
   |------|---|
   | whole number (`_i`) | `int64_t`, checked against its declared range (LN-2325) |
+  | fixed-point number (`_q`) | `int64_t`, its stored whole number of steps of the delta (12.50 m at `delta 0.01` is 1250), checked against its range in steps; the header states the delta and both ranges |
   | float, binary32 float | `double`, `float`, checked finite |
   | flag | `uint8_t`, 0 or 1 |
   | character | `char`, 0 to 127 |
@@ -5919,10 +5920,11 @@ proves each `requires` at its calls, and C's calls are proved nowhere
   The header checks each record's size and every field's offset with
   the C compiler (an array of size -1 if they differ), states each
   value's range or kind in a comment, and copies each routine's Lane
-  signature, its ranges and proof lines, above its prototype. Fixed-point
-  numbers (LN-2327), collections, 128-bit numbers, arrays of records or
-  texts, and named text types (LN-2328) don't cross yet: a routine that
-  takes or gives one is refused (L1421). Nor may a library's routines use the process
+  signature, its ranges and proof lines, above its prototype.
+  Collections, 128-bit numbers, arrays of records or texts, named text
+  types (LN-2328), and fixed-point numbers whose range or delta isn't
+  written in numbers (LN-2327) don't cross yet: a routine that takes or
+  gives one is refused (L1421). Nor may a library's routines use the process
   built-ins, whose process belongs to the C program (L1422).
 - **Initialization.** `thermostat__init()` sets up the standard handles
   and the static data (the module-level values); every other entry point
@@ -6111,7 +6113,7 @@ interpolation, lookup tables; unit- and frame-aware) and `plotting`
   checked before anything runs, and a stop returned to C as a status.
   Tested by compiling a C program against it with gcc (WSL) and the
   Microsoft C compiler. Not yet: the Cortex-M4 (LN-2330), fixed-point
-  values, arrays of records and named text types (LN-2327, LN-2328).
+  arrays of records and named text types (LN-2328).
 - **Cortex-M4 target** (`lane build file.lane --main <procedure>
   --target cortex-m4`, or a bakery target whose chip's core is one;
   LN-1879): an ELF32 image for bare metal, from the same IR, with no

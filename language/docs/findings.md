@@ -17830,18 +17830,22 @@ Options: (a) as built; (b) `__` written `_u_` in C (`thermostat_gap_u_tenths_cel
 so the header is strict C++ too, at the cost of the unit standing out
 less. Recommended: (a) while callers are C.
 
-#### LN-2327: Fixed-point numbers don't cross to C yet
+#### LN-2327: A fixed-point number whose range names a constant doesn't cross
 - Status: open
 - Source: C interoperability build, 2026-12-31
 - Rules: R54, LN-108
 
-A fixed-point number (`_q`) is held as a whole number of steps of its
-delta, so it could cross as that `int64_t` with its delta in the
-header. The IR keeps no range in steps for a fixed-point parameter or
-field (its bounds are decimals, and are folded only as whole numbers),
-so the boundary can't check it, and a routine taking or giving one is
-refused (L1421). To build: fold the bounds to steps where the IR is
-lowered, then cross as `int64_t` with "steps of 0.1" in the comment.
+A fixed-point number (`_q`), as a parameter, a result or a record field,
+crosses as its stored whole number of steps of its delta, an `int64_t`:
+`length__metres_q range -10.0__metres_q .. 10.0__metres_q delta 0.01` is
+-1000 to 1000 in C, checked there, and the header says "steps of 0.01
+(-1_000 .. 1_000 steps: -10.00 .. 10.00)". The IR keeps neither a
+fixed-point value's delta nor its range in steps, so the library command
+reads them from the declarations, and only when written in numbers: a
+range that names a constant (`range 0.0 .. LIMIT__METRES_Q delta 0.5`)
+is refused (L1421). To build: keep each fixed-point slot's delta and
+range in steps in the IR where it is lowered (constants folded), which
+`--ir` builds need too.
 
 #### LN-2328: Arrays of records and named text types don't cross yet
 - Status: open
@@ -17964,7 +17968,7 @@ doesn't take `--listing` or `--debug-info` yet: the trace for a listing
 is recorded (a proven build reads it), but no listing is written, and
 the object has no DWARF or CodeView for a C debugger to step into Lane.
 
-#### LN-2336: The Linux C runs skip when WSL is down
+#### LN-2336: A C run that can't happen is skipped with only a note
 - Status: open
 - Source: C interoperability build, 2026-12-31 (testing)
 - Rules: R54
@@ -17972,15 +17976,14 @@ the object has no DWARF or CodeView for a C debugger to step into Lane.
 The two Linux tests that build a C program against the library with gcc
 (`a_c_program_calls_the_library_on_linux` and
 `every_kind_of_boundary_value_crosses_and_is_checked_on_linux`) run it in
-WSL. During this build WSL did not answer (the service timed out), so
-both tests passed with only a note: the Linux object was read back and
-checked by the ELF test, and LLVM's linker (`rust-lld`, which rustup
-installs) links it into an executable and into a shared library
-(`a_linker_takes_the_elf_object`), but no C program ran against it. The
-same C programs pass against the Windows object with the Microsoft C
-compiler. A skipped
-run should be visible in the suite's summary rather than only in the
-test's output; until then, run the two tests again when WSL answers.
+WSL, and the two Windows ones with the Microsoft C compiler. All four
+pass (gcc with `-Wall -Wextra -Werror`, cl with `/W4 /WX`). When the
+compiler isn't there, the test passes with a note on its output instead:
+during this build WSL hung for hours and the Linux runs were skipped
+unseen in the suite's summary, while LLVM's linker (`rust-lld`) still
+linked the ELF object (`a_linker_takes_the_elf_object`). A skipped run
+should be counted in the summary (an ignored test, or a line the suite's
+runner collects), so a build that ran no C program on a system says so.
 
 #### LN-2337: A proven library would leave an entry point's precondition unchecked
 - Status: decision needed (built as (a))
