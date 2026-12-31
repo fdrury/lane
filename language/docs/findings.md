@@ -54,7 +54,7 @@ sits in the section where it was registered, whatever its ID):
 
 | Area | IDs (lowest to highest) | open | decision needed | decided | fixed | wontfix | deferred | duplicate | Total |
 |------|-----|-----:|----------------:|--------:|------:|--------:|---------:|----------:|------:|
-| Language design | 001-1944 | 98 | 21 | 63 | 228 | 7 | 1 | 3 | 421 |
+| Language design | 001-1944 | 98 | 20 | 64 | 228 | 7 | 1 | 3 | 421 |
 | Consistency audit, 2026-11-29 | 987-1144 | 8 | 0 | 2 | 25 | 0 | 0 | 0 | 35 |
 | Compiler and checker | 079-1386 | 18 | 0 | 0 | 21 | 0 | 0 | 0 | 39 |
 | Engines and native | 106-1182 | 17 | 0 | 1 | 13 | 0 | 0 | 0 | 31 |
@@ -98,7 +98,7 @@ sits in the section where it was registered, whatever its ID):
 | Kernel round 3 build, 2026-12-31 | 2340-2355 | 0 | 9 | 0 | 4 | 0 | 0 | 1 | 14 |
 | C interoperability build, 2026-12-31 | 2320-2339 | 8 | 11 | 0 | 0 | 0 | 0 | 1 | 20 |
 | Taster round 2 build, 2026-12-31 | 2380-2394 | 4 | 3 | 0 | 5 | 0 | 0 | 0 | 12 |
-| **Total** | | **389** | **191** | **107** | **596** | **10** | **1** | **10** | **1304** |
+| **Total** | | **389** | **190** | **108** | **596** | **10** | **1** | **10** | **1304** |
 
 Duplicates: LN-626 is a duplicate of LN-960, LN-1319 of LN-470, LN-1581, LN-1839 and LN-1888 of LN-1693, LN-1951 of LN-1944, LN-2063 of LN-2171, LN-2274 of LN-1580, and LN-2339 and LN-2347 of LN-2310. The register's counts are
 re-run whenever entries change status in bulk; if the table and the entries
@@ -4713,7 +4713,7 @@ until a program needs it. Built (b): `variable total__metres_q range
 rescales exactly (LN-1746).
 
 #### LN-1940: A 128-bit `range ?` local whose calculated range passes 128 bits
-- Status: decision needed (built as (a))
+- Status: decided (owner, 2026-12-31): (b), whole numbers wider than 128 bits, chosen by range like 128-bit ones
 - Source: building LN-1753, 2026-12-29
 - Rules: R86, R98; LN-1570, LN-1753
 
