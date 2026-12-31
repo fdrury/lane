@@ -70,6 +70,9 @@ pub struct Rt {
     pub exit: Label,
     pub fault: Label,
     pub state: u32,
+    /// Argument 2 of a failure record, a double word the stub stores
+    /// before the call (`\u{1}d2\u{1}`).
+    pub arg2: u32,
     pub true_text: u32,
     pub false_text: u32,
 }
@@ -125,6 +128,7 @@ impl Rt {
         let state = d.bss(BUF as u32 + BUFFER, 8);
         let true_text = d.string(b"true");
         let false_text = d.string(b"false");
+        let arg2 = d.bss(8, 8);
         let mut rt = Rt {
             semihost: a.new_label(),
             flush: a.new_label(),
@@ -145,6 +149,7 @@ impl Rt {
             exit: a.new_label(),
             fault: a.new_label(),
             state,
+            arg2,
             true_text,
             false_text,
         };
@@ -1116,6 +1121,14 @@ impl Rt {
         a.mov(R1, R9);
         a.b(pick);
         a.bind(second);
+        let third = a.new_label();
+        a.cmp_imm(R1, 2);
+        a.bcond(Cond::Ne, third);
+        a.data_address(R0, self.arg2, 0);
+        a.ldr(R1, R0, 4);
+        a.ldr(R0, R0, 0);
+        a.b(pick);
+        a.bind(third);
         a.mov(R0, R10);
         a.mov(R1, R11);
         a.bind(pick);

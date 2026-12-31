@@ -220,8 +220,18 @@ pub fn certify_output(
     program: &crate::ast::Program,
     entry: &str,
 ) -> Option<(Vec<crate::diag::Diagnostic>, String)> {
+    certify_trace(&built.listing.trace, program, entry)
+}
+
+/// `certify_output` from a back end's trace of the failure paths it
+/// left in its code: the x86-64 listing's, or the Cortex-M4's (LN-2009).
+pub fn certify_trace(
+    trace: &listing::Trace,
+    program: &crate::ast::Program,
+    entry: &str,
+) -> Option<(Vec<crate::diag::Diagnostic>, String)> {
     let calls = certify::stopping_calls(program);
-    let (list, refused) = certify::unproven(&built.listing.trace, &calls);
+    let (list, refused) = certify::unproven(trace, &calls);
     // LN-552: every proof line written is proved too.
     let lines = certify::proof_lines(program, entry);
     if list.is_empty() && refused.is_empty() && lines.is_empty() {
