@@ -17709,7 +17709,7 @@ folder of its own.
 ## Taster round 2 build, 2026-12-31
 
 #### LN-2380: Taster counts the coupling between a test program's tasks
-- Status: fixed (built on this branch; certification.md 7.8)
+- Status: fixed (1f862ca; certification.md 7.8)
 - Source: Taster round 2 build, 2026-12-31 (concurrency proposal 5.3, certification.md F13)
 - Rules: LN-500 to LN-512, LN-1265, LN-1311
 
