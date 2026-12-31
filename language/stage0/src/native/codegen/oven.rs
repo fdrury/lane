@@ -1049,6 +1049,12 @@ impl<'p> Cg<'p> {
         let (Some(h), Some(sc)) = (self.oven().tables.health, self.oven().fault_sc) else {
             return Ok(());
         };
+        // The health step's own overrun is written, never told to it
+        // (LN-2355), as on the VM.
+        let t = &self.oven().tables;
+        if kind == Fault::Overrun && t.tasks.iter().any(|r| r.part == part && r.on == Some(h)) {
+            return Ok(());
+        }
         let rec = self.oven().fault_rec;
         let fields = self.fields(sc);
         self.zero(ABase::At(Loc::Sym(rec, 0)), sc.size() as u64);

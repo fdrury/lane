@@ -723,6 +723,71 @@ procedure stopped(total__count_i_shared range 0 .. 1_000__count_i) {
     }
 }
 
+/// The health step stopped at its budget (LN-2355): its own overrun is
+/// written, never told to it, so it runs once for the worker's fault and
+/// not again for its own; natively as on the VM.
+#[test]
+fn the_health_step_is_not_told_of_its_own_overrun() {
+    let bakery = "program sys {
+    clock: release_microseconds,
+}
+
+program test {
+    tests: sys,
+    main: scenario,
+}
+
+task worker {
+    program: sys,
+    step: worked,
+    every: 10__milliseconds_i,
+    deadline: 10__milliseconds_i,
+    budget: 1__milliseconds_i,
+}
+
+health monitor {
+    program: sys,
+    step: told,
+    capacity: 4,
+    separation: 1__milliseconds_i,
+    deadline: 1__milliseconds_i,
+    budget: 1__milliseconds_i,
+}
+";
+    let source = "procedure worked(void) {
+    constant RELEASED__RELEASE_MICROSECONDS_I := release_time();
+    write_output(\"{RELEASED__RELEASE_MICROSECONDS_I}: worker\\n\");
+    return;
+} end worked;
+
+procedure told(fault__task_fault) {
+    constant AT__RELEASE_MICROSECONDS_I := fault__task_fault.at__release_microseconds_i;
+    write_output(\"{AT__RELEASE_MICROSECONDS_I}: the health step is told\\n\");
+    return;
+} end told;
+";
+    let test = "constant END__RELEASE_MICROSECONDS_I := 30_000__release_microseconds_i;
+
+procedure scenario(void) {
+    overrun(WORKER__TASK_PART);
+    overrun(MONITOR__TASK_PART);
+    run_until(END__RELEASE_MICROSECONDS_I);
+    return;
+} end scenario;
+";
+    let l = project("health-overrun", bakery, RECIPE, source, test);
+    let out = agree(&l, "scenario");
+    assert_eq!(out.matches("the health step is told").count(), 1, "{out}");
+    assert!(
+        out.contains("fault: `monitor` overran its budget and was stopped"),
+        "{out}"
+    );
+    assert!(
+        out.contains("fault: `worker` overran its budget and was stopped"),
+        "{out}"
+    );
+}
+
 /// A time table of partitions (LN-505, LN-2249): `control` runs in the
 /// first half of a 20 ms frame and `logging` in the second. The control
 /// task's releases are in its windows; the logger, an event task of
