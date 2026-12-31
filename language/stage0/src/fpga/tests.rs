@@ -1721,6 +1721,167 @@ fn an_unrolled_loop_is_logic_with_no_state() {
     );
 }
 
+fn clocked(mhz: f64) -> Options {
+    Options {
+        clock_mhz: Some(mhz),
+        ..Options::default()
+    }
+}
+
+#[test]
+fn a_clock_target_splits_the_deepest_cycle_and_keeps_the_answers() {
+    // `weighted` is 13 levels a pass; 100 MHz on an iCE40 UP5K allows 3.
+    let plain = design(UNROLLED, None, "weighted__count_i").unwrap();
+    let d = design_with(UNROLLED, None, "weighted__count_i", &clocked(100.0)).unwrap();
+    assert!(d.states_count() > plain.states_count());
+    let v = d.verilog();
+    assert!(v.contains("split in two with registers between"), "{v}");
+    assert!(v.contains("// Clock target 100 MHz on ice40-up5k"), "{v}");
+    assert!(d.depth().0 < plain.depth().0, "{v}");
+    let vecs: Vec<Vec<Arg>> = [0, 1, 7, 99, 100]
+        .iter()
+        .map(|x| vec![Arg::N(*x)])
+        .collect();
+    let before = compare_general(
+        "clock_plain",
+        UNROLLED,
+        None,
+        "weighted__count_i",
+        &Options::default(),
+        &vecs,
+    );
+    let after = compare_general(
+        "clock_split",
+        UNROLLED,
+        None,
+        "weighted__count_i",
+        &clocked(100.0),
+        &vecs,
+    );
+    if let (Some(b), Some(a)) = (before, after) {
+        // The same answers, each pass taking more cycles.
+        assert!(a[0] > b[0], "{b:?} {a:?}");
+    }
+    // A loose target changes nothing.
+    let d = design_with(UNROLLED, None, "weighted__count_i", &clocked(1.0)).unwrap();
+    assert_eq!(d.states_count(), plain.states_count());
+    assert!(
+        d.timing[0].contains("so the estimate meets it"),
+        "{:?}",
+        d.timing
+    );
+}
+
+#[test]
+fn a_clock_target_makes_a_deep_divider_serial_and_names_what_misses() {
+    let d = design_with(UNROLLED, None, "gcd__count_i", &clocked(40.0)).unwrap();
+    let v = d.verilog();
+    assert!(v.contains("one bit a cycle (as `--divider serial`)"), "{v}");
+    let mut vecs = Vec::new();
+    for (a, b) in [(1, 1), (63, 1), (48, 18), (17, 63), (60, 45)] {
+        vecs.push(vec![Arg::N(a), Arg::N(b)]);
+    }
+    compare_general(
+        "clock_gcd",
+        UNROLLED,
+        None,
+        "gcd__count_i",
+        &clocked(40.0),
+        &vecs,
+    );
+    // A design with no loop gets a clock for its serial divider; a
+    // miss names where it is and what takes it.
+    let src = "function ratio__count_i(a__count_i range 0 .. 60_000__count_i, b__count_i range 1__count_i .. 250__count_i)
+        range 0 .. 60_000__count_i {
+    return (a__count_i / b__count_i).round_toward_zero();
+} end ratio__count_i;
+";
+    let plain = design(src, None, "ratio__count_i").unwrap();
+    assert!(!plain.sequential());
+    let d = design_with(src, None, "ratio__count_i", &clocked(50.0)).unwrap();
+    assert!(d.sequential());
+    let v = d.verilog();
+    assert!(v.contains("one bit a cycle (as `--divider serial`)"), "{v}");
+    let mut vecs = Vec::new();
+    for (a, b) in [(0, 1), (60_000, 1), (59_999, 250), (1_234, 7)] {
+        vecs.push(vec![Arg::N(a), Arg::N(b)]);
+    }
+    compare_general(
+        "clock_ratio",
+        src,
+        None,
+        "ratio__count_i",
+        &clocked(50.0),
+        &vecs,
+    );
+    let d = design_with(src, None, "ratio__count_i", &clocked(500.0)).unwrap();
+    let t = d.timing.last().unwrap();
+    assert!(t.contains("so the estimate misses it"), "{t}");
+}
+
+#[test]
+fn a_clock_target_gives_a_design_with_no_loop_a_clock() {
+    // About a dozen levels: a product, a sum, a comparison and a
+    // subtraction; 60 MHz on an iCE40 UP5K allows 2.
+    let src = "function graded__count_i(x__count_i range 0 .. 255__count_i, y__count_i range 0 .. 255__count_i)
+        range 0 .. 2_000__count_i {
+    constant SUM__COUNT_I := (x__count_i * 7__count_i) + y__count_i;
+    start context_big if SUM__COUNT_I > 1_000__count_i {
+        return SUM__COUNT_I - 1_000__count_i;
+    } end context_big;
+    return SUM__COUNT_I;
+} end graded__count_i;
+";
+    let plain = design(src, None, "graded__count_i").unwrap();
+    assert!(!plain.sequential());
+    let d = design_with(src, None, "graded__count_i", &clocked(60.0)).unwrap();
+    let v = d.verilog();
+    assert!(d.sequential(), "{v}");
+    assert!(v.contains("the splits give it a clock"), "{v}");
+    let t = d.timing.last().unwrap();
+    assert!(
+        t.contains("so the estimate meets it")
+            || t.contains("a part split off the cycle `start__flag` is set"),
+        "{t}"
+    );
+    assert!(d.depth().0 < plain.depth().0, "{v}");
+    let mut vecs = Vec::new();
+    for (x, y) in [(0, 0), (255, 255), (143, 0), (142, 9), (100, 255)] {
+        vecs.push(vec![Arg::N(x), Arg::N(y)]);
+    }
+    if let Some(c) = compare_general(
+        "clock_comb",
+        src,
+        None,
+        "graded__count_i",
+        &clocked(60.0),
+        &vecs,
+    ) {
+        assert!(c[0] >= 2, "{c:?}");
+    }
+}
+
+#[test]
+fn the_report_gives_cells_and_a_clock_rate_when_the_tools_are_there() {
+    let d = design(UNROLLED, None, "gcd__count_i").unwrap();
+    let parts = [report::PARTS[0]];
+    let Some(runs) = report::run(&d.verilog(), "gcd__count_i", &parts, Some(10.0)) else {
+        return;
+    };
+    let cells = runs[0].cells.clone().expect("cells");
+    assert!(cells.luts > 0 && cells.ffs > 0, "{cells:?}");
+    let text = report::text("gcd__count_i", Some(&runs), &d.estimate(), Some(10.0));
+    assert!(text.contains("ice40-up5k:"), "{text}");
+    assert!(text.contains("Logic depth, estimated"), "{text}");
+    if runs[0].problem.is_none() {
+        assert!(
+            matches!(runs[0].timing, report::Timing::Mhz(m) if m > 1.0),
+            "{text}"
+        );
+        assert!(text.contains("(meets the target)"), "{text}");
+    }
+}
+
 #[test]
 fn a_loop_that_cant_be_unrolled_is_refused_l1208() {
     let unroll = |l: &str| Options {
@@ -2085,8 +2246,6 @@ fn vhdl_keeps_lane_names_as_extended_identifiers() {
         "{text}"
     );
     assert!(text.contains("type state_type is (STATE_IDLE"), "{text}");
-    // A task system is Verilog only, for now.
-    assert_eq!(system_as_vhdl().code, "L1210");
 }
 
 #[test]
@@ -2230,7 +2389,245 @@ fn system_on_hardware(
             "a step's check failed at {t}"
         );
     }
+    let lines = fold_records(sd, &lines);
+    // The VHDL, simulated by GHDL on the same schedule, must give the
+    // same lines and end with the same flags.
+    if let Some((vlines, flags)) = system_in_vhdl(name, sd, outside, end, cycles_per_tick) {
+        assert_eq!(
+            vlines,
+            lines,
+            "the VHDL and the gates differ\n{}",
+            sd.vhdl()
+        );
+        for (flag, value) in flags {
+            assert_eq!(
+                value,
+                sim.get(&flag, 1, false),
+                "`{flag}` at the end: the VHDL and the gates differ"
+            );
+        }
+    }
     Some((lines, sim))
+}
+
+/// The task system's VHDL simulated by GHDL as `system_on_hardware`
+/// runs the gates: the watched lines, and each task's overran and late
+/// flags and the fault flag at the end. `None` without GHDL.
+fn system_in_vhdl(
+    name: &str,
+    sd: &system::SystemDesign,
+    outside: &[(i64, &str, i128)],
+    end: i64,
+    cycles_per_tick: usize,
+) -> Option<(String, Vec<(String, i128)>)> {
+    use super::vhdl::id;
+    let design = sd.vhdl();
+    let g = ghdl()?;
+    let mut signals: Vec<(String, String)> = vec![
+        ("clock".to_string(), "std_logic".to_string()),
+        (id("reset__flag"), "std_logic".to_string()),
+        (id("tick__flag"), "std_logic".to_string()),
+    ];
+    let mut flags: Vec<String> = Vec::new();
+    for c in &sd.conns {
+        let ty = vhdl_type(c.kind);
+        match (c.channel, c.outside) {
+            (false, true) => signals.push((id(&c.name), ty)),
+            (false, false) => {
+                signals.push((id(&c.name), ty));
+                signals.push((
+                    id(&format!("{}__new__flag", c.name)),
+                    "std_logic".to_string(),
+                ));
+            }
+            (true, true) => {
+                signals.push((id(&format!("{}__data", c.name)), ty));
+                signals.push((
+                    id(&format!("{}__push__flag", c.name)),
+                    "std_logic".to_string(),
+                ));
+            }
+            (true, false) => {}
+        }
+    }
+    for s in sd.steps.iter().filter(|s| s.interrupt) {
+        signals.push((
+            id(&format!("{}__raise__flag", s.task)),
+            "std_logic".to_string(),
+        ));
+    }
+    for s in &sd.steps {
+        for f in ["overran", "late"] {
+            let n = format!("{}__{f}__flag", s.task);
+            signals.push((id(&n), "std_logic".to_string()));
+            flags.push(n);
+        }
+    }
+    signals.push((id("fault__flag"), "std_logic".to_string()));
+    flags.push("fault__flag".to_string());
+    let mut b = String::new();
+    b.push_str("library ieee;\nuse ieee.std_logic_1164.all;\nuse ieee.numeric_std.all;\nuse std.textio.all;\n");
+    b.push_str("entity bench is\nend entity;\narchitecture sim of bench is\n");
+    for (n, ty) in &signals {
+        let init = if ty == "std_logic" {
+            "'0'"
+        } else {
+            "(others => '0')"
+        };
+        b.push_str(&format!("    signal {n} : {ty} := {init};\n"));
+    }
+    b.push_str("begin\n");
+    let map: Vec<String> = signals
+        .iter()
+        .map(|(n, _)| format!("        {n} => {n}"))
+        .collect();
+    b.push_str(&format!(
+        "    dut: entity work.{} port map (\n{}\n    );\n",
+        id(&sd.name),
+        map.join(",\n")
+    ));
+    b.push_str("    process\n        variable l : line;\n");
+    b.push_str("        procedure tick is\n        begin\n            wait for 1 ns;\n            clock <= '1';\n            wait for 1 ns;\n            clock <= '0';\n            wait for 1 ns;\n        end procedure;\n    begin\n");
+    b.push_str(&format!(
+        "        {} <= '1';\n        tick;\n        {} <= '0';\n",
+        id("reset__flag"),
+        id("reset__flag")
+    ));
+    b.push_str(&format!("        for t in 0 to {} loop\n", end - 1));
+    for (at, conn, value) in outside {
+        if conn.ends_with("__flag") {
+            b.push_str(&format!(
+                "            if t = {at} then {} <= '{}'; end if;\n",
+                id(conn),
+                value & 1
+            ));
+        } else {
+            let c = sd.conns.iter().find(|c| c.name == *conn).unwrap();
+            b.push_str(&format!(
+                "            if t = {at} then {} <= {}; end if;\n",
+                id(conn),
+                vhdl_value(c.kind, *value)
+            ));
+        }
+    }
+    b.push_str(&format!(
+        "            {} <= '1';\n            tick;\n            {} <= '0';\n",
+        id("tick__flag"),
+        id("tick__flag")
+    ));
+    for (_, conn, _) in outside.iter().filter(|(_, c, _)| c.ends_with("__flag")) {
+        b.push_str(&format!("            {} <= '0';\n", id(conn)));
+    }
+    for c in sd.conns.iter().filter(|c| !c.channel && !c.outside) {
+        b.push_str(&format!(
+            "            if {} = '1' then write(l, string'(\"N \") & integer'image(t) & string'(\" {} \") & to_string({})); writeline(output, l); end if;\n",
+            id(&format!("{}__new__flag", c.name)),
+            c.name,
+            id(&c.name)
+        ));
+    }
+    if cycles_per_tick > 1 {
+        b.push_str(&format!(
+            "            for k in 2 to {cycles_per_tick} loop tick; end loop;\n"
+        ));
+    }
+    b.push_str("        end loop;\n");
+    for f in &flags {
+        b.push_str(&format!(
+            "        write(l, string'(\"F {f} \") & to_string({})); writeline(output, l);\n",
+            id(f)
+        ));
+    }
+    b.push_str("        wait;\n    end process;\nend architecture;\n");
+    let dir = Dir::new(&format!("vhdl-{name}"));
+    std::fs::write(dir.0.join("design.vhd"), &design).unwrap();
+    std::fs::write(dir.0.join("bench.vhd"), &b).unwrap();
+    let run = |args: &[&str]| {
+        let out = std::process::Command::new(&g)
+            .args(args)
+            .current_dir(&dir.0)
+            .output()
+            .expect("ghdl runs");
+        let text = String::from_utf8_lossy(&out.stdout).to_string()
+            + &String::from_utf8_lossy(&out.stderr);
+        assert!(
+            out.status.success(),
+            "ghdl {args:?} failed on:\n{design}\n{text}"
+        );
+        String::from_utf8_lossy(&out.stdout).to_string()
+    };
+    run(&["-a", "--std=08", "design.vhd", "bench.vhd"]);
+    let text = run(&["--elab-run", "--std=08", "bench", "--ieee-asserts=disable"]);
+    let mut lines = String::new();
+    let mut out_flags = Vec::new();
+    for l in text.lines() {
+        let words: Vec<&str> = l.split_whitespace().collect();
+        match words.as_slice() {
+            ["N", t, conn, value] => {
+                let c = sd.conns.iter().find(|c| c.name == *conn).unwrap();
+                let (_, signed) = port_width(c.kind);
+                let mut v: i128 = 0;
+                for ch in value.chars() {
+                    v = (v << 1) | i128::from(ch == '1');
+                }
+                let w = value.len() as u32;
+                if signed && (v >> (w - 1)) & 1 == 1 {
+                    v -= 1i128 << w;
+                }
+                lines.push_str(&format!("{t} {}: {conn} := {v}\n", sd.base));
+            }
+            ["F", flag, value] => out_flags.push((flag.to_string(), i128::from(*value == "1"))),
+            _ => {}
+        }
+    }
+    Some((fold_records(sd, &lines), out_flags))
+}
+
+/// The lines of a record shared value's fields, seen together, as the
+/// VM writes the record: `pos__spot_shared := spot { x__count_i := 1,
+/// y__count_i := 2 }`.
+fn fold_records(sd: &system::SystemDesign, lines: &str) -> String {
+    let parsed: Vec<(String, String, String)> = lines
+        .lines()
+        .map(|l| {
+            let (head, value) = l.split_once(" := ").unwrap();
+            let (at, name) = head.split_once(": ").unwrap();
+            (at.to_string(), name.to_string(), value.to_string())
+        })
+        .collect();
+    let mut out = String::new();
+    for (at, name, value) in &parsed {
+        let group = sd
+            .records
+            .iter()
+            .find(|r| r.conns.iter().any(|&i| sd.conns[i].name == *name));
+        let Some(r) = group else {
+            out.push_str(&format!("{at}: {name} := {value}\n"));
+            continue;
+        };
+        if sd.conns[r.conns[0]].name != *name {
+            continue;
+        }
+        let parts: Vec<String> = r
+            .conns
+            .iter()
+            .zip(&r.fields)
+            .map(|(&i, f)| {
+                let v = parsed
+                    .iter()
+                    .find(|(a, n, _)| a == at && *n == sd.conns[i].name)
+                    .map_or("?", |p| p.2.as_str());
+                format!("{f} := {v}")
+            })
+            .collect();
+        out.push_str(&format!(
+            "{at}: {} := {} {{ {} }}\n",
+            r.name,
+            r.ty,
+            parts.join(", ")
+        ));
+    }
+    out
 }
 
 /// The VM's lines for the watched shared values, in order.
@@ -2366,6 +2763,414 @@ fn two_tasks_run_as_processes_and_match_the_vm() {
         (650, "raw__rpm_i_shared", 700),
     ];
     if let Some((hw, _)) = system_on_hardware("two-tasks", &sd, &outside, 1_000, 3) {
+        assert_eq!(hw, vm);
+    }
+}
+
+const RAM_TASK_BAKERY: &str = "shared raw__count_i_shared {
+    program: sys,
+    initial: 0,
+    outside: true,
+}
+
+shared peak__count_i_shared {
+    program: sys,
+    initial: 0,
+}
+
+shared seen__count_i_shared {
+    program: sys,
+    initial: 0,
+}
+
+task binner {
+    program: sys,
+    step: binned,
+    every: 100__microseconds_i,
+    deadline: 100__microseconds_i,
+    budget: 50__microseconds_i,
+}
+
+task watcher {
+    program: sys,
+    step: noted,
+    every: 100__microseconds_i,
+    deadline: 50__microseconds_i,
+    budget: 10__microseconds_i,
+}
+";
+
+const RAM_TASK: &str = "procedure binned(raw__count_i_shared range 0 .. 255__count_i,
+        seen__count_i_shared range 0 .. 64__count_i,
+        peak__count_i_shared range 0 .. 64__count_i) {
+    variable bins__count_i[64__count_i] range 0 .. 64__count_i := { all := 0 };
+    constant START__COUNT_I := (latest(raw__count_i_shared) + latest(seen__count_i_shared)) rem 256__count_i;
+    variable v__count_i range 0 .. 255__count_i := START__COUNT_I;
+    start loop_fill if loop_fill.restarts() < 64__count_i {
+        bins__count_i[first + (v__count_i rem 64__count_i)] :=
+            minimum(bins__count_i[first + (v__count_i rem 64__count_i)] + 1__count_i, 64__count_i);
+        v__count_i := ((v__count_i * 37__count_i) + 11__count_i) rem 256__count_i;
+        restart loop_fill;
+    } end loop_fill;
+    publish(peak__count_i_shared, bins__count_i[first + (START__COUNT_I rem 64__count_i)]);
+    return;
+} end binned;
+
+procedure noted(peak__count_i_shared range 0 .. 64__count_i,
+        seen__count_i_shared range 0 .. 64__count_i) {
+    publish(seen__count_i_shared, latest(peak__count_i_shared));
+    return;
+} end noted;
+";
+
+const RAM_TASK_SCENARIO: &str =
+    "constant CHANGE__RELEASE_MICROSECONDS_I := 150__release_microseconds_i;
+constant END__RELEASE_MICROSECONDS_I := 400__release_microseconds_i;
+
+procedure scenario(raw__count_i_shared range 0 .. 255__count_i,
+        peak__count_i_shared range 0 .. 64__count_i,
+        seen__count_i_shared range 0 .. 64__count_i) {
+    watch(peak__count_i_shared);
+    watch(seen__count_i_shared);
+    publish(raw__count_i_shared, 5__count_i);
+    run_until(CHANGE__RELEASE_MICROSECONDS_I);
+    publish(raw__count_i_shared, 200__count_i);
+    run_until(END__RELEASE_MICROSECONDS_I);
+    return;
+} end scenario;
+";
+
+#[test]
+fn a_step_holds_a_block_ram() {
+    let dir = task_project("ram-task", RAM_TASK_BAKERY, RAM_TASK, RAM_TASK_SCENARIO);
+    let vm = watch_lines(&scenario_on_vm(&dir));
+    assert!(vm.contains("peak__count_i_shared := "), "{vm}");
+    let sd = system_design(&dir).unwrap();
+    let v = sd.verilog();
+    assert!(v.contains("// Block RAM: 64 element(s)"), "{v}");
+    let outside = [
+        (0, "raw__count_i_shared", 5),
+        (150, "raw__count_i_shared", 200),
+    ];
+    // A job of some 140 cycles ends within its tick at 200 cycles a tick.
+    if let Some((hw, sim)) = system_on_hardware("ram-task", &sd, &outside, 400, 200) {
+        assert_eq!(hw, vm);
+        assert_eq!(sim.get("binner__late__flag", 1, false), 0);
+    }
+}
+
+const RECORD_TASK_BAKERY: &str = "shared raw__count_i_shared {
+    program: sys,
+    initial: 0,
+    outside: true,
+}
+
+shared rises__count_i_shared {
+    program: sys,
+    initial: 0,
+}
+
+shared echoed__count_i_shared {
+    program: sys,
+    initial: 0,
+}
+
+task echo {
+    program: sys,
+    step: echoed,
+    every: 100__microseconds_i,
+    deadline: 50__microseconds_i,
+    budget: 10__microseconds_i,
+}
+
+task smoother {
+    program: sys,
+    step: smoothed__trend,
+    initial: START__TREND,
+    every: 100__microseconds_i,
+    deadline: 100__microseconds_i,
+    budget: 10__microseconds_i,
+}
+";
+
+const TREND: &str = "record trend {
+    last__count_i range 0 .. 255__count_i;
+    rises__count_i range 0 .. 100__count_i;
+}
+";
+
+const RECORD_TASK: &str = "constant START__TREND := trend {
+    last__count_i := 10__count_i,
+    rises__count_i := 0__count_i,
+};
+
+procedure smoothed__trend(old__trend,
+        raw__count_i_shared range 0 .. 255__count_i,
+        echoed__count_i_shared range 0 .. 100__count_i,
+        rises__count_i_shared range 0 .. 100__count_i) {
+    constant NOW__COUNT_I := latest(raw__count_i_shared);
+    variable next__trend := old__trend;
+    next__trend.last__count_i := NOW__COUNT_I;
+    start context_rise if (NOW__COUNT_I > old__trend.last__count_i) and (latest(echoed__count_i_shared) < 100__count_i) {
+        next__trend.rises__count_i := minimum(old__trend.rises__count_i + 1__count_i, 100__count_i);
+        leave context_rise;
+    } end context_rise;
+    publish(rises__count_i_shared, next__trend.rises__count_i);
+    return next__trend;
+} end smoothed__trend;
+
+procedure echoed(rises__count_i_shared range 0 .. 100__count_i,
+        echoed__count_i_shared range 0 .. 100__count_i) {
+    publish(echoed__count_i_shared, latest(rises__count_i_shared));
+    return;
+} end echoed;
+";
+
+const RECORD_TASK_SCENARIO: &str =
+    "constant END__RELEASE_MICROSECONDS_I := 800__release_microseconds_i;
+
+procedure scenario(raw__count_i_shared range 0 .. 255__count_i,
+        rises__count_i_shared range 0 .. 100__count_i,
+        echoed__count_i_shared range 0 .. 100__count_i) {
+    watch(rises__count_i_shared);
+    watch(echoed__count_i_shared);
+    publish(raw__count_i_shared, 5__count_i);
+    run_until(150__release_microseconds_i);
+    publish(raw__count_i_shared, 50__count_i);
+    run_until(350__release_microseconds_i);
+    publish(raw__count_i_shared, 30__count_i);
+    run_until(550__release_microseconds_i);
+    publish(raw__count_i_shared, 90__count_i);
+    run_until(END__RELEASE_MICROSECONDS_I);
+    return;
+} end scenario;
+";
+
+#[test]
+fn a_task_keeps_a_record_as_its_state() {
+    let dir = task_project(
+        "record-task",
+        RECORD_TASK_BAKERY,
+        RECORD_TASK,
+        RECORD_TASK_SCENARIO,
+    );
+    let recipe = dir.0.join("sys.recipe");
+    let text = std::fs::read_to_string(&recipe).unwrap();
+    std::fs::write(&recipe, format!("{text}\n{TREND}")).unwrap();
+    let vm = watch_lines(&scenario_on_vm(&dir));
+    // 5 is no rise from the starting 10; 50 at 200 is, and 90 at 600.
+    assert!(
+        vm.contains("300 microseconds: rises__count_i_shared := 1\n"),
+        "{vm}"
+    );
+    assert!(
+        vm.contains("700 microseconds: rises__count_i_shared := 2\n"),
+        "{vm}"
+    );
+    let sd = system_design(&dir).unwrap();
+    let v = sd.verilog();
+    assert!(v.contains("smoother__state_0 <= 8'ha;"), "{v}");
+    assert!(
+        v.contains("smoother__state_1 <= smoother__result_1;"),
+        "{v}"
+    );
+    let outside = [
+        (0, "raw__count_i_shared", 5),
+        (150, "raw__count_i_shared", 50),
+        (350, "raw__count_i_shared", 30),
+        (550, "raw__count_i_shared", 90),
+    ];
+    if let Some((hw, _)) = system_on_hardware("record-task", &sd, &outside, 800, 3) {
+        assert_eq!(hw, vm);
+    }
+}
+
+const SPOT: &str = "record spot {
+    x__count_i range 0 .. 99__count_i;
+    y__count_i range -50__count_i .. 50__count_i;
+}
+";
+
+const RECORD_SHARED_BAKERY: &str = "shared raw__count_i_shared {
+    program: sys,
+    initial: 0,
+    outside: true,
+}
+
+shared spot__spot_shared {
+    program: sys,
+    initial: HOME__SPOT,
+}
+
+shared echoed__count_i_shared {
+    program: sys,
+    initial: 0,
+}
+
+task mover {
+    program: sys,
+    step: moved,
+    every: 100__microseconds_i,
+    deadline: 100__microseconds_i,
+    budget: 10__microseconds_i,
+}
+
+task echo {
+    program: sys,
+    step: echoed,
+    every: 100__microseconds_i,
+    deadline: 50__microseconds_i,
+    budget: 10__microseconds_i,
+}
+";
+
+const RECORD_SHARED: &str = "constant HOME__SPOT := spot {
+    x__count_i := 1__count_i,
+    y__count_i := -2__count_i,
+};
+
+procedure moved(raw__count_i_shared range 0 .. 255__count_i,
+        echoed__count_i_shared range 0 .. 3__count_i,
+        spot__spot_shared) {
+    constant RAW__COUNT_I := latest(raw__count_i_shared);
+    variable next__spot := HOME__SPOT;
+    next__spot.x__count_i := RAW__COUNT_I rem 100__count_i;
+    next__spot.y__count_i := (RAW__COUNT_I rem 50__count_i) - latest(echoed__count_i_shared);
+    publish(spot__spot_shared, next__spot);
+    return;
+} end moved;
+
+procedure echoed(spot__spot_shared,
+        echoed__count_i_shared range 0 .. 3__count_i) {
+    constant NOW__SPOT := latest(spot__spot_shared);
+    publish(echoed__count_i_shared, NOW__SPOT.x__count_i rem 4__count_i);
+    return;
+} end echoed;
+";
+
+const RECORD_SHARED_SCENARIO: &str =
+    "constant END__RELEASE_MICROSECONDS_I := 600__release_microseconds_i;
+
+procedure scenario(raw__count_i_shared range 0 .. 255__count_i,
+        spot__spot_shared,
+        echoed__count_i_shared range 0 .. 3__count_i) {
+    watch(spot__spot_shared);
+    watch(echoed__count_i_shared);
+    publish(raw__count_i_shared, 5__count_i);
+    run_until(150__release_microseconds_i);
+    publish(raw__count_i_shared, 123__count_i);
+    run_until(END__RELEASE_MICROSECONDS_I);
+    return;
+} end scenario;
+";
+
+#[test]
+fn a_shared_value_holds_a_record_a_register_a_field() {
+    let dir = task_project(
+        "record-shared",
+        RECORD_SHARED_BAKERY,
+        RECORD_SHARED,
+        RECORD_SHARED_SCENARIO,
+    );
+    let recipe = dir.0.join("sys.recipe");
+    let text = std::fs::read_to_string(&recipe).unwrap();
+    std::fs::write(&recipe, format!("{text}\n{SPOT}")).unwrap();
+    let vm = watch_lines(&scenario_on_vm(&dir));
+    assert!(
+        vm.contains(
+            "100 microseconds: spot__spot_shared := spot { x__count_i := 5, y__count_i := 5 }\n"
+        ),
+        "{vm}"
+    );
+    let sd = system_design(&dir).unwrap();
+    let v = sd.verilog();
+    assert!(v.contains("spot__spot_shared__y__count_i"), "{v}");
+    let outside = [
+        (0, "raw__count_i_shared", 5),
+        (150, "raw__count_i_shared", 123),
+    ];
+    if let Some((hw, _)) = system_on_hardware("record-shared", &sd, &outside, 600, 3) {
+        assert_eq!(hw, vm);
+    }
+}
+
+const RECORD_CHANNEL_BAKERY: &str = "channel spots__spot_channel {
+    program: sys,
+    capacity: 2,
+}
+
+shared sum__count_i_shared {
+    program: sys,
+    initial: 0,
+}
+
+task producer {
+    program: sys,
+    step: produced__count_i,
+    initial: 0,
+    every: 10__microseconds_i,
+    deadline: 10__microseconds_i,
+    budget: 5__microseconds_i,
+    above: consumer,
+}
+
+task consumer {
+    program: sys,
+    step: consumed__count_i,
+    initial: 0,
+    on: spots__spot_channel,
+    separation: 10__microseconds_i,
+    deadline: 10__microseconds_i,
+    budget: 5__microseconds_i,
+}
+";
+
+const RECORD_CHANNEL: &str = "procedure produced__count_i(n__count_i range 0 .. 9__count_i,
+        spots__spot_channel,
+        sum__count_i_shared range 0 .. 999__count_i) range 0 .. 9__count_i {
+    variable item__spot := spot {
+        x__count_i := n__count_i,
+        y__count_i := 0__count_i - n__count_i,
+    };
+    send(spots__spot_channel, item__spot);
+    start context_extra if ((n__count_i rem 3__count_i) == 0) or (latest(sum__count_i_shared) > 990__count_i) {
+        item__spot.y__count_i := 7__count_i;
+        send(spots__spot_channel, item__spot);
+        leave context_extra;
+    } end context_extra;
+    return (n__count_i + 1__count_i) rem 10__count_i;
+} end produced__count_i;
+
+procedure consumed__count_i(total__count_i range 0 .. 999__count_i,
+        item__spot,
+        sum__count_i_shared range 0 .. 999__count_i) range 0 .. 999__count_i {
+    constant T__COUNT_I := (total__count_i + item__spot.x__count_i + (item__spot.y__count_i + 50__count_i)) rem 1_000__count_i;
+    publish(sum__count_i_shared, T__COUNT_I);
+    return T__COUNT_I;
+} end consumed__count_i;
+";
+
+#[test]
+fn a_channel_carries_a_record_a_register_a_field() {
+    let dir = task_project(
+        "record-channel",
+        RECORD_CHANNEL_BAKERY,
+        RECORD_CHANNEL,
+        CHANNEL_SCENARIO,
+    );
+    let recipe = dir.0.join("sys.recipe");
+    let text = std::fs::read_to_string(&recipe).unwrap();
+    std::fs::write(&recipe, format!("{text}\n{SPOT}")).unwrap();
+    let out = scenario_on_vm(&dir);
+    assert!(
+        out.contains("was full and dropped its oldest item"),
+        "{out}"
+    );
+    let vm = watch_lines(&out);
+    let sd = system_design(&dir).unwrap();
+    let v = sd.verilog();
+    assert!(v.contains("spots__spot_channel__q1_f1"), "{v}");
+    if let Some((hw, _)) = system_on_hardware("record-channel", &sd, &[], 300, 4) {
         assert_eq!(hw, vm);
     }
 }

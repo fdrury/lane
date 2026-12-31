@@ -67,6 +67,12 @@ pub enum Val {
 pub struct ConnIn {
     pub name: String,
     pub kind: Kind,
+    /// A shared value holding a record: its type (in
+    /// `Program::record_types`) and each field's shared value, by its
+    /// place among the connections (the first is this one).
+    pub fields: Option<(u32, Vec<u32>)>,
+    /// A channel whose item is a record: each field's interval.
+    pub item: Option<Vec<Kind>>,
 }
 
 /// An output of a step's module that says what the job does to a
@@ -78,6 +84,10 @@ pub struct EventPort {
     pub send: bool,
     pub slot: u32,
     pub kind: Kind,
+    /// A record item's field, and the item's fields (1 for a single
+    /// value).
+    pub leaf: u32,
+    pub leaves: u32,
 }
 
 /// A publication or a send a path makes this cycle.
@@ -548,13 +558,29 @@ impl<'a> Ctx<'a> {
     /// slot, in order) on the path.
     fn event(&mut self, st: &mut St, conn: u32, send: bool, v: N) {
         let kind = self.conns[conn as usize].kind;
+        self.event_leaf(st, conn, send, v, kind, 0, 1);
+    }
+
+    /// An event of field `leaf` of `leaves` (a record item sent, a field
+    /// at a time, each in the slot its first field took).
+    #[allow(clippy::too_many_arguments)]
+    fn event_leaf(
+        &mut self,
+        st: &mut St,
+        conn: u32,
+        send: bool,
+        v: N,
+        kind: Kind,
+        leaf: u32,
+        leaves: u32,
+    ) {
         let data = self.g.narrow(v, kind);
         let slot = if send {
             st.events
                 .iter()
                 .filter(|e| {
                     let p = &self.event_ports[e.port as usize];
-                    p.conn == conn && p.send
+                    p.conn == conn && p.send && p.leaf == leaf
                 })
                 .count() as u32
         } else {
@@ -565,6 +591,8 @@ impl<'a> Ctx<'a> {
             send,
             slot,
             kind,
+            leaf,
+            leaves,
         };
         let port = match self.event_ports.iter().position(|p| *p == want) {
             Some(p) => p as u32,
@@ -600,6 +628,15 @@ impl<'a> Ctx<'a> {
                 let Some(c) = conn(args.first()) else {
                     return Err(self.unsupported_op(pc, "`latest` of this value"));
                 };
+                if let Some((rt, fs)) = self.conns[c as usize].fields.clone() {
+                    let mut vals = Vec::new();
+                    for f in fs {
+                        let ci = &self.conns[f as usize];
+                        let (n, k) = (ci.name.clone(), ci.kind);
+                        vals.push(Val::S(self.extra_input(&n, k)));
+                    }
+                    return Ok(Some(Val::Rec(rt, Rc::new(vals))));
+                }
                 let ci = &self.conns[c as usize];
                 let (n, k) = (ci.name.clone(), ci.kind);
                 Ok(Some(Val::S(self.extra_input(&n, k))))
@@ -609,6 +646,41 @@ impl<'a> Ctx<'a> {
                 Ok(Some(Val::S(self.extra_input("release_time", k))))
             }
             "publish" | "send" => {
+                // A record item: each field sent in its own port.
+                if let (Some(c), Some(Val::Rec(_, vals)), true) =
+                    (conn(args.first()), args.get(1), name == "send")
+                {
+                    if let Some(kinds) = self.conns[c as usize].item.clone() {
+                        let vals = vals.clone();
+                        if kinds.len() == vals.len() {
+                            let n = kinds.len() as u32;
+                            for (j, (k, v)) in kinds.iter().zip(vals.iter()).enumerate() {
+                                let Val::S(v) = v else {
+                                    return Err(self.unsupported_op(pc, "`send` of this value"));
+                                };
+                                self.event_leaf(st, c, true, *v, *k, j as u32, n);
+                            }
+                            return Ok(None);
+                        }
+                    }
+                }
+                // A record shared value: each field published to its own.
+                if let (Some(c), Some(Val::Rec(_, vals))) = (conn(args.first()), args.get(1)) {
+                    if let (Some((_, fs)), false) =
+                        (self.conns[c as usize].fields.clone(), name == "send")
+                    {
+                        let vals = vals.clone();
+                        if fs.len() == vals.len() {
+                            for (f, v) in fs.iter().zip(vals.iter()) {
+                                let Val::S(v) = v else {
+                                    return Err(self.unsupported_op(pc, "`publish` of this value"));
+                                };
+                                self.event(st, *f, false, *v);
+                            }
+                            return Ok(None);
+                        }
+                    }
+                }
                 let (Some(c), Some(Val::S(v))) = (conn(args.first()), args.get(1)) else {
                     return Err(self.unsupported_op(pc, &format!("`{name}` of this value")));
                 };
