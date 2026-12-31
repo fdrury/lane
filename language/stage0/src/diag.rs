@@ -3782,6 +3782,8 @@ pub const EXPLANATIONS: &[(&str, &str, &str)] = &[
       long one unit of the program's clock is: the clock counts seconds, milliseconds, \
       microseconds or nanoseconds, by those names, as `--real-time` asks on a host (L1401).\n\
       Fix: `unit release_microseconds is reading of microseconds;` as the clock.",
+    ),
+    (
         "L1436",
         "A function's WCET is longer than its budget in the target block",
         "A target block may hold a function to a time on its chip (LN-510, LN-1315): \
