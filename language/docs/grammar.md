@@ -1148,8 +1148,10 @@ BakeryPair = BakeryKey ":" BakeryValue "," .
    `every`, `offset` (the keyword), `separation`, `deadline`, and `budget`
    (LN-1260, L0314). A `target`'s timing model (LN-1306) is
    `cycles_per__<unit>`, its core's cycles in one unit of time (a speed,
-   not a time, so its key names the unit), and `cost_<opcode>`, an IR
-   opcode's cycles, any opcode `lane ir` names (L0883 for another).
+   not a time, so its key names the unit), `cost_<opcode>`, an IR
+   opcode's cycles, any opcode `lane ir` names (L0883 for another), and
+   `budget_<function>`, a function's time on that chip, a named number
+   like any time (LN-1315; `lane timing` checks the name, L1437).
    A program's `target` names the target it runs on, and that target's
    `chip` the chip's target file; a `device` block's `register` names a
    register of it (LN-560, LN-561). *)

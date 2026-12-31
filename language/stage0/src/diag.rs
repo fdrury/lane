@@ -3300,7 +3300,8 @@ pub const EXPLANATIONS: &[(&str, &str, &str)] = &[
       (`base`, `places`, `rounding`, `grouped`, `separator`, `width`, `align`, `sign`, \
       `digits`, `unit`; \
       L0340 gives each one's values and default), `target` (`system`, `memory__mebibytes`, `stack__kibibytes`, \
-      and `chip`, its chip's target file, L1263), `program` \
+      `chip`, its chip's target file, L1263, and the timing model: `cycles_per__<unit>`, \
+      `cost_<opcode>`, and `budget_<function>`, a function's time on this chip, LN-1315), `program` \
       (named by its file's path with `::`, `program tools::compare_routes`, its `main`, and \
       the `target` it runs on), \
       `limits` (`nesting`, `operators`, `dimensions`), `lints` (`cyclomatic`, \
@@ -3761,6 +3762,38 @@ pub const EXPLANATIONS: &[(&str, &str, &str)] = &[
         "L1409",
         "An event task's budget longer than every window",
         "A job runs inside one window of its partition (LN-2249, LN-2252); an event task's job waits for a window with room for its budget.\n      Fix: make a window of the partition at least as long as the task's budget, or shorten the budget.",
+    ),
+    (
+        "L1436",
+        "A function's WCET is longer than its budget in the target block",
+        "A target block may hold a function to a time on its chip (LN-510, LN-1315): \
+      `budget_filtered__rpm_i: 50__microseconds_i,`. `lane timing` turns the budget into the \
+      core's cycles (`cycles_per__microseconds: 100,`, or one cycle per unit of the clock \
+      with no speed), rounded down, and checks the function's worst-case execution time, its \
+      longest path, against it: a WCET over it, or one with no bound, is this, a warning, and \
+      an error with `--checks none` (R115), as L0874 is for a step against its task's budget.\n\
+      Fix: give the function a larger budget in the target block, or make it do less on its \
+      longest path (`lane timing` lists its loops and their bounds).",
+    ),
+    (
+        "L1437",
+        "A function budget names no function",
+        "`budget_<function>:` in a target block names a function of the program, as \
+      `lane timing`'s table of functions writes it, or its last part after the module's \
+      (LN-1315). The name is checked when the program is known, by `lane timing`, which \
+      gives the nearest name.\n\
+      Fix: correct the name, or remove the budget.",
+    ),
+    (
+        "L1438",
+        "A function budget that can't become cycles",
+        "A function's budget is a time (LN-1315), `budget_filtered__rpm_i: \
+      50__microseconds_i,`, which `lane timing` turns into cycles by the target's \
+      `cycles_per__<unit>`, or, with none, by the program's clock at one cycle per unit. \
+      Its unit must be a unit of time the recipes declare that converts to that one; and a \
+      program without tasks has no clock, so its target needs a speed.\n\
+      Fix: write the budget in a unit that converts (`50__microseconds_i`), or give the \
+      target `cycles_per__microseconds: 100,`.",
     ),
     (
         "L1080",
