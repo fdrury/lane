@@ -94,9 +94,9 @@ sits in the section where it was registered, whatever its ID):
 | Prover phase 3, part 2 | 2270-2274 | 2 | 0 | 0 | 2 | 0 | 0 | 1 | 5 |
 | Native kernel build | 2240-2253 | 0 | 11 | 0 | 3 | 0 | 0 | 0 | 14 |
 | Test and fuzz hygiene build, 2026-12-30 | 2300-2308 | 1 | 0 | 0 | 7 | 1 | 0 | 0 | 9 |
-| Kernel round 3 build, 2026-12-31 | 2340-2359 | 0 | 9 | 0 | 4 | 0 | 0 | 1 | 14 |
+| Kernel round 3 build, 2026-12-31 | 2340-2355 | 0 | 9 | 0 | 4 | 0 | 0 | 1 | 14 |
 | C interoperability build, 2026-12-31 | 2320-2339 | 8 | 11 | 0 | 0 | 0 | 0 | 1 | 20 |
-| **Total** | | **388** | **185** | **107** | **584** | **10** | **1** | **10** | **1285** |
+| **Total** | | **387** | **186** | **107** | **585** | **10** | **1** | **10** | **1286** |
 
 Duplicates: LN-626 is a duplicate of LN-960, LN-1319 of LN-470, LN-1581, LN-1839 and LN-1888 of LN-1693, LN-1951 of LN-1944, LN-2063 of LN-2171, LN-2274 of LN-1580, and LN-2339 and LN-2347 of LN-2310. The register's counts are
 re-run whenever entries change status in bulk; if the table and the entries
