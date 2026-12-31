@@ -93,10 +93,10 @@ pub fn wanted(args: &[String]) -> bool {
 }
 
 /// `lane build <file.lane> --target wasi-wasm32 [--main <procedure>] [-o
-/// out.wasm] [--keep-checks]`.
+/// out.wasm] [--checks needed|all|none]` (LN-1334).
 pub fn build_command(args: &[String]) -> ExitCode {
     let usage = || {
-        eprintln!("usage: lane build <file.lane> --target {TARGET} [--main <procedure>] [-o out.wasm] [--keep-checks]");
+        eprintln!("usage: lane build <file.lane> --target {TARGET} [--main <procedure>] [-o out.wasm] [--checks needed|all|none]");
         ExitCode::from(crate::diag::exit::USAGE)
     };
     let Some(file) = args.first() else {
@@ -106,10 +106,24 @@ pub fn build_command(args: &[String]) -> ExitCode {
     let mut output = None;
     let mut k = 1;
     while k < args.len() {
-        if args[k] == "--keep-checks" {
-            crate::ranges::set_keep_checks(true);
-            k += 1;
-            continue;
+        // `--checks all` keeps every check (LN-1334). A proven build,
+        // `--checks none`, lists the checks left in the code it built,
+        // which only the native back ends can do yet (LN-2035).
+        match crate::checks_option::read(args, k) {
+            Some(Ok(crate::checks_option::Checks::None)) => {
+                eprintln!("`lane build --target {TARGET} --checks none`: a proven build isn't made for WebAssembly yet; build with `--checks needed` or `--checks all`, or prove the program with `lane check --checks none` (LN-2035)");
+                return ExitCode::from(crate::diag::exit::USAGE);
+            }
+            Some(Ok(c)) => {
+                c.apply();
+                k += 2;
+                continue;
+            }
+            Some(Err(message)) => {
+                eprintln!("{message}");
+                return ExitCode::from(crate::diag::exit::USAGE);
+            }
+            None => {}
         }
         match (args[k].as_str(), args.get(k + 1)) {
             ("--main", Some(e)) => entry = Some(e.clone()),
@@ -117,7 +131,7 @@ pub fn build_command(args: &[String]) -> ExitCode {
             ("--target", Some(t)) if t == TARGET => {}
             (other, _) => {
                 eprintln!(
-                    "`{other}`: with `--target {TARGET}`, `lane build` takes `--main`, `-o` and `--keep-checks`"
+                    "`{other}`: with `--target {TARGET}`, `lane build` takes `--main`, `-o` and `--checks`"
                 );
                 return usage();
             }

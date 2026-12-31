@@ -54,7 +54,7 @@ sits in the section where it was registered, whatever its ID):
 
 | Area | IDs (lowest to highest) | open | decision needed | decided | fixed | wontfix | deferred | duplicate | Total |
 |------|-----|-----:|----------------:|--------:|------:|--------:|---------:|----------:|------:|
-| Language design | 001-1944 | 105 | 21 | 66 | 219 | 7 | 1 | 2 | 421 |
+| Language design | 001-1944 | 105 | 21 | 63 | 222 | 7 | 1 | 2 | 421 |
 | Consistency audit, 2026-11-29 | 987-1144 | 8 | 0 | 2 | 25 | 0 | 0 | 0 | 35 |
 | Compiler and checker | 079-1386 | 18 | 0 | 0 | 21 | 0 | 0 | 0 | 39 |
 | Engines and native | 106-1182 | 17 | 0 | 1 | 13 | 0 | 0 | 0 | 31 |
@@ -71,19 +71,25 @@ sits in the section where it was registered, whatever its ID):
 | Publication | 753-1316 | 1 | 0 | 1 | 4 | 0 | 0 | 0 | 6 |
 | Bounded recursion | 770-990 | 6 | 1 | 0 | 3 | 0 | 0 | 0 | 10 |
 | Documentation | 186-909 | 2 | 0 | 0 | 10 | 0 | 0 | 0 | 12 |
-| Fixed point | 920-1346 | 9 | 0 | 1 | 4 | 0 | 0 | 0 | 14 |
+| Fixed point | 920-1346 | 9 | 0 | 0 | 5 | 0 | 0 | 0 | 14 |
 | Advent of Code starter kit | 1100-1415 | 3 | 5 | 0 | 7 | 0 | 0 | 0 | 15 |
-| Stage 1 | 1120-1417 | 14 | 1 | 2 | 8 | 0 | 0 | 0 | 25 |
-| Concurrency build | 1260-1364 | 12 | 9 | 8 | 7 | 0 | 0 | 0 | 36 |
+| Stage 1 | 1120-1417 | 14 | 1 | 1 | 9 | 0 | 0 | 0 | 25 |
+| Concurrency build | 1260-2172 | 16 | 18 | 7 | 8 | 0 | 0 | 0 | 49 |
 | Text type build | 1200-1210 | 6 | 0 | 2 | 3 | 0 | 0 | 0 | 11 |
-| Help audit, 2026-11-30 | 1450-1538 | 6 | 5 | 3 | 49 | 0 | 0 | 0 | 63 |
+| Help audit, 2026-11-30 | 1450-1538 | 6 | 5 | 1 | 51 | 0 | 0 | 0 | 63 |
 | Advent of Code 2026 feedback | 1514-1951 | 15 | 9 | 9 | 53 | 1 | 0 | 1 | 88 |
-| Device registers build | 1870-1888 | 8 | 10 | 0 | 0 | 0 | 0 | 1 | 19 |
+| Device registers build | 1870-1888 | 6 | 10 | 0 | 2 | 0 | 0 | 1 | 19 |
 | Declared commands build | 1850-1862 | 4 | 6 | 0 | 3 | 0 | 0 | 0 | 13 |
-| FPGA synthesis build | 1800-1809 | 5 | 5 | 0 | 0 | 0 | 0 | 0 | 10 |
-| Regular expressions build | 1830-1839 | 2 | 7 | 0 | 0 | 0 | 0 | 1 | 10 |
+| FPGA synthesis build | 1800-1809 | 4 | 5 | 0 | 1 | 0 | 0 | 0 | 10 |
+| Regular expressions build | 1830-1839 | 1 | 6 | 0 | 2 | 0 | 0 | 1 | 10 |
 | Wrapping ranges and bounded fractions build | 1890-1970 | 3 | 9 | 0 | 0 | 0 | 0 | 0 | 12 |
-| **Total** | | **354** | **89** | **115** | **526** | **9** | **1** | **5** | **1099** |
+| Coreutils command migration | 2120-2127 | 1 | 5 | 0 | 2 | 0 | 0 | 0 | 8 |
+| Run-time patterns build | 2070-2082 | 4 | 9 | 0 | 0 | 0 | 0 | 0 | 13 |
+| FPGA phase 2 build | 2050-2060 | 2 | 8 | 0 | 1 | 0 | 0 | 0 | 11 |
+| Declared commands, part 2 | 2140-2159 | 6 | 8 | 0 | 6 | 0 | 0 | 0 | 20 |
+| Decided features build, 2026-12-30 | 2200-2211 | 3 | 9 | 0 | 0 | 0 | 0 | 0 | 12 |
+| Thumb-2 target build | 2000-2008 | 4 | 5 | 0 | 0 | 0 | 0 | 0 | 9 |
+| **Total** | | **374** | **141** | **107** | **548** | **9** | **1** | **5** | **1185** |
 
 Duplicates: LN-626 is a duplicate of LN-960, LN-1319 of LN-470, LN-1839 and LN-1888 of LN-1693, and LN-1951 of LN-1944. The register's counts are
 re-run whenever entries change status in bulk; if the table and the entries
@@ -161,7 +167,7 @@ bare `_n`. `null` is a value, a branch label and a discard target. With
 Proposed: always a trailing `_n`, and one meaning for `null`.
 
 #### LN-006: `.` has many roles
-- Status: decided (owner, 2026-11-25): `.capacity()` and `.used()`, and `::` for module names (`other_module::f(x)`); `::` in `use` paths too, `use local common::parsing` (owner, 2026-11-29). Built (b4881d8, 6f9c7f7): `.capacity()` and `.used()` replace `.length` and `.size()`, which are L0240 and L0241 with the new spelling in their help, and `.used()` of an array is L0242; `::` in `use` paths is built (16bc79d, c99d297): `use local common::parsing`, and the earlier `.` is L0300, whose help gives the path. A name qualified by its module in an expression, `other_module::f(x)`, is not built: an import lists each item, and the item is used by its own name
+- Status: fixed (b4881d8, 6f9c7f7, 16bc79d, c99d297, 65e7cec), as decided (owner, 2026-11-25): `.capacity()` and `.used()`, and `::` for module names (`other_module::f(x)`); `::` in `use` paths too, `use local common::parsing` (owner, 2026-11-29). Built (b4881d8, 6f9c7f7): `.capacity()` and `.used()` replace `.length` and `.size()`, which are L0240 and L0241 with the new spelling in their help, and `.used()` of an array is L0242; `::` in `use` paths is built (16bc79d, c99d297): `use local common::parsing`, and the earlier `.` is L0300, whose help gives the path. A name qualified by its module in an expression is built (65e7cec): `parsing::f(x)`, `common::parsing::LIMIT__COUNT_I`, `parsing::greet();`; the path is the end of one imported module's path (L1381 for none, L1382 for two), and the item is on that `use` line by its name in the file (L1383); it means what the name alone means, so the engines are unchanged; the lexer reads `::` with no space as one symbol, in `use` paths and the bakery too. What a qualified name may reach is LN-2206, holes LN-2207, stage 1 LN-2208
 - Source: learnability ("`.` has seven roles", hardest to remember, simplification 5)
 - Rules: R26, R58, R77, R85
 
@@ -1084,7 +1090,7 @@ with the same step code under both. One core first; then multicore with
 each task on a fixed core and no locks between cores. Recommended: (c).
 
 #### LN-506: Priorities
-- Status: fixed (bfaa10a, a9391c1): decided (owner, 2026-11-26), (a). Built: priorities computed from deadlines, the shorter first, ties in bakery order, interrupts above tasks, with each deadline within its period or separation (L0863), used by the VM and printed by `lane timing` with each task's response time (L0873)
+- Status: fixed (bfaa10a, a9391c1): decided (owner, 2026-11-26), (a). Built: priorities computed from deadlines, the shorter first, two of one deadline ordered in the bakery by `above` (LN-1512, L1270), interrupts above tasks, with each deadline within its period or separation (L0863), used by the VM and printed by `lane timing` with each task's response time (L0873)
 - Source: [proposal](proposals/concurrency-and-timing.md) 3.8
 - Rules: R34
 
@@ -1596,7 +1602,7 @@ and `argparse` do; (b) exact names only, as `clap` and Go's `flag`.
 Recommended: (a), which the coreutils need.
 
 #### LN-242: Arguments of different shapes
-- Status: fixed in part (a38546c): one declaration with defaults, nullable fields, lists of words (for queues, LN-1852) and choice options, as decided (owner, 2026-11-25); outcome options, `bare`, and lists of numbers are not built (LN-1854)
+- Status: fixed in part (a38546c): one declaration with defaults, nullable fields, lists of words (for queues, LN-1852) and choice options, as decided (owner, 2026-11-25); `bare` and lists of numbers built (7fe660a); outcome options built (54a5d5f); fixed point is not (LN-1854, LN-2146)
 - Source: [proposal](proposals/text-formatting-and-programs.md) 4.7, 4.8
 - Rules: R57, R80, R82, R38
 
@@ -1608,7 +1614,7 @@ from the left (`seq`); (b) declared alternative shapes. Recommended:
 (a).
 
 #### LN-243: Help, version, and usage errors
-- Status: fixed in part (a38546c): help, version and usage errors generated from the `command` declaration, with a free-text notes block, as decided (owner, 2026-11-26); `write_usage_error` is not built (LN-1854); `--version`'s form is LN-1858
+- Status: fixed (a38546c): help, version and usage errors generated from the `command` declaration, with a free-text notes block, as decided (owner, 2026-11-26); `write_usage_error` built (7fe660a); `--version`'s form is LN-1858
 - Source: [proposal](proposals/text-formatting-and-programs.md) 4.5, 4.8; related LN-185
 - Rules: R100
 
@@ -2872,7 +2878,7 @@ A real nesting level (parentheses, blocks) beyond the limit means split the expr
 Sketch: `total__count_i(grid[x is row, y is column])`, using `is` (or `equals`). Any order would allow a transpose, which is a view with swapped steps, never a copy.
 
 #### LN-476: Regular expressions
-- Status: fixed in part (abf3bbd): decided (owner, 2026-11-21): POSIX basic and extended syntax; matching never backtracks by default; a back-reference is a compile error pointing to an explicit backtracking function with a step budget that returns an outcome when the budget runs out. Built (design notes 10.6a): `find_basic` and `find_extended` (a Pike machine, leftmost-longest, static memory), `find_backtracking_basic` and `find_backtracking_extended` (a step budget, the `backtracked_match` outcome), patterns known when compiling checked then (L1220 to L1224), on the VM and natively, timed by `lane timing`; still to build: patterns known only when running (LN-1836); the shape questions are LN-1830 to LN-1835
+- Status: fixed in part (abf3bbd): decided (owner, 2026-11-21): POSIX basic and extended syntax; matching never backtracks by default; a back-reference is a compile error pointing to an explicit backtracking function with a step budget that returns an outcome when the budget runs out. Built (design notes 10.6a): `find_basic` and `find_extended` (a Pike machine, leftmost-longest, static memory), `find_backtracking_basic` and `find_backtracking_extended` (a step budget, the `backtracked_match` outcome), patterns known when compiling checked then (L1220 to L1224), on the VM and natively, timed by `lane timing`; patterns known only when running built as LN-1836 (0d1e8d9); the shape questions are LN-1830 to LN-1835 and LN-2070 to LN-2076
 - Source: owner, 2026-11-21
 - Rules: related LN-180
 
@@ -4198,7 +4204,7 @@ library in one image need two reviews and can disagree. Recommended:
 
 
 #### LN-1340: Renaming a type with `as`
-- Status: decided (owner, 2026-12-02): (b) a type may be renamed with `as`, and with it every name in the importing file whose unit is the type, mapped back to the type's own name before the program is merged; not built
+- Status: fixed (65e7cec), as decided (owner, 2026-12-02, (b)): a type a module's `.liner` declares may be renamed with `as` on its `use` line, `{ text_span as span }`, and every name of the importing file whose unit is the type (values, nullable ones, collections' items, keys and values, routines, choice members, and the type's name alone) is written with the new name and mapped back to the type's own name, token by token, before the file is checked and merged (`type_alias.rs`); the `use` line loses the type's `as`, and an item's `as` that differs only by the type; on the VM and natively. A new name with `__`, the same as the old, another type's new name, or a type the file's recipes declare is L1384; a unit is still not renamed (L0260). Messages name the type by its own name (LN-2209); a module's `.liner` names it so too (LN-2210)
 - Source: building LN-668, 2026-11-30
 - Rules: R119, R31; LN-1011, LN-1317, LN-470
 
@@ -4476,7 +4482,7 @@ Options: (a) as built; (b) an `index` number is refused everywhere but
 which keeps R99's rule whole.
 
 #### LN-1400: A named fixed-point number in a product is a `count`
-- Status: decided (owner, 2026-12-02): a named fixed-point number in a product keeps its unit, with a delta from its digits; not built
+- Status: fixed (65e7cec), as decided (owner, 2026-12-02): a named fixed-point number in `*` or `/` keeps its unit, at the delta its digits give (`2.5__volts_q` is volts at delta 0.1), stored as that many steps, as a constant of its value would be; the product is rounded once where it is stored, and its unit is checked there; on the VM and natively. Whether zeros after the point count is LN-2211
 - Source: building LN-1144, 2026-11-30
 - Rules: R108; LN-108, LN-1144
 
@@ -8657,7 +8663,7 @@ Messages, collation and number formats; blocks `sort`, `comm`, `join`,
 `numfmt`, and messages outside the C locale.
 
 #### LN-180: Regular expressions
-- Status: open; the matcher is built (LN-476, abf3bbd), but `csplit`, `expr :`, `nl -b p` and `tac -r` take their pattern when running, which waits for LN-1836; what `grep` and `sed` need besides is LN-1838
+- Status: open; the matcher is built (LN-476, abf3bbd), and patterns known only when running (LN-1836, 0d1e8d9); `expr :` and `match` use them (a776058); `csplit`, `nl -b p` and `tac -r` can now be built on them; what `grep` and `sed` need besides is LN-1838
 - Source: coreutils blocker
 
 Blocks `csplit`, `expr`, `nl -b p`, `tac -r`.
@@ -10435,7 +10441,7 @@ known to be a float. `to_float(x)` is now a float in its argument's
 unit, so a hole of it takes a float's format.
 
 #### LN-1346: `lane units` doesn't list conversions between fixed point and floats
-- Status: decided (owner, 2026-12-02): (b) `lane units` lists each `to_float` and `to_fixed`; not built
+- Status: fixed (65e7cec), as decided (owner, 2026-12-02, (b)): `lane units` lists, in source order, each `to_float` (its unit, the delta, binary64 or binary32, and exact while its steps fit 53 or 24 bits when the delta is binary, else rounded once to nearest even) and each `to_fixed` (its method, its destination and the destination's delta), after the unit conversions; read from the program as lowered, where both have names of their own. Whether to work out exactness from the value's range is LN-2204
 - Source: building LN-923, 2026-11-30
 - Rules: R25; LN-923
 
@@ -11113,7 +11119,7 @@ section of its own. (a) is enough for stage 1, whose output is compared
 on standard output and exit codes.
 
 #### LN-1334: The name of the keep-every-check mode
-- Status: decided (owner, 2026-12-02): one option, `--checks needed|all|none`, `needed` the default; `all` always reports a proven check that fires as a bug in `lane`, so there is no separate audit mode; `none` builds only if every check is proven; not built
+- Status: fixed (65e7cec), as decided (owner, 2026-12-02): one option, `--checks needed|all|none`, on `lane check`, `run`, `build`, `timing`, `ir` and `fpga`, `needed` the default (`checks_option.rs`). `all` keeps every check, recorded as kept in the IR, and audits: a check the ranges proved that fails is L1090 on the VM, so there is no separate audit mode. `none` is the proven build, refused while a check is unproven (L0853). `--proven`, `--keep-checks` and `--audit-checks` are refused, naming the new spelling (LN-2200); `lane help`, `lane explain`, the card and the design notes (5.2a) use it. Which commands take which values is LN-2201; a native build with `all` reports a proved check's failure by its own code, not L1090 (LN-2202); the debugger's two settings are LN-2203
 - Source: building LN-1129, 2026-11-30
 - Rules: R100; related LN-1129
 
@@ -11230,7 +11236,7 @@ each component to its ECU (proposal 3.3 compares AUTOSAR, ARINC 653 and
 Simulink).
 
 #### LN-1262: `outside: true` marks a connection the world outside writes
-- Status: decision needed (built, 7ad1d00)
+- Status: decision needed (built, 7ad1d00); a value another program writes is a `link` (LN-1360), and one only the world outside reads is `to: outside,` in a link (LN-2163)
 - Source: concurrency build, 2026-11-29; proposal section 6 ("no task reads a connection nobody writes"), 7.2
 - Rules: R100; LN-502, LN-035
 
@@ -11695,7 +11701,7 @@ member of `Task_Part` (LN-1301), not a position, and the script is gone
 (`END__RELEASE_MICROSECONDS_I`), the clock's own unit. Item 3 remains.
 
 #### LN-1360: A connection written by another program of the project
-- Status: decided (owner, 2026-12-02): (b) a `link` block names both ends and the medium; not built
+- Status: fixed in part (ae83e2a): as decided (owner, 2026-12-02), (b): a `link` block names both ends, `from:` and `to:` a program's path and its connection, and the medium's `latency` (LN-2170); both ends exist (L1360), have one name and one range, the range checked by compiling the other program (L1361, LN-2161), and the link is the reading end's one writer and the writing end's reader (L1362, L0856, L0857 met); `to: outside,` is a value only the world outside reads (LN-2163); a test program runs the other end beside the one it tests with `with:` (L1363, LN-2164). Still open: the frame (LN-2162), losses (LN-2165), stale data (LN-2167), two clocks (LN-2166), the debugger (LN-2168), and end-to-end latency in `lane timing` (LN-2169)
 - Source: concurrency build, 2026-11-30; LN-1261 (the owner: think about connections between two programs)
 - Rules: R34, R100; LN-502, LN-1262, LN-035
 
@@ -11800,6 +11806,281 @@ scenario built-ins are refused in the tested file (L0865), but a test
 file's ordinary routine is not. Expected: a step's calls resolved in
 the tested program's own names, so a test file can add to it but never
 change what it runs.
+
+#### LN-2160: How the bakery orders two tasks with one deadline
+- Status: decision needed (built as (a), LN-1512)
+- Source: unique priorities build, 2026-12-30; LN-1512 (b)
+- Rules: R34, R100; LN-506, LN-1512; L1270, L1271
+
+LN-1512 (b) makes two tasks of one program with one deadline an error
+unless the bakery orders them, and left the form open. Priorities stay
+computed from deadlines (LN-506), so only a tie is ever written. Built:
+(a) a key in the block of the one that comes first, naming the other:
+
+```
+task idle_control {
+    ...
+    deadline: 10__milliseconds_i,
+    above: throttle_actuator,
+}
+```
+
+Three or more of one deadline are a line, each above the next. `above`
+names a task, interrupt, or health step of the same program, class,
+and deadline, and never makes a loop (L1271); deadlines are compared in
+the clock's unit, so `1__milliseconds_i` and `1_000__microseconds_i`
+tie. A tie left unordered is L1270, whose help writes the `above` keys
+that would order it as the bakery's line order did. Options:
+(a) `above: other_task,`, as built: one relation, read where it is
+written, and adding a task never renumbers the others; (b) a number
+among the tasks of one deadline, `rank: 2,` (1 first), as close to
+OSEK's and Ravenscar's numbers as a computed scheme allows, but two
+blocks must be read together to know the order, and a third task of
+that deadline may renumber the others; (c) an `order` block per
+deadline, `order ten_milliseconds { program: idle_speed, first:
+idle_control, second: throttle_actuator, }`, which shows a whole tie in
+one place but adds a kind of block and keys that are counting words.
+How others state priority: ARINC 653 gives each process a base priority
+number when the partition creates it; OSEK and AUTOSAR give each task
+an `OsTaskPriority` number in the configuration; Ravenscar gives each
+task a `Priority` aspect in the source. All three allow two tasks one
+number and serve them first in, first out, so their order is decided by
+which job arrives first while running. Lane writes no number, keeps the
+order between equals static, and names it as a relation, as a linker
+script or a Make rule states "this before that" without a global
+index. Recommended: (a).
+
+#### LN-2161: A link's two ends have one name
+- Status: decision needed (built as (a), LN-1360)
+- Source: links build, 2026-12-30; LN-1360 (b)
+- Rules: R89, R96; LN-1360, LN-1263; L1361
+
+LN-1360 (b) says the compiler checks that a link's two ends agree in
+name, kind, unit, and range. Built: (a) the two ends have one name, so
+kind and unit, which the name says, agree with nothing more to check,
+and the range is compared by compiling the other program (L1361):
+
+```
+link demand {
+    from: ecus::brake::demand__percent_i_shared,
+    to: ecus::engine::demand__percent_i_shared,
+    latency: 2__milliseconds_i,
+}
+```
+
+Options: (a) one name at both ends, as built; (b) each end its own
+program's name, agreeing in kind, unit, and range only, so the engine
+may call it `brake_demand__percent_i_shared`, which reads better in a
+program with several demands but makes a link the one place a value is
+renamed; (c) the `link` block names the value once, `value:
+demand__percent_i_shared,`, and each end only its program, `from:
+ecus::brake,`, which is shorter but hides that each end is a block of
+its program. ARINC 653 joins two ports of any names in its connection
+table, and checks only their sizes; AUTOSAR maps two data elements of
+any names to one signal, checking their types. Lane's names carry the
+type and unit (R89, R96), so one name is the cheapest check that the
+two sides mean one thing. Recommended: (a).
+
+#### LN-2162: Which frame of which bus carries a link
+- Status: decision needed (not built: `frame` is refused, naming this entry)
+- Source: links build, 2026-12-30; LN-1360 (b) ("the medium: frame, latency, loss")
+- Rules: R34; LN-1360, LN-035
+
+The decided form names the medium in the link: frame, latency, and
+loss. Latency is built (LN-2170). A frame needs buses, which come with
+registers and are not designed (LN-035): which bus, which frame
+identifier, where in the frame the value sits, and how it is encoded.
+Options: (a) refuse `frame` until buses are designed, as built; (b) a
+name recorded and shown in a report, `frame: brake_status,`, checked
+against nothing; (c) a `frame` block of its own, `frame brake_status {
+bus: chassis_can, identifier: 0x123, period: 10__milliseconds_i, }`,
+which each link names, with the value's place and encoding from an
+`encoding` in the recipes (R80), as AUTOSAR maps signals into a frame's
+layout and a DBC file describes a CAN frame. Recommended: (c), when
+buses are designed; (a) until then.
+
+#### LN-2163: A value only the world outside reads
+- Status: decision needed (built as (a))
+- Source: links build, 2026-12-30; LN-1360 ("a way for a program to write a value only the outside reads")
+- Rules: R100; LN-1262, LN-035, LN-502; L0857
+
+A connection a step writes and no step reads is L0857, so a program
+couldn't declare a value it sends to an ECU not written in Lane, or to
+anything else outside. Built: (a) a link whose reading end is the world
+outside the project, `to: outside,`:
+
+```
+link brake_status {
+    from: ecus::brake::demand__percent_i_shared,
+    to: outside,
+    latency: 2__milliseconds_i,
+}
+```
+
+Options: (a) `to: outside,` in a link, as built: the medium's fields
+(a frame, LN-2162) then describe the bus frame whatever is at its other
+end, as an AUTOSAR sender's signal is mapped to a frame whether or not
+the receiver is in the system, and as ARINC 653 connects a port to a
+pseudo-partition standing for a device; (b) a flag on the connection,
+`read_outside: true,` beside `outside: true,`, shorter, but the frame
+would then need a place of its own; (c) `outside: true` meaning the
+world outside is the other end whichever way steps use it, which needs
+no new word but says nothing about the direction. An actuator wired to
+a register is a device (LN-561) and needs none of these. Recommended:
+(a).
+
+#### LN-2164: A test program that runs two programs together
+- Status: decision needed (built as (a))
+- Source: links build, 2026-12-30; LN-1360 ("a test program could run both programs together")
+- Rules: R43, R110; LN-1265, LN-1363; L1363
+
+Built: (a) a test program's block names one more program, `with:
+ecus::brake,`, a program with tasks a link joins to the one it tests,
+that checks on its own and whose clock counts the same unit (L1363).
+Its scenario then drives both in one logical time, each on a VM of its
+own: at each instant both apply what became visible or arrived, what
+crossed a link is passed on, both run the jobs released, the tested
+program's first, and what they sent is passed on; the other program's
+output goes to the same output. The scenario writes none of the values
+the other program sends (L1363); without `with`, it plays that program
+and writes them, as it writes a value from outside. As built, the
+scenario feeds, watches, raises, and makes overrun only the tested
+program's parts, so the other program's `outside` inputs keep their
+starting values, and one test program runs one other program. Options:
+(a) `with`, as built; (b) every program linked to the tested one runs
+too, with no key, which can't then test one ECU alone against a
+scripted other; (c) a test block naming every program of the system,
+`system brake_by_wire_test { programs: ..., }`, which needs a list
+(the bakery has none) and a scenario compiled apart from every program.
+Open with (a): a scenario that reaches the other program's parts
+(`raise(ecus::brake::EDGE__TASK_PART)`?), and more than one `with`.
+Simulink tests a top model that references each ECU's model;
+AUTOSAR's virtual integration runs several ECUs' software on one host;
+SCADE Test drives one node at a time. Recommended: (a).
+
+#### LN-2165: How a link loses values
+- Status: decision needed (not built: `loss` is refused, naming this entry)
+- Source: links build, 2026-12-30; LN-1360 (b)
+- Rules: R100, R110; LN-1360, LN-036
+
+A bus drops and corrupts frames; the decided form names loss as part
+of the medium. Options: (a) not built, as now: every value arrives;
+(b) `loss: allowed,` says values may be lost, and a test program's
+scenario loses the next one, `lose(DEMAND__LINK);`, so a test shows
+what the reader does with a value that stopped arriving (LN-2167);
+(c) end-to-end protection in the link (a counter and a checksum, as
+AUTOSAR E2E profiles add to a signal), with the reader told of each
+loss as a fault, `LOST__TASK_FAULT_KIND`, to its health step (LN-508).
+ARINC 653's sampling ports report a message's age, not its loss; CAN
+retransmits a corrupted frame, so loss is a deadline missed. (b) is
+small and makes (c) testable. Recommended: (b), then (c) with LN-036.
+
+#### LN-2166: Two programs' clocks
+- Status: decision needed (built as (a))
+- Source: links build, 2026-12-30; LN-2164
+- Rules: R101, R110; LN-509
+
+Two ECUs have two clocks, which start at different times and drift.
+Built: (a) two programs run together share one logical time from 0, so
+their clocks must count one unit (L1363), and neither drifts. Options:
+(a) as built; (b) each program's clock with an offset at start and a
+drift in parts per million, set in the test program, so a test shows a
+value arriving early or late against the reader's releases; (c) clocks
+of different units converted exactly, as every bakery time is (R25),
+which (b) needs anyway. Time-triggered buses (FlexRay, TTEthernet)
+synchronise the clocks, and ARINC 653's modules each keep their own.
+Recommended: (a) now, (b) and (c) when a test needs them.
+
+#### LN-2167: A linked value that stops arriving
+- Status: decision needed (not built)
+- Source: links build, 2026-12-30; LN-1360; proposal section 11 (stale data)
+- Rules: R100, R101; LN-1360, LN-509
+
+A reader of a value from another ECU should know when it stops
+arriving. Today the reading end keeps the last value it got, forever.
+Options: (a) the link says how old a value may be, `fresh_within:
+30__milliseconds_i,`, and a built-in gives a step whether the value is
+fresh, `fresh(demand__percent_i_shared)`, a flag; (b) a built-in gives
+its age, `age(demand__percent_i_shared)`, a difference in the clock's
+unit (R101), and the step compares it with a constant of its own; (c)
+a stale value reads as `null`, the connection carrying a nullable type
+(`demand__percent_i_n_shared`), so a step can't use it without saying
+what to do when it's missing, which suits Lane's rule for missing values
+but needs nullable connections. ARINC 653's `READ_SAMPLING_MESSAGE`
+gives a validity flag computed from the port's refresh period, which is
+(a); AUTOSAR's receivers get a timeout from the COM stack, and an
+initial or last value. Recommended: (a), with (c) worth weighing.
+
+#### LN-2168: `lane debug` shows only the tested program of two
+- Status: open
+- Source: links build, 2026-12-30; LN-2164
+- Rules: LN-1590
+
+A test program run `with` another program runs that program on a VM
+of its own between the tested program's turns. `lane debug` stops and
+steps only in the tested program and its scenario: a breakpoint in the
+other program's steps is never reached, and the variables pane shows
+none of its state. Stepping back restores the other program's state
+with the tested one's, since it is kept in the same run. Expected: the
+debugger shows both programs, and stops in either.
+
+#### LN-2169: `lane timing` says nothing of a link's end-to-end latency
+- Status: open
+- Source: links build, 2026-12-30; LN-1360
+- Rules: LN-510
+
+`lane timing` reports each task's response time against its deadline.
+A value that crosses a link is seen by the reader up to the writer's
+deadline, plus the link's latency, plus the reader's period after it is
+computed. Nothing reports that sum, or checks it against a requirement
+on the chain, as AUTOSAR's timing extensions state event chains with
+end-to-end constraints. Expected: `lane timing` of a program with links
+lists each link's worst age at its reader.
+
+#### LN-2170: A link's latency is written, and is never 0
+- Status: decision needed (built as (a))
+- Source: links build, 2026-12-30; LN-1360 (b)
+- Rules: R25, R34; LN-503; L0863
+
+Built: (a) `latency` is required, a named whole number of a unit of
+time, at least 1, converted exactly to the clock of each program the
+link joins (L0863). A value arrives that long after the writer's
+publication becomes visible at its deadline, or after an item is sent.
+Since it is never 0, nothing sent at an instant arrives at that
+instant, so the order in which two programs' jobs run at one instant
+never changes what either sees. Options: (a) as built; (b) optional,
+0 by default, with values that cross at one instant passed on before
+the reader's releases; (c) a range, `latency_least` and `latency_most`,
+so a test can try both ends, as a bus's jitter needs. A real bus is
+never instant. Recommended: (a), with (c) later.
+
+#### LN-2171: A regex test's 60-second bound fails on a loaded machine
+- Status: open
+- Source: links build, 2026-12-30 (the full suite, with several builds running at once)
+- Rules: LN-1837
+
+`regex::library_tests::a_compiled_pathological_pattern_runs_in_linear_time`
+checks that a pathological pattern's search ends within 60 seconds of
+wall time. In a full `cargo test --release` while other builds ran on
+the machine, it ran past 60 seconds and failed; run alone, it passes in
+2 seconds. A bound on wall time measures the machine as much as the
+search. Options: (a) count the VM's instructions instead, which is
+exact and the same on every machine; (b) a bound far above any load,
+which then shows only a search that never ends; (c) run it alone, apart
+from the parallel tests. Recommended: (a).
+
+#### LN-2172: A failed check in the program run beside is shown in the tested program's files
+- Status: open
+- Source: links build, 2026-12-30; LN-2164
+- Rules: R100; LN-2164
+
+A test program run `with` another program runs that program's steps
+on a VM of its own, compiled on its own, so a run-time error in them
+(a failed check, L1001 and the like) carries a place in that program's
+files. The run reports it as any error of the run, against the files
+of the test program and the program it tests, so the line shown is
+the right line number of the wrong file. Expected: the error names the
+other program's file, as `lane run` of that program would.
 
 ## Text type build
 
@@ -12173,9 +12454,9 @@ It lists `_r` (fraction) as a representation; on a record, outcome or `text_span
 `!`, `%`, `+=`, `++`, `let`, `fn`, `while` get exact fixes; `&&`, `||` get "unexpected character"; `struct`, `enum`, `import`, `break`, `continue`, `**`, `?:`, `<>`, `for i in 0 .. 10` get generic syntax errors.
 
 #### LN-1481: `True` is accepted silently
-- Status: decided (owner, 2026-12-02): (a) a keyword not in lower case is a warning, as a name's case is; not built
+- Status: fixed (65e7cec), as decided (owner, 2026-12-02, (a)): a keyword not in lower case is L1380, a warning whose help gives the lower-case word, as a name's case is (L0901, L0902, L0906): `True` is `true`, warned of; a word that isn't a keyword where it stands is a name, and isn't warned of; `lane explain L1380`, R93, design notes 4.2, the card and `lane help` say so. No program, recipe, spec or bakery in the repo had one (the grammar test lexes each, and fails on any lexer diagnostic). Compared: Ada and Pascal accept `True` silently; C, Rust and Python read it as another word. Stage 1's lexer is LN-2205
 - Source: help audit, 2026-11-30
-- Rules: K11, L0901
+- Rules: K11, L0901, L1380
 
 Keywords ignore case, so `True` is `true` with no warning, while a type's case is warned of (L0901). Options: (a) warn on a keyword not in lower case, as names are warned; (b) leave it.
 
@@ -12371,7 +12652,7 @@ for-each" needs is to be asked: a for-each's `.restarts()` counts from
 0; a position counts from `first`.
 
 #### LN-1512: Unique priorities for every task
-- Status: decided (owner, 2026-12-02): (b) two tasks with one deadline are an error unless the bakery orders them explicitly; not built
+- Status: fixed (5b74bb7): as decided (owner, 2026-12-02), (b): two tasks, interrupts, or a task and the health step of one program with one deadline are L1270 unless the bakery orders them with `above: other_task,` in the first one's block (the form is LN-2160); an `above` that orders nothing is L1271; the idle speed example orders its two ties
 - Source: owner, 2026-12-02, on LN-1362
 - Rules: R100; LN-506, LN-1362
 
@@ -13883,7 +14164,7 @@ STM32 and NXP files use; a patch file beside the SVD, so local fixes
 survive a new import.
 
 #### LN-1879: No bare-metal native target
-- Status: open
+- Status: fixed in part (5fc31c6): `--target cortex-m4` builds an ELF32 image for a bare-metal Cortex-M4 (vector table, reset handler, static memory, the chip's regions), a subset of stage 0 (LN-2000) with binary32 floats on the FPU and bounded recursion (05921ab), nullable values, views, conversions and fixed point (782fdf7, 08611a3), and the Thumb-2 register accesses (LN-2006). Still open: tasks and their kernel (LN-2005), so no program reaches a register yet
 - Source: device registers build, 2026-12-25; LN-561, LN-511
 - Rules: R53
 
@@ -13977,7 +14258,7 @@ reader see a register mid-way through another task's
 read-modify-write, and many registers change on a read.
 
 #### LN-1887: A target file's regions are read and used by nothing
-- Status: open
+- Status: fixed in part (5fc31c6): the Cortex-M4 target puts flash in the chip's first region that isn't writable and RAM in its first writable one, and refuses a program that doesn't fit (L1301). Still open: DMA buffers placed where `dma` allows (R62, 11.3a)
 - Source: device registers build, 2026-12-25; LN-560, R62
 - Rules: R62
 
@@ -14004,18 +14285,18 @@ counts these as expected rejections.
 ## Declared commands build
 
 #### LN-1850: `argument_count()` and `argument(k)` are still there
-- Status: open
+- Status: open, in part: 31 of the 36 coreutils tools that read their words with `argument(k)` now declare their command, and 9 of LN-2147's 10 (last: ef4f0d4). Left: `unexpand`, `printf`, `test`, `[`, `expr`, and `b2sum` (LN-2120); `join`, `fmt`, `pr`, `tail`, and `od` still call `argument` for a word's position (LN-2157). The built-ins stay until they are gone
 - Source: building LN-198, 2026-12-25
 - Rules: R45, R72; LN-163, LN-198
 
 LN-163 removes the two built-ins once `command` exists. `command` now
-exists, but they stay for now, for two reasons. Most coreutils tools
-(all but `head` and `tee`) still read their words with them. And the
-main procedure a command writes reads the words through them too. What
-is left: convert the other tools (a raw tool such as `echo` declares one
-positional list and no options, LN-1862), give the written code a
-built-in of its own that a program can't call, then make
-`argument_count()` and `argument(k)` an error that names `command`.
+exists, but they stay for now, for three reasons. Six coreutils tools
+still read their words with them (LN-2120), five declared tools still
+call `argument` for where a word stands (LN-2157), and the main
+procedure a command writes reads the words through them too. What is
+left: those tools, a built-in of the written code's own that a program
+can't call (LN-2153), then making `argument_count()` and `argument(k)`
+an error that names `command`.
 
 #### LN-1851: A command's own procedure has no static locals
 - Status: open
@@ -14082,24 +14363,25 @@ The changes from the proposal's section 4.2, to fit today's Lane:
   `--help` (LN-243).
 
 #### LN-1854: What isn't built of LN-242 and LN-243
-- Status: open
+- Status: open, in part: all but fixed point built (7fe660a, 54a5d5f); also value words, `adds`, and `chooses` (ebadcc0, 7090bf3); fixed point is left, LN-2146
 - Source: building LN-198, 2026-12-25
 - Rules: R57, R82; LN-242, LN-243
 
 Built: flags; whole numbers with a range, `invalid`, and `obsolete`
-(`-5` for `-n 5`); choices, the last option given winning; one word,
-with a default or nullable; a list of words, as an option given many
-times or as the positional words left over; single positional words
-before and after the list, filled from the left (`seq`, `cp SOURCE...
-DEST`), and a usage error for a missing one. Not built yet:
-- outcome options, with `conflict` and `missing` (`cut -b`/`-c`/`-f`);
-- `bare`, a long option's value left off (`--color`);
-- fixed point (`_q`), characters, and named text types as values;
-- an option repeated into a list of numbers;
-- an option that must be given (today one without a default must be
-  nullable, L1243);
-- `write_usage_error`, for a usage error the program finds itself.
-Each is refused when written, with L1240, L1241 or L1243, never ignored.
+(`-5` for `-n 5`, and a digit in a cluster, LN-2125); choices, the last
+option given winning; one word, with a default or nullable; a list of
+words, as an option given many times or as the positional words left
+over; single positional words before and after the list, filled from the
+left (`seq`, `cp SOURCE... DEST`), and a usage error for a missing one;
+characters and named text types as values (LN-2145); an option repeated
+into a list of numbers; an option that must be given, `missing "..."`
+(LN-2144); `bare`, a value that may be left off (`--color`, `-w`,
+LN-2143); and `write_usage_error(message)`, for a usage error the program
+finds itself (LN-2148). Beyond the list: a choice option whose value names
+a member (LN-2154), options that add a word to a list (LN-2155), and
+options that choose a member of another field (LN-2157). Outcome options, with `conflict` and `missing` (`cut -b`/`-c`/`-f`), are
+built too (LN-2146). Not built yet: fixed point (`_q`) as a value, refused
+when written, with L1241, never ignored (LN-2146).
 
 #### LN-1855: A constant can't hold a view of a record's array
 - Status: open
@@ -14276,7 +14558,7 @@ so a port carries the same code as a CAN signal or a register field.
 Recommended: (a) inside, and (c) at ports where an encoding exists.
 
 #### LN-1804: Verilog first, VHDL later
-- Status: decision needed
+- Status: decision needed (built as (b) for one function, `lane fpga --vhdl`, e6e6747; a task system is Verilog only, L1210)
 - Source: building LN-890, 2026-12-25
 - Rules: LN-890
 
@@ -14288,7 +14570,7 @@ integers, which match Lane's ranges); (c) VHDL only. Recommended: (b),
 when a project asks for it.
 
 #### LN-1805: What the FPGA target doesn't build yet
-- Status: open
+- Status: open (mostly built: arrays and records at the ports in 2e7a1a1; block RAM and unrolling in bef651f; tasks, channels and shared values in 2feac8f; interrupts in 6b76fa0; VHDL for one function in e6e6747; left: outcomes, text, and the tasks L1209 refuses, LN-2057)
 - Source: building LN-890, 2026-12-25
 - Rules: LN-890; related LN-500
 
@@ -14313,7 +14595,7 @@ build drops it. Expected: the prover's facts passed on to the FPGA
 target, or the larger hardware of a development build said plainly.
 
 #### LN-1807: A division by a variable is one cycle of combinational logic
-- Status: open
+- Status: fixed (bef651f): `--divider serial` divides one bit a cycle in states of its own (LN-2055); the combinational divider stays the default
 - Source: building LN-890, 2026-12-25
 - Rules: LN-890
 
@@ -14325,7 +14607,7 @@ states of its own, or a pipelined one. Euclid's algorithm in the tests
 has one.
 
 #### LN-1808: No clock target and no pipelining
-- Status: open
+- Status: open (each module's header estimates its logic depth, LN-2059, 6b76fa0)
 - Source: building LN-890, 2026-12-25
 - Rules: LN-890
 
@@ -14463,7 +14745,7 @@ like any other and may be a constant; (b) would add a second way to
 write every text.
 
 #### LN-1836: Patterns known only when the program runs
-- Status: decision needed
+- Status: fixed (0d1e8d9, a776058): built as (a): `compile_basic`, `compile_extended`, `compile_backtracking_basic` and `compile_backtracking_extended` give a `pattern_result` (a `compiled_pattern` of 4096 instructions, or a `pattern_error` member and its position); `find_compiled`, `matches_compiled` and `find_backtracking_compiled` search text or bytes; the compiler is Lane code (`regex/compiler.lane`), on the VM and natively, and gives the compile-time compiler's program byte for byte; L1225 to L1227, L1060 and L1061; `expr :` and `match` use it; the shape questions are LN-2070 to LN-2076
 - Source: building LN-476, 2026-12-25; coreutils blocker (LN-180)
 - Rules: R5, R38; LN-476
 
@@ -14486,7 +14768,7 @@ can run (a) at once; native code needs the pattern compiler as a
 runtime routine, or, later, written in Lane. Recommended: (a).
 
 #### LN-1837: A flag without the match
-- Status: open
+- Status: fixed (0d1e8d9): `matches_basic`, `matches_extended` and `matches_compiled` give a flag; the search stops at the first match it finds, on the VM and natively
 - Source: building LN-476, 2026-12-25
 - Rules: LN-476
 
@@ -14498,7 +14780,7 @@ matters, `matches_basic` and `matches_extended` giving a flag, checked
 the same way.
 
 #### LN-1838: What `grep`, `sed`, `csplit` and `nl -b p` need besides
-- Status: open
+- Status: open; built: (2) bytes searched, a byte from 128 up matching `.` and a negated bracket expression (0d1e8d9, LN-2076), and a minimal `grep` on them (21c5e0c, 05f10df: `-G -E -F -e -x -v -n -m -c -l -L -q -s -h -H`, back-references, binary files, and `-i` by writing each letter of the pattern as both cases); still needed: (1), for `grep -o` and `-w`, `sed s///g`; (3) for `sed`'s `N`; (4) a compiler flag for case, so a back-reference under `grep -i` matches either case; (5) for `sed`; (6) GNU's extensions (LN-1833), which `grep -E` takes as characters (`a{1`, `)`) or as empty (`a|`); more than 8 patterns at once, or `grep -f` (LN-2082); and GNU's usage line after a usage error (LN-2081)
 - Source: building LN-476, 2026-12-25; coreutils blocker (LN-180)
 - Rules: LN-476
 
@@ -14742,6 +15024,1313 @@ Options: (a) as now, as for every language; (b) `hi def` colours of
 Lane's own for gVim light (intrusive, against how Vim syntax files
 work). Recommended: (a).
 
+## Coreutils command migration
+
+Found while converting coreutils to declared commands (LN-198, LN-1850),
+2026-12-30. Each tool is compared with GNU before and after; a tool with
+a case it can't keep is left on `argument(k)`.
+
+#### LN-2120: Coreutils tools that still read their words with `argument(k)`
+- Status: open, in part: 31 of the 36 declared (b82140c to ef4f0d4); 5 left, below
+- Source: converting coreutils to declared commands, 2026-12-30
+- Rules: LN-163, LN-198, LN-1850, LN-1854
+
+Of the 36 tools LN-1850 counts, 31 now declare their command lines:
+`head` and `tee` (dc58ea2); `pwd`, `sum`, `tac`, `dirname`, `basename`,
+`cat` (the migration of 2026-12-30); and on this branch `cksum`, `tsort`,
+`yes`, `echo`, `comm`, `uniq`, `tr`, `fold`, `paste`, `cut`, `expand`,
+`wc`, `join`, `split`, `sort`, `nl`, `pr`, `fmt`, `factor`, `seq`, `od`,
+`tail`, and `numfmt` (b82140c to ef4f0d4). The five still on
+`argument(k)`, and why:
+- `printf`, `test`, `[`: any number of words of any length (`test_deep`
+  has 16,391), which a fixed-size list can't hold: LN-2159.
+- `unexpand`: `-t` and the older `-N` add stops to one list in order,
+  only `-t` implies `-a`, and GNU carries digits across words (`-1 -2` is
+  12): LN-2157.
+- `expr`: not touched (another agent owns it).
+Of LN-2147's ten, `b2sum` is left. Once the removal is possible, LN-1850
+closes.
+
+#### LN-2121: `tr` and `echo` read options only before their first word
+- Status: decision needed (built as (b), 7fe660a: `options before operands;`, LN-2140)
+- Source: converting coreutils to declared commands, 2026-12-30
+- Rules: R45, LN-198, LN-1854
+
+GNU's `tr` and `echo` stop reading options at their first word: `tr o
+-d` translates `o` into `-d` (case `tr_option_set`), and `echo a -n`
+writes `a -n` (case `echo_n_later`). A declared command reads options
+anywhere before `--`, as GNU's `getopt` does for `head a.txt -n 1
+twelve.txt` and the other tools. So neither can be declared as they are. Options:
+(a) keep both on `argument(k)`, as now; (b) a clause on a command, such
+as `options before operands;`, that stops option reading at the first
+operand; (c) read options anywhere in both, which breaks the two GNU
+cases. Recommended: (b): one clause, which covers exactly the tools that
+stop early.
+
+#### LN-2122: a repeated word option that must match, as `comm`'s delimiter
+- Status: decision needed (built as (b), c902f02: `--output-delimiter` is a small list of words, and comm.lane compares them)
+- Source: converting coreutils to declared commands, 2026-12-30
+- Rules: LN-1854
+
+`comm --output-delimiter=x --output-delimiter=y` is GNU's error ("multiple
+output delimiters specified", case `comm_delim_twice`), while the same
+value twice is fine (`comm_delim_same`). A declared word keeps the last
+one given, so the error can't be written. Options: (a) keep `comm` on
+`argument(k)`, as now; (b) the record also gives how many times the
+option was given, so the program checks it, as it checks anything else;
+(c) a clause that says a repeated word must match. Recommended: (b): the
+program keeps its own message, and the command needs no new rule.
+
+#### LN-2123: A declared command knows only the names it declares
+- Status: decision needed (built as (a), 7fe660a: an `unsupported` block, LN-2142)
+- Source: converting coreutils to declared commands, 2026-12-30
+- Rules: LN-1854, LN-1859
+
+Two problems come from the same place. First, GNU's `uniq --c` is
+ambiguous between `--count` and `--check-chars` (case `uniq_ambiguous`);
+a command that declares only `--count` accepts `--c` as `--count`.
+Second, the tools that name GNU options they don't build write "not
+supported yet" for them (`tac -r`, `comm -z`, `fold --width`); a declared
+command refuses them as invalid or unrecognized options instead. `tac -r`
+is an example: it now says `tac: invalid option -- 'r'`, where it said
+`tac: option -r is not supported yet`. No compare case holds that text,
+so the change is invisible to the comparison. Options: (a) declare each
+unbuilt GNU option with `unsupported "not supported yet"`, so the
+generated parser knows the name, is ambiguous as GNU is, and writes the
+message; (b) keep such tools on `argument(k)`. Recommended: (a).
+
+#### LN-2124: A command with no options still writes `--help` hints
+- Status: fixed (7fe660a: (b) every command has `--help`, LN-2141; (c) `hidden;`)
+- Source: converting coreutils to declared commands, 2026-12-30
+- Rules: R100; LN-198, LN-1862
+
+A command with no options gets no `--help` (LN-1862), so `dirname --help`
+writes `.`, the name of a file called `--help`. The usage errors that
+`dirname` and `basename` write still end "Try 'dirname --help' for more
+information.", which is false for them. Separately, `pwd --help` lists
+`[FILE]...`, the operands it ignores with a warning. The first is a real
+mismatch with GNU, where `dirname --help` prints help. Options: (a) as
+built, a hint that names `--help` only when the command has one (the
+program can't see this today); (b) give every command `--help`, so the
+hint is true and `dirname --help` matches GNU's (this changes
+`dirname --help`'s output, so its compare case would need GNU's text);
+(c) a `hidden` clause for operands a tool ignores. Recommended: (b) for
+the first, and (c) for `pwd`.
+
+#### LN-2125: A digit inside a cluster is an old-style number
+- Status: fixed (7fe660a: a digit in a cluster starts the `obsolete` number)
+- Source: converting coreutils to declared commands, 2026-12-30
+- Rules: LN-1861, LN-241
+
+GNU's `fold -sb3` is `-s -b -3`, `fold -s12` is `-s -12`, `fmt -s7` is
+`-s -7`, and `tail -3c` counts from the end; the compare cases hold
+`fold -sb3`, `fold -s12`, `fmt -s7`, and `tail -3c`. LN-1861 builds `obsolete "-NUM"` for a whole
+word, `-5`, and no digit inside a cluster; so `fold`, `fmt`, and `tail`
+can't be declared yet. This was not tried against the built command,
+so it is the reading of LN-1861, not a test. Options: (a) keep the three
+on `argument(k)`; (b) an `obsolete` digit that may appear in a cluster,
+as GNU's `getopt` reads it. Recommended: (b), when the three are
+converted.
+
+#### LN-2126: A declared word is at most 4096 bytes, and `yes` needs longer
+- Status: decision needed (built as (c), 264f58f: `yes` declares its own word of 16,384 bytes)
+- Source: converting coreutils to declared commands, 2026-12-30
+- Rules: LN-1852, LN-1859
+
+LN-1859 makes a word longer than its record a usage error, and the
+records are 4096 bytes. `yes`'s compare case `yes_long` writes a line
+from a 9000-byte word, which GNU's `yes` takes; declared, that word is a
+usage error. The same limit now applies to `cat`, `dirname`, `basename`,
+and `tac`, each with a `limit` case in `compare.sh`. Options: (a) keep
+`yes` on `argument(k)`, as now; (b) a word that holds any argument's
+length, as LN-1852 (b) proposes (a `bytes` type with its size); (c) a
+larger record for the declared words. Recommended: (b), which LN-1852
+already recommends.
+
+#### LN-2127: `wc` keeps its files by position, and the list is too big to pass
+- Status: decision needed (built as (c), dde5418: wc reads each file by its name)
+- Source: converting coreutils to declared commands, 2026-12-30
+- Rules: R37, LN-1852
+
+`wc` keeps the position of each file in an array (`argument__count_i[]`)
+and reads the name after counting, in `write_lines`, `report`, and
+`dash__flag`. A declared list of words is an array of records of 4096
+bytes each, up to 4 MB, and a parameter is passed by value (R37), so
+handing the list to those procedures copies it each time. Options: (a)
+keep `wc` on `argument(k)`, as now; (b) views of words in arrays, as
+LN-1852 (b) proposes; (c) restructure `wc` so each file is named in the
+procedure that reads it. Recommended: (b).
+
+## Run-time patterns build
+
+Building LN-1836 and LN-1837 (design notes 10.6a) and using them in
+`expr` (LN-180): each question the owner's decisions left open was
+settled the way the existing rules point, built that way as option (a),
+and is listed here for the owner.
+
+#### LN-2070: Which compiler takes a back-reference
+- Status: decision needed (built as (a), 0d1e8d9)
+- Source: building LN-1836, 2026-12-30
+- Rules: R38; LN-476, LN-1834, LN-1836
+
+A search that never backtracks can't run a back-reference, and a
+pattern compiled while running isn't seen when compiling, so where the
+choice is made moves. Options: (a) as built: four compilers,
+`compile_basic` and `compile_extended` refuse a back-reference
+(`BACK_REFERENCE__PATTERN_ERROR`), `compile_backtracking_basic` and
+`compile_backtracking_extended` take it and set the record's
+`back_references__flag`; `find_compiled` on such a program stops (L1061,
+LN-2075), so a program that may compile one checks the flag and calls
+`find_backtracking_compiled(p, BUDGET)`, as `expr` does; (b) two
+compilers that always take one, the flag deciding the search; (c) a
+second record type for a program that may hold one, so the wrong search
+is a compile error. Recommended: (a) now, (c) if a second pattern type
+is wanted: `expr` (`\(.\)\1`) needs back-references, `grep -E` mostly
+doesn't, and (a) keeps the never-backtracking call the short one.
+
+#### LN-2071: How a compiler call picks text or bytes
+- Status: decision needed (built as (a), 0d1e8d9)
+- Source: building LN-1836, 2026-12-30
+- Rules: R85; LN-246
+
+A command line's words are bytes (`argument(k)`), and a line of text is
+text, so a compiler takes either. The compiler is Lane code, and a Lane
+parameter is one or the other. Options: (a) as built: stage 0 turns the
+call into the text or the bytes version of the Lane compiler by the
+argument's name before checking: a name, an element, a view or a field
+whose unit is `byte`, or `argument(k)`, is bytes (`compile_basic(
+pool__byte[first .. last])`), anything else text; (b) two names,
+`compile_basic_bytes(...)`; (c) the choice made by the argument's type
+after the types are known. Recommended: (c) once the library pass can
+run after typing; (a) gives the same results for every argument a
+program writes today.
+
+#### LN-2072: Who may build a compiled pattern
+- Status: decision needed (built as (a), 0d1e8d9)
+- Source: building LN-1836, 2026-12-30
+- Rules: R5; LN-1836
+
+`compiled_pattern` holds the program the searches run, so a program
+written by hand could jump outside it. Options: (a) as built: only a
+compiler makes one: a `compiled_pattern { ... }` literal, or an
+assignment into one of its fields
+(`p__compiled_pattern.groups__count_i := 2__count_i;`), is L1226;
+copying a whole record is fine; and the VM checks every operand before
+running (L1060), while native code runs the bytes as they are, since
+checked code can't change them; (b) a private record kind in the language, which Lane
+doesn't have; (c) no guard, the check when running only. Recommended:
+(a): Ada's private types and Rust's private fields do the same job, and
+(a) needs no new kind of type.
+
+#### LN-2073: The names of `pattern_error`'s members
+- Status: decision needed (built as (a), 0d1e8d9)
+- Source: building LN-1836, 2026-12-30
+- Rules: R38; LN-1836
+
+LN-1836 suggested naming the members after POSIX's `REG_` codes, so
+`expr` can print GNU's message. Lane refuses more than POSIX does (GNU's
+`\+`, `a**`, a byte beyond 7-bit ASCII, ten groups), and several of
+POSIX's codes mix causes. Options: (a) as built: 17 members of Lane's
+own, one for each reason L1220 gives, in plain words
+(`UNCLOSED_BRACKET`, `BAD_INTERVAL`, `NOT_ASCII`, `TOO_MANY_GROUPS`,
+...), with `expr` mapping them to GNU's messages; (b) POSIX's names
+(`EBRACK`, `BADBR`, ...) and one more for Lane's own refusals.
+Recommended: (a): each member names one cause, and `expr` shows the
+mapping takes twenty lines.
+
+#### LN-2074: A compiled pattern's capacity
+- Status: decision needed (built as (a), 0d1e8d9)
+- Source: building LN-1836, 2026-12-30
+- Rules: R5; LN-1836
+
+Options (from LN-1836): (a) as built: the language fixes it at 4096
+instructions, the limit of a pattern known when compiling, so every
+record is 131_104 bytes (128 KiB) and the searches are sized once; (b)
+declared at the variable, `variable p__compiled_pattern[256]`. A
+`pattern_result` is as large, and the compiler's own arrays add about
+400 KiB of stack: `expr` natively takes 704 KiB of stack. Recommended:
+(a), and (b) if a program needs many patterns at once.
+
+#### LN-2075: A search that never backtracks, given a back-reference
+- Status: decision needed (built as (a), 0d1e8d9)
+- Source: building LN-1836, 2026-12-30
+- Rules: R38, R100; LN-1834
+
+`find_compiled` and `matches_compiled` can't run a back-reference.
+Options: (a) as built: a stop, L1061, as an index outside an array is;
+and L1060 on the VM if a program's bytes were changed (L1226 makes that
+impossible in checked code); (b) null, as no match, which would be a
+wrong answer; (c) LN-2070's (c), a compile error. Recommended: (c) if a
+second type is wanted, else (a).
+
+#### LN-2076: A byte from 128 up in bytes searched
+- Status: decision needed (built as (a), 0d1e8d9)
+- Source: building LN-1836, 2026-12-30
+- Rules: LN-246, LN-1838
+
+Searching bytes (LN-1838's (2)) meets bytes a pattern can't name. GNU in
+the C locale takes every byte as a character. Options: (a) as built: a
+byte from 128 up matches `.` and a negated bracket expression (`[^a]`,
+`[^[:alpha:]]`), never a character or a bracket expression that lists
+characters, as in GNU's C locale, on the VM and natively; (b) it matches
+only `.`; (c) it matches nothing. Recommended: (a): it gives GNU's
+answers. Before (a), the native search read a byte from 128 up as an
+index into the set and went past the instruction; the VM said no match.
+
+#### LN-2077: An `else if` chain that repeats a condition isn't flagged
+- Status: open
+- Source: building `expr :`, 2026-12-30
+- Rules: R19
+
+A slip while editing `expr` left two arms with the same condition,
+`error__pattern_error == UNCLOSED_GROUP__PATTERN_ERROR`; the second could
+never run, and only the wrong message in a test showed it. GCC's
+`-Wduplicated-cond` and Clippy's `ifs_same_cond` flag the same
+condition twice in one chain. Expected: a warning on an `else if` whose
+condition is the same expression as an earlier arm's, with no store
+between.
+
+#### LN-2078: A library's comments aren't seen by the checks that want one
+- Status: open
+- Source: building LN-1836, 2026-12-30
+- Rules: R19; LN-1836
+
+The checker keeps the comment lines of the main file only, so in Lane
+library code that stage 0 adds (`regex/compiler.lane`) an `else` arm
+that only leaves, with a comment saying why, is still L0210. The
+compiler's arms do something instead. Expected: comment lines kept per
+file, so library code follows the same rules as a program.
+
+#### LN-2079: `expr` stays a hand-read command line
+- Status: decision needed (built as (a), a776058)
+- Source: building `expr :`, 2026-12-30
+- Rules: LN-163, LN-1862
+
+A declared `command` with no options reads every word raw (LN-1862), but
+GNU's `expr` takes `--help`, `--version` and a first `--`, and with any
+option declared a word such as `-5` or `-` would be read as an option.
+Options: (a) as built: `expr` keeps its own reading of the words; (b) a
+command declaration that takes only long options, and only when one is
+the sole word. Recommended: (a): `expr` is the only tool that needs it.
+
+#### LN-2080: What `expr :` still refuses that GNU takes
+- Status: open
+- Source: building `expr :`, 2026-12-30
+- Rules: LN-1833, LN-180
+
+`expr` refuses, with exit status 3 and a message, patterns GNU takes:
+GNU's `\+`, `\?`, `\|` and `\w`; `a**` and `\{1\}` first; a `\}` alone; a
+range from a higher byte to a lower (`[z-a]`, GNU's matches nothing);
+an interval with no least count (`\{,2\}`) or above 255 (GNU's limit is
+32767); more than 9 groups; a byte beyond 7-bit ASCII in the pattern;
+and a back-reference search over 1048576 steps. Each is a documented
+limit in `compare.sh`. Expected: LN-1833's answer decides the first
+ones; the others are static limits.
+
+#### LN-2081: A declared command's usage error lacks a tool's own usage line
+- Status: open
+- Source: building `grep`, 2026-12-30
+- Rules: LN-198, LN-1854
+
+GNU's `grep` writes "Usage: grep [OPTION]... PATTERNS [FILE]..." between
+"grep: invalid option -- 'Q'" and "Try 'grep --help' ...", for an
+unknown option, an unknown long option, and an option missing its
+value. A declared command writes only the first and the last, so the
+three cases in `compare.sh` are documented limits. And GNU's `grep -m x`
+says "grep: invalid max count", where a command's `invalid` message is
+always followed by the word, "grep: invalid max count: 'x'" (as GNU's
+`head` writes it). Expected: a command's `usage` line, written after
+the error where the tool's GNU original writes it, and an `invalid`
+message that can leave the word out (LN-1854's `write_usage_error`
+covers the program's own usage errors, not these).
+
+#### LN-2082: Several compiled patterns take a static slot each
+- Status: decision needed (built as (a), 21c5e0c)
+- Source: building `grep`, 2026-12-30
+- Rules: R5; LN-2074
+
+`grep -e A -e B` or a pattern with newlines is several patterns; GNU
+joins them into one automaton. Each `compiled_pattern` is 128 KiB, so
+`grep` holds 8 in an array of `pattern_result`s (1 MiB), and a ninth
+is a documented limit. Options: (a) as built: a fixed number of
+patterns, each compiled alone; (b) the run-time compilers take a list
+of patterns and give one program, the alternatives of all of them,
+within the one capacity (as GNU's `grep` does), with each pattern's
+groups kept apart; (c) a capacity declared at the variable (LN-1836's
+(b)), so small patterns take less. Recommended: (b) when `grep -f` is
+built: a file of a hundred short patterns fits one program of 4096
+instructions, never a hundred slots.
+
+## FPGA phase 2 build
+
+Found while building the second phase of direct FPGA synthesis (LN-1805,
+LN-1807, LN-1808, design notes 13.12,
+[proposal](proposals/fpga-synthesis.md)), 2026-12-30.
+
+#### LN-2050: How an array reaches the FPGA module's ports
+- Status: decision needed (built as (a), 2e7a1a1)
+- Source: building LN-1805, 2026-12-30
+- Rules: LN-890, LN-1802
+
+An array parameter or result of the top function needs a port. As
+built, it is a memory inside the module with a memory-style port, the
+way a block RAM is wired: a parameter `xs__count_i` of 4 elements has
+`xs__count_i__address` (2 bits), `xs__count_i__data` and
+`xs__count_i__write__flag`, and is loaded one element a clock cycle
+before `start__flag` (a write while the machine is busy is ignored); a
+result has `doubled__count_i__address` in and `doubled__count_i__data`
+out, read after `done__flag`. Options: (a) as built, the shape of Vitis
+HLS's `ap_memory` port and of an Avalon-MM slave's `address`,
+`writedata` and `write`; (b) one port per element (`xs__count_i_e0` to
+`_e3`), as Clash flattens a `Vec`: simplest for 4 elements, unworkable
+for 1,000; (c) AXI4-Stream (`tvalid`, `tready`, `tdata`, `tlast`), the
+elements in order, as Vitis HLS's `axis` port: it plugs into vendor DMA
+but gives no random access to the result. Example: `function
+doubled__count_i(xs__count_i[] range 0 .. 9__count_i)` with `--
+requires xs__count_i.capacity() == 4__count_i;` loads in 4 cycles, runs
+in 5, and its result is read in 4. Recommended: (a), with a generated
+AXI4-Stream or AXI4-Lite wrapper later, as LN-1802 recommends for the
+handshake.
+
+#### LN-2051: The IR doesn't carry a parameter's required size or a record field's range
+- Status: open
+- Source: building LN-1805, 2026-12-30
+- Rules: LN-322, LN-890
+
+The FPGA target reads the IR (13.11), but two facts its ports need are
+not in it: an array parameter's size, which Lane writes as `--
+requires xs__count_i.capacity() == 4__count_i;` (a parameter is always
+`[]`, R75), and a record field's declared range (`x__count_i range 0 ..
+99__count_i;`), which sets the field's port width. `lane fpga` reads
+both from the typed tree. A stage 1 compiler writing IR would get the
+rest of the FPGA target with no work of its own, but not these.
+Expected: the IR's record types carry each field's range, and a
+function's parameters carry the size a `requires` fixes.
+
+#### LN-2052: How a record's fields are named at the ports
+- Status: decision needed (built as (a), 2e7a1a1)
+- Source: building LN-1805, 2026-12-30
+- Rules: LN-890, R79
+
+As built, a record parameter or result is a port per field, named
+`<name>__<field>`: `p__point` gives `p__point__x__count_i` and
+`p__point__y__count_i`, each at the width of its field's range, and a
+result `moved__point` gives `moved__point__x__count_i`. Options: (a) as
+built, joined by Lane's own double underscore, so the type is still
+read from the end; (b) one underscore, `p__point_x__count_i`, as Chisel
+and SpinalHDL flatten a bundle (`io_p_x`) and Vitis HLS a struct
+(`p_x`), which reads as a different name; (c) a VHDL record type at the
+port, once VHDL is written (LN-1804). Recommended: (a).
+
+#### LN-2053: Which arrays become block RAM
+- Status: decision needed (built as (a), bef651f)
+- Source: building LN-1805, 2026-12-30
+- Rules: LN-890
+
+A local array, or an array parameter or result, of 64 elements or more
+is block RAM; a smaller one is a register file. `lane fpga --ram-from
+<n>` moves the line (`--ram-from 0`: never block RAM). Block RAM gives
+one read and one write a clock cycle, and a read's value comes a cycle
+later, so a loop reading it takes a cycle more a pass. Example:
+`variable bins__count_i[bin: 100] := { all := 0 };` is one
+`SB_RAM40_4K` on iCE40, not 100 registers. Options: (a) as built, a
+size line with a flag to move it, as Yosys's own memory mapping
+chooses by size; (b) only where the program asks, by a marker on the
+declaration (as Vitis HLS's `#pragma HLS bind_storage` or Clash's
+`blockRam`), so nothing changes without being written; (c) a line in
+the bakery's target block, per project. Recommended: (c), with (b) for
+the odd array, since the right line depends on the FPGA.
+
+#### LN-2054: How a loop is asked to be unrolled
+- Status: decision needed (built as (a), bef651f)
+- Source: building LN-1805, 2026-12-30
+- Rules: LN-890
+
+Unrolling makes a loop logic for every pass in one clock cycle, with no
+state: faster, and larger. It is never done unasked. As built, `lane
+fpga --unroll loop_w` names the loop (or `--unroll all`), the header
+lists each loop unrolled and its passes, and a loop whose passes the
+widths can't bound to 4,096 is refused (L1208). Options: (a) as built,
+a flag on the command; (b) a key in the bakery's target block,
+`unroll: loop_w`, so the build is the same every time; (c) a marker in
+the source, `-- unroll;` inside the loop, as Vitis HLS's `#pragma HLS
+unroll` (Chisel unrolls every Scala loop, since it runs when the
+circuit is built; Bluespec unrolls every static loop). Recommended:
+(b): the source stays the same for every target, and the build is
+written down.
+
+#### LN-2055: How a division one bit a cycle is asked for
+- Status: decision needed (built as (a), bef651f)
+- Source: building LN-1807, 2026-12-30
+- Rules: LN-890
+
+A division by a variable is a whole combinational divider, finished in
+a cycle. As built, `lane fpga --divider serial` makes every such
+division a divider of one bit a cycle instead (restoring shift and
+subtract on the magnitudes, then the rounding's fix-up), in states of
+its own: `(a__count_i / b__count_i).round_toward_negative()` with `a`
+in `-50 .. 50` takes 6 cycles more, and a division by zero still
+raises `fault__flag`. Options: (a) as built, one flag for every
+division; (b) a key in the bakery's target block; (c) chosen by a clock
+target (LN-1808), as Vitis HLS picks a divider to meet its clock.
+Recommended: (c) once a clock target exists, (b) until then.
+
+#### LN-2056: How time reaches a program's tasks on an FPGA
+- Status: decision needed (built as (a), 2feac8f)
+- Source: building LN-1805, 2026-12-30
+- Rules: LN-509, LN-890; related LN-500 to LN-506
+
+A program's tasks are released by its clock (`clock:
+release_microseconds`), counted in its unit. On a processor the kernel
+reads a hardware timer; on an FPGA the circuit needs the unit as clock
+cycles. As built, the module has an input `tick__flag`, set for one
+clock cycle each unit (each microsecond), from a divider the board's
+design supplies: a 100 MHz board sets it every 100 cycles. Each tick is
+an instant, the first time 0, and a release is an enable on the one
+clock, never a clock of its own (a derived clock is a known FPGA
+hazard). Options: (a) as built, a tick input; (b) the clock's frequency
+in the bakery's target block (`clock_hz: 100_000_000`), and the module
+divides the clock itself: nothing to wire, but the module is built for
+one board; (c) both, (b) with (a) as an override. Example: a task with
+`every: 100__microseconds_i` is released every 100th tick, every 10,000
+cycles at 100 MHz under (a) or (b). Vitis HLS has no time at all (a
+process runs when its inputs are ready); Bluespec and Clash leave a
+timer to the designer, as (a) does. Recommended: (c).
+
+#### LN-2057: The tasks the FPGA target doesn't build yet
+- Status: open (interrupts built, 6b76fa0)
+- Source: building LN-1805, 2026-12-30
+- Rules: LN-500 to LN-512, LN-890
+
+`lane fpga` with no `--top` builds periodic tasks, event tasks on a
+channel, and interrupts (a handler started by `<task>__raise__flag`,
+keeping its separation, a raise while one waits told to the health
+step as on the VM, LN-507), but refuses (L1209): a device register
+(LN-561); a
+connection two tasks write (a channel's writers would need an order
+within a cycle, which the VM gets from priorities); a record or array
+as a step's state or item; block RAM in a step; a deadline longer than
+the period (two publications waiting at once); and `.dropped()` and
+`received` (L1201). Expected: each built as the kernel would do it,
+device registers next.
+
+#### LN-2058: A job still running at the next tick isn't reported
+- Status: fixed (`<task>__late__flag`, 6b76fa0)
+- Source: building LN-1805, 2026-12-30
+- Rules: LN-503, LN-508
+
+The circuit gives the VM's results whenever each job ends within the
+tick it started in: a job takes clock cycles, the VM's none. A job that
+runs past its tick but within its budget is not an overrun, yet an
+event task released by its sends starts an instant late, and its
+`release_time()` differs from the VM's. Nothing reports it. Example: a
+consumer with a loop of 10 passes, 12 cycles a job, and `tick__flag`
+every 8 cycles. Expected: a `<task>__late__flag` output, or `lane fpga`
+working out each step's longest job in cycles (its states are known)
+and checking it against the cycles a tick, given as LN-2056 (b) would
+give them.
+
+When a job runs late, the circuit sets `<task>__late__flag` until
+reset: at a tick, the task is still running, or released and not yet
+started. The second option, working out each step's longest job in
+cycles, waits on LN-2056 (b).
+
+#### LN-2059: How the FPGA target reports timing
+- Status: decision needed (built as (a), 6b76fa0)
+- Source: building LN-1808, 2026-12-30
+- Rules: LN-890; related LN-1808
+
+The clock a design runs at is set by its deepest cycle, which only
+place and route measures. As built, each module's header estimates the
+deepest cycle's logic depth from the graph: a gate or multiplexer one
+level, an adder one and one per 8 bits of carry, a multiplier two and
+one per 4 bits, a divider a subtracter and a multiplexer a quotient bit.
+It names the state: `// Logic depth, estimated: 24 level(s) at most, in
+STATE_LINE31_AT47` for a 6-bit `gcd`, 11 with `--divider serial`.
+Across six single functions it orders them as nextpnr 0.11 does
+(design notes 13.12), but it gives no MHz and leaves out a task
+system's top module. Options: (a) as built, a depth estimate;
+(b) `lane fpga --report` runs Yosys and nextpnr when they are found and
+prints the MHz and cells, for a chosen part; (c) a clock target
+(`clock_hz` in the bakery's target block, LN-2056 (b)) with the
+estimate scaled by a per-family delay a level, refusing a design that
+misses it, the step before pipelining (LN-1808). Vitis HLS takes a
+target clock and reports estimated timing from its own delay tables, as
+(c) would; Clash, Chisel and SpinalHDL leave timing to the vendor tools,
+as (a) and (b) do. Recommended: (b) now, (c) with pipelining.
+
+#### LN-2060: How Lane's names are written in VHDL
+- Status: decision needed (built as (a), e6e6747)
+- Source: building LN-1804, 2026-12-30
+- Rules: LN-890, LN-1804
+
+Every Lane name has `__` before its unit (`speed__metres_i`), and a
+VHDL basic identifier can't have two underscores together. As built,
+`lane fpga --vhdl` writes each Lane name as an extended identifier,
+`\speed__metres_i\`, so the ports have the same names as in the
+Verilog and in the source; its own names (`node12`, `state`,
+`STATE_LINE7_AT40`) are basic identifiers. Extended identifiers are
+standard VHDL since 1993, and GHDL simulates and synthesizes them, but
+some tools handle them badly: GHDL's own Verilog output writes
+`\reset__flag\,` with no space, which Yosys can't read. Options: (a)
+as built; (b) `__` written as `_` (`speed_metres_i`), refused where two
+names would become one; (c) a spelled-out separator
+(`speed_in_metres_i`). Clash, Chisel and SpinalHDL make every name a
+basic identifier, as (b) does; Vitis HLS adds `ap_` names of its own.
+Recommended: (a), as names are Lane's meaning, with (b) behind an
+option if a vendor tool refuses them.
+
+## Declared commands, part 2
+
+Found while building the rest of LN-1854 and the choices of LN-2121 to
+LN-2125, and converting the coreutils tools they unblock, 2026-12-30.
+
+#### LN-2140: Where a command reads options is one clause, `options`
+- Status: decision needed (built as (a), 7fe660a)
+- Source: building LN-2121 and LN-2124, 2026-12-30
+- Rules: R1, R45; LN-1860, LN-2121, LN-2124
+
+LN-2121 recommends a clause that stops option reading at the first
+operand, and LN-2124 gives every command `--help`, which leaves `echo`
+needing a way to read no options at all. As built, (a): one clause with
+three values, at most once in a command:
+
+    options anywhere;           // the default: GNU's getopt_long
+    options before operands;    // tr: `tr o -d` reads `-d` as a set
+    options none;               // echo: `echo --help` writes `--help`
+
+`options none;` with an `option` or an `unsupported` block is L1247.
+Options: (a) as built; (b) two separate words, `options_first;` and
+`raw;`; (c) a flag for stopping at the first operand, with no options
+kept implicit for a command that declares none, as before LN-2124.
+Compared: getopt's `+` (or `POSIXLY_CORRECT`) stops at the first
+operand; Python's `argparse` has `nargs=REMAINDER`; `clap` has
+`trailing_var_arg` and `disable_help_flag`; Go's `flag` always stops at
+the first operand. Recommended: (a): each way reads as one sentence, and
+none is implicit.
+
+#### LN-2141: Every command now has `--help` and `--version`
+- Status: fixed (7fe660a)
+- Source: building LN-2124, 2026-12-30
+- Rules: R100; LN-1862, LN-2124
+
+LN-2124 recommends (b), and it is built: a command with positional fields
+and no options reads options too, so `--help`, `--version`, and a stray
+`-x` are what GNU makes them (`cat -x` is `cat: invalid option -- 'x'`,
+where it was a file named `-x`). LN-1862's raw reading is now `options
+none;` (LN-2140). So `dirname --help`, `basename --help`, and `cat
+--help` print a generated help, not GNU's text (no compare case holds
+it), and their usage errors' "Try" line is true. A command with `options
+none;` has no `--help`, and its usage errors have no "Try" line (`main:
+missing operand` alone). A positional field may be `hidden;`, LN-2124
+(c), left out of the usage line.
+
+#### LN-2142: GNU's options not built yet are `unsupported`, by name
+- Status: decision needed (built as (a), 7fe660a)
+- Source: building LN-2123, 2026-12-30
+- Rules: R100; LN-2123
+
+LN-2123 (a) is built as a block of names, with a fixed message:
+
+    unsupported {
+        short "-z";
+        long "--zero-terminated";
+    }
+
+so `comm -z` writes `comm: option -z is not supported yet` and `comm
+--zero` writes `comm: option '--zero-terminated' is not supported yet`,
+with the usage status and no "Try" line, as the tools wrote by hand. The
+names take part in prefix matching, so `--qui` with `--quiet` and
+`--quilt` is ambiguous, as in GNU. They are not in `--help`. The block
+lists names only (L1248). Options: (a) as built; (b) an `unsupported
+"..."` clause on an ordinary option, as LN-2123 wrote it, which gives the
+record a field nothing reads; (c) a message per block. Compared: `clap`
+and `argparse` have hidden arguments (`hide = true`, `help=SUPPRESS`)
+that the program then refuses itself. Recommended: (a).
+
+#### LN-2143: `bare`: a value that may be left off
+- Status: decision needed (built as (a), 7fe660a)
+- Source: building LN-1854, 2026-12-30
+- Rules: R82; LN-243, LN-1854
+
+As built, (a): `bare VALUE;` on an option with a value makes the value
+optional, as getopt's optional arguments (`::` for a letter): `-w` alone
+takes VALUE, `-w8` takes 8, `--width` alone takes VALUE, and `--width=8`
+takes 8; the next word is never the value, so `-w 8` is `-w` and a
+positional `8`, as in GNU's `od`. With a nullable field, absent is null
+and bare is VALUE (`split --numeric-suffixes[=FROM]`). `--help` writes
+`-w[N]` and `--width[=N]`, as GNU's help does. Options: (a) as built; (b)
+bare takes the next word when it isn't an option, as `argparse`'s
+`nargs="?"` does and GNU's tools don't; (c) a separate flag field for
+"given bare". `clap`'s `num_args = 0..=1` with `default_missing_value` is
+(a). Recommended: (a).
+
+#### LN-2144: An option that must be given says its words, `missing`
+- Status: decision needed (built as (a), 7fe660a)
+- Source: building LN-1854, 2026-12-30
+- Rules: R82, R100; LN-1854, L1243
+
+As built, (a): an option with one value, no default, and not nullable is
+required only with `missing "..."`, GNU's words for leaving it out:
+
+    option list__option_value {
+        short "-b";
+        missing "you must specify a list of bytes, characters, or fields";
+    }
+
+Left out, it is `cut: you must specify ...` and the "Try" line, checked
+after every option is read and before the positional words are counted.
+Without `missing`, such an option is still L1243. `missing` on a flag, a
+choice, a list, a positional field, or a field with a default or `_n` is
+L1250. Options: (a) as built; (b) any option with no default and not
+nullable is required, with a written message (`option '--list' is
+required`); (c) a `required;` clause beside `missing`. Compared: `clap`'s
+`required = true` and `argparse`'s `required=True` write their own
+message; GNU's tools check by hand. Recommended: (a): the words are the
+tool's own, and nothing is required by accident.
+
+#### LN-2145: A character or a named text from the command line is ASCII
+- Status: decision needed (built as (a), 7fe660a)
+- Source: building LN-1854, 2026-12-30
+- Rules: R100; LN-170, LN-1854
+
+As built, (a): a `__character` field takes a word of exactly one byte, 0
+to 127, else the `invalid` words (`main: the delimiter must be a single
+character: 'ab'`); a field of a named text type (`type label is
+text[8__count_i];`) takes a word of ASCII bytes, a longer one is a usage error
+(`argument longer than 8 characters for --label`), and a byte past 127
+gives the `invalid` words. Lane's text has no UTF-8 yet (LN-170).
+Options: (a) as built; (b) a byte past 127 read as the character of that
+code; (c) UTF-8 decoding once text has it. Compared: `clap` refuses
+invalid UTF-8 unless the field is an `OsString`; GNU reads bytes.
+Recommended: (a) until LN-170; a tool that takes any bytes declares a
+word record instead.
+
+#### LN-2146: Fixed-point values are still not built
+- Status: open, in part: outcome options built (54a5d5f); fixed point is left
+- Source: building LN-1854, 2026-12-30
+- Rules: LN-1854, LN-182, LN-242
+
+Outcome options are built as LN-242 (a) and the proposal's section 4.8
+have them: an option whose type is an outcome, each member giving one
+word and listing the options that give it, with `missing "..."` (GNU's
+words when none is given, required) and `conflict "..."` (GNU's words
+when a second is given; without it the last one wins). L1256 for misuse.
+
+    option selection__cut_selection {
+        conflict "only one type of list may be specified";
+        missing "you must specify a list of bytes, characters, or fields";
+        BYTES__CUT_SELECTION { short "-b"; long "--bytes"; placeholder "LIST"; }
+        FIELDS__CUT_SELECTION { short "-f"; long "--fields"; placeholder "LIST"; }
+    }
+
+Left: fixed point (`_q`, which `sleep 0.5` would need; no coreutils tool
+here reads one), still refused with L1241 when written. It waits on how
+a decimal word is read into a type's `delta` (LN-182).
+
+#### LN-2147: Ten more tools read `argument(k)` through common code
+- Status: open, in part: 9 of the 10 declared (55461dc, 53ed612, 3b0e733); `b2sum` checks `-l` as GNU does, as it reads it, before a later bad option, which a declared command can't
+- Source: converting coreutils to declared commands, 2026-12-30
+- Rules: LN-1850, LN-2120
+
+LN-2120 lists 28 tools, but `common/encodings.lane` (`base32`, `base64`,
+`basenc`) and `common/sums.lane` (`md5sum`, `sha1sum`, `sha224sum`,
+`sha256sum`, `sha384sum`, `sha512sum`, `b2sum`) read the words with
+`argument(k)` too: ten tools that LN-1850's count of 36 leaves out. Each
+group shares one parser, so each would share one command shape. Until
+they are converted, the built-ins stay.
+
+#### LN-2148: `write_usage_error` is written once, with the first main procedure's name
+- Status: open
+- Source: building LN-1854, 2026-12-30
+- Rules: LN-243, LN-1856
+
+`write_usage_error(message)` is written by the compiler into a program
+whose main procedure takes a command: it writes `PROGRAM: message` and,
+when the command has `--help`, the "Try" line. It is one procedure, with
+the program's name in it: the bakery's `program` name, else the first
+main procedure's name before `__`. A file with two main procedures that
+take commands, under different names, gets the first name in both.
+Expected: each main procedure's own name, once the process gives the
+program its name (LN-163).
+
+#### LN-2149: The written parser's names could clash with a program's
+- Status: fixed (ebadcc0)
+- Source: converting `split`, 2026-12-30
+- Rules: R28, R97; LN-198
+
+The code a command writes had parameters and locals with plain names,
+`letters__text`, `word__byte`, `program__text`, `message__text`, and
+more. Names ignore case and may not shadow a global (L0607), so `split`'s
+constant `LETTERS__TEXT` was refused at its main procedure, a line that
+names neither. Fixed: every name the parser and its routines declare
+starts with `command_`, as their routines' names already did, so a
+program's own names never meet them. A test declares the old names as
+constants.
+
+#### LN-2150: A command with an error left `write_usage_error` undeclared
+- Status: fixed (ebadcc0)
+- Source: converting `pr`, 2026-12-30
+- Rules: LN-2148
+
+When a command's declaration had an error (L1242 for a bad name), no
+main procedure was written for it, and neither was `write_usage_error`.
+So each call in the program added a second error, L0605
+"`write_usage_error` is not declared", that hid the first. Fixed: the
+routine is written whenever a main procedure takes a command, so the
+declaration's own error is the only one.
+
+#### LN-2151: A control character in a default or `bare` value broke the parser
+- Status: fixed (ebadcc0)
+- Source: converting `pr`, 2026-12-30
+- Rules: LN-211, LN-2143
+
+`bare "\e";` (or a default holding a tab other than `\t`) was written
+into the parser's code as the raw byte, which the lexer refuses, so the
+build stopped with L1259, an internal error. Fixed: the parser writes
+every escape the lexer reads (`\r`, `\a`, `\b`, `\e`, `\f`, `\v`, as
+well as `\n`, `\t`, `\\`, and `\"`). Left: a recipe's text has no escape
+for the byte 0, so `bare "\0";` can't be written; `pr` writes its own
+value instead.
+
+#### LN-2152: The command grammar had an LL(1) conflict
+- Status: fixed (ebadcc0)
+- Source: the grammar test, 2026-12-30
+- Rules: R1; LN-2142
+
+7fe660a added `unsupported { short "-z"; }` to grammar.md as a second
+alternative that starts with `{`, beside `notes { "..."; }`, so the
+grammar was no longer LL(1), and `tests/grammar.rs` failed (it wasn't run
+before that commit). Fixed: one alternative, `"{" { text_literal ";" |
+name text_literal ";" } "}"`; the checker tells a `notes` line from an
+`unsupported` name, as it tells the other clauses apart.
+
+#### LN-2153: A word longer than 65,536 bytes stops every declared tool
+- Status: open
+- Source: converting `tr`, `seq`, and `printf`, 2026-12-30
+- Rules: R45; LN-1850, LN-1859
+
+The written parser reads each word with `argument(k)`, which stops with
+L1011 for a word longer than 65,536 bytes. So `tr`, `seq`, and every
+other declared tool now stop with a run-time error where GNU takes the
+word, and where a declared word that is too long gets a usage error
+("argument longer than 4096 bytes for -d") only up to that size.
+Options: (a) as now; (b) a built-in only the written parser can call that
+gives a word's length, so any longer word is the usage error (LN-1850
+already wants the parser to have built-ins of its own); (c) raise
+`argument`'s limit. Recommended: (b).
+
+#### LN-2154: A choice option may take a value that names a member
+- Status: decision needed (built as (a), ebadcc0)
+- Source: converting `numfmt`, 2026-12-30
+- Rules: LN-1854, LN-241
+
+`numfmt --to=si`, `--from`, `--round`, and `--invalid` take a word from a
+fixed list, read by GNU's `argmatch`: the word itself, else the start of
+one entry (`--to=iec-` is `iec-i`; `--to=i` is ambiguous). GNU checks it
+as the option is read, so `numfmt --to=x --bogus 1` reports `--to`, not
+`--bogus` (case `numfmt_order`); a word the program checks after parsing
+can't. As built, (a): a choice option with names of its own, whose
+members list the words that name them:
+
+    option to__scale {
+        long "--to";
+        placeholder "UNIT";
+        default NONE__SCALE;
+        NONE__SCALE { value "none"; }
+        SI__SCALE { value "si"; short "-k"; }
+    }
+
+A member may also have options of its own, as `ls -l` is
+`--format=long`; the last one given wins. A bad word is GNU's report,
+"invalid argument 'x' for '--to'" or "ambiguous argument", "Valid
+arguments are:" and the words, a member's words on one line, and the Try
+line. Misuse is L1253. Options: (a) as built; (b) a word option and a
+check in the program, as before (loses `numfmt_order`); (c) a separate
+`values { "si" SI__SCALE; }` block. Compared: `argparse` has
+`choices=[...]`, checked as read ("invalid choice"); `clap` has
+`value_parser` and `ValueEnum`; Go's `flag` and GNAT's `Command_Line`
+leave it to the program. Recommended: (a): the words sit with the
+member they choose, as a member's options do.
+
+#### LN-2155: Options that add a word of their own to a list, `adds`
+- Status: decision needed (built as (a), ebadcc0)
+- Source: converting `od`, 2026-12-30
+- Rules: LN-1854
+
+GNU's `od -x` is `od -t x2`, and the formats are written in the order
+given, letters and `-t` together (`od -x -c` differs from `od -c -x`).
+Separate flags and a list lose that order. As built, (a): on a list of
+words, `adds "x2" { short "-x"; }` makes `-x` add `x2` to the list, in
+order with the option's own values; `--help` writes "same as -t x2"
+unless the block has a `help`. Misuse is L1254. Options: (a) as built;
+(b) each letter a member of a choice with its word, which keeps only the
+last; (c) leave `od` on `argument(k)`. Compared: `argparse`'s
+`action="append_const"` with a shared `dest` is exactly this; `clap` and
+Go's `flag` leave it to the program. Recommended: (a).
+
+#### LN-2156: An option with only `obsolete` has no name
+- Status: fixed (ebadcc0)
+- Source: converting `split` and `fmt`, 2026-12-30
+- Rules: LN-1861
+
+GNU's `split -3` and `fmt -72` are older forms of `-l 3` and `-w 72`
+that GNU treats apart from the option (`fmt -s7` is refused, `-w` is
+not). Each needed an option of its own, and an option needed a name, so
+both tools named it `-0`, which `--help` then listed. Fixed: an option
+with `obsolete` and no `short` or `long` is read only as `-5`, and
+`--help` writes it as GNU does, `-WIDTH` (its placeholder).
+
+#### LN-2157: The order of two different options, and `argument(k)` in declared tools
+- Status: decision needed (built as (b), 7090bf3, two `chooses` on one option refused 4672554; `join`, `fmt`, and `pr` still read words, (c) not built)
+- Source: converting coreutils to declared commands, 2026-12-30
+- Rules: LN-1850, LN-2120
+
+A record keeps each option's last value, not which of two options came
+last. Where GNU cares, a tool couldn't be declared, or read the words
+again:
+- `tail`: `-n 5 -c 3` counts bytes, `-c 3 -n 5` lines (declared with (b),
+  b39d47e; it still reads `argument(0)` for the older `+3` and `-3c`
+  forms, which count only as the first word).
+- `md5sum` and the other digests: `-t --tag` works, `--tag -t` is an
+  error (with (b), 3b0e733, they no longer read the words again).
+- `unexpand`: `-t` and the older `-N` add stops to one list in order, and
+  only `-t` implies `-a`; GNU also carries digits across words (`-1 -2`
+  is 12), so it is not converted.
+- `od`: GNU's error names `-w` or `--width` as given; od.lane looks.
+- `join`: GNU's "missing operand after 'X'" names the last word, which
+  can be an option; join.lane reads it with `argument`.
+- `fmt`: the older `-WIDTH` counts only as the first word; fmt.lane
+  checks `argument(0)`.
+- `pr`: a `+FIRST_PAGE` operand counts only before `--`; pr.lane looks for
+  the `--`.
+Options: (a) as now; (b) an option that also chooses a member of
+another choice field when given (`--tag` choosing `BINARY__SUM_MODE`,
+`-c` choosing `BYTES__TAIL_UNIT`), so the last one given wins; (c) a
+field that holds the position of an option's last word. As built, (b):
+
+    option unit__tail_unit { default LINES__TAIL_UNIT; }
+    option lines__tail_words { short "-n"; chooses LINES__TAIL_UNIT; }
+    option bytes__tail_words { short "-c"; chooses BYTES__TAIL_UNIT; }
+
+The member belongs to one choice option of the command, which then needs
+no options of its own; misuse is L1255. Compared: `getopt_long` callers
+set two variables in one `case`; `argparse` needs a custom `Action`;
+`clap` has `overrides_with`, which forgets the other value. Recommended:
+(b) for the first three; the rest need the words' positions, (c).
+
+#### LN-2158: What changed in the converted tools where no compare case looks
+- Status: open, in part (`cut` 16d473b, `nl` 26f1bf7, and `join` 21bd981 fixed as (b))
+- Source: converting coreutils to declared commands, 2026-12-30
+- Rules: LN-1859, LN-2120
+
+Every case of `tests/compare.sh` still matches GNU. What changed where no
+case looks, tool by tool:
+- All: `--help` and `--version` now work; a word is at most its record's
+  size (4096 bytes for a file name), and a list at most its count (1024
+  files), each past that a usage error; the parser reports an unknown
+  option before any value the program checks, so with two errors the one
+  reported can differ from GNU's (`sort -k0 -x` reports `-x`).
+- `echo`: at most 1024 words of 4096 bytes. `yes`: at most 256 words,
+  each at most 16,384 bytes. `paste -s`: at most 1024 files (was 4096).
+- `tr`: a set longer than 65,536 bytes stops with L1011 (LN-2153).
+- `fold`: `-w0 -w5` is taken (GNU too), and a width out of range lacks
+  GNU's ": Numerical result out of range".
+- `cut`: the lists are one outcome option (LN-2146), so a second list is
+  GNU's "only one list may be specified" (16d473b); with no list, `-d ab`
+  now says GNU's missing-list message, where GNU names the bad delimiter
+  first.
+- `nl`: each of `-b`, `-h`, `-f`, `-w`, and `-n` is a small list, so
+  every value given is checked and `nl -b x -b a` stops as GNU does
+  (26f1bf7); more than its count is a usage error.
+- `split`: `-3a5` is refused ("option -a after digits is not supported
+  yet"); `-3d -x` gives decimal suffixes, GNU hex.
+- `join`: `-1`, `-2`, and `-j` choose which came last (LN-2157), so
+  `-2 2 -j 1` says GNU's "incompatible join fields 1, 0" (21bd981).
+- `sort`, `nl`, `factor`: declare `-0` as `unsupported` so that `-5` is
+  an invalid option as in GNU, not an operand (LN-1861); `-0` itself now
+  says "not supported yet".
+- `seq`: `-.5` is "invalid option -- '.'" (GNU takes it; Lane has no
+  decimals yet, LN-182).
+- `wc`: more than 1024 files is an error (the rest were ignored before).
+- `od`: each letter's word starts with a newline (`"\nx2"`), so od.lane
+  can tell a letter from `-t`; so `-t $'\nx2'` is taken as `-x`. Several
+  faults on one line: unknown options first, then `-A`, `-w`, `-t`.
+- `numfmt`: `--padding`, `--field`, `--from-unit`, and the other values
+  but the four choices are checked after the line is read, so
+  `--from-unit=x --bogus` reports `--bogus`; only the last `--padding` is
+  checked; `---debug` is unrecognized (a declared long name has two
+  dashes).
+- `tail`: `-f`, `-F`, `-s`, `-z` say "option -f is not supported yet";
+  the hidden `---disable-inotify` is unknown; `--help` lists `-NUM`,
+  `-l`, `-b`.
+Options: (a) keep these, each listed in the tool's README row; (b) fix
+each in the tool or the command. Recommended: (b) for `cut`, `nl`, and
+`join` (built), (a) for the rest.
+
+#### LN-2159: `printf`, `test`, and `[` need words without a size
+- Status: open
+- Source: converting `printf`, `test`, and `[`, 2026-12-30
+- Rules: LN-1852, LN-2126
+
+These take every word as it is (`options none;` would read them), but
+any number of words of any length: `test_deep` gives 16,391 words, and
+`printf_long_argument` a word of 65,536 bytes. A declared list is a
+record of fixed size (1024 words of 4096 bytes is 4 MB), so these stay on
+`argument(k)`. Options: (a) as now; (b) a positional list that is a view
+of the process's words, with no copy and no limit, as LN-1852 (b)
+proposes. Recommended: (b).
+
+## Decided features build, 2026-12-30
+
+Found while building six features the owner had decided (LN-1481,
+LN-1346, LN-1334, LN-006's module-qualified names, LN-1340 and LN-1400),
+2026-12-30.
+
+#### LN-2200: The options `--checks` replaced are refused, not kept as other spellings
+- Status: decision needed (built as (a), 65e7cec)
+- Source: building LN-1334, 2026-12-30
+- Rules: R27, R115; LN-1334, LN-1129
+
+As built, `--proven`, `--keep-checks` and `--audit-checks` are usage
+errors (exit 64) whose message gives the new spelling: `lane build
+day01.lane --proven` stops with "`--proven` is now `--checks none`".
+Options: (a) as built: one way to say it, and a script that uses an old
+one fails at once and says what to write; (b) keep the old ones as quiet
+other spellings; (c) accept them with a warning for a while, then
+refuse them. GCC keeps old flags as aliases for years; Cargo warns of a
+deprecated flag and later removes it; Lane has no outside users to break
+yet. Recommended: (a).
+
+#### LN-2201: Which commands take which values of `--checks`
+- Status: decision needed (built as (a), 65e7cec)
+- Source: building LN-1334, 2026-12-30
+- Rules: R115; LN-1334
+
+As built, `lane build` and `lane fpga` take all three values. `lane
+check` and `lane timing` take all three too, with `all` the same as
+`needed` there, since they build and run nothing. `lane run` and `lane
+ir` take `needed` and `all`; `none` is a usage error saying that a
+proven build is one `lane check --checks none` or `lane build --checks
+none` makes. Options: (a) as built; (b) `lane run --checks none` checks
+the program as a proven build would, refuses it if a check is unproven,
+and otherwise runs it (and `lane ir --checks none` writes the IR a
+proven build lowers, with no code for proof lines); (c) refuse `all` on
+`check` and `timing`, where it changes nothing. Example: `lane run
+day01.lane --checks none` today stops with "`lane run --checks none`: a
+proven build is one ...". Recommended: (a) now, (b) when a proven
+program's IR is worth running on the VM.
+
+#### LN-2202: Natively, `--checks all` doesn't report a proved check that fails as a bug in `lane`
+- Status: open
+- Source: building LN-1334, 2026-12-30
+- Rules: R100, R115, L1090; LN-1334
+
+LN-1334 says `all` reports a proven check that fires as a bug in `lane`
+(L1090). On the VM (`lane run --checks all`, and the debugger's two
+settings, LN-2203) it does: every check is kept, and a failure where the
+ranges proved the check is L1090. Natively (`lane build --checks all`)
+every check is kept too, but a failure reports its own code (L1009,
+L1001, ...), since the IR records each check as kept without its proof.
+To build: record the proof beside a kept check in the IR (`kept
+"proof"`, read back by `ir/read.rs`), and give a native failure at such a
+site L1090's message. Not built here, to keep this build out of native
+code and the IR text, which the ARM, WebAssembly and stage 1 work share.
+
+#### LN-2203: The debugger keeps two settings for what `--checks all` does
+- Status: decision needed (built as (a), 65e7cec)
+- Source: building LN-1334, 2026-12-30
+- Rules: LN-1334, LN-1595
+
+`lane debug`'s launch takes `keepChecks` and `auditChecks` (LN-1595),
+and the VS Code extension's settings name them. As built, they stay, and
+`lane help` says `--checks all` turns on both. Options: (a) as built;
+(b) one launch setting, `"checks": "needed"` or `"all"`, as the command
+line has, with the two retired. Example: a `launch.json` with `"checks":
+"all"`. Recommended: (b), in the editors' next change.
+
+#### LN-2204: `lane units` says when a `to_float` is exact, not whether this one is
+- Status: decision needed (built as (a), 65e7cec)
+- Source: building LN-1346, 2026-12-30
+- Rules: R25; LN-1346, LN-923
+
+As built, a `to_float` of a value with a binary delta is listed as
+"exact while its steps fit 53 bits (24 at binary32), else rounded to
+the nearest binary64, ties to even", and one with a decimal delta as
+"rounded once to the nearest binary64, ties to even (a decimal delta)",
+from the delta alone. Options: (a) as built; (b) work it out from the
+value's range: `range -10.0 .. 10.0 delta 1/256` has at most 5_121
+steps, so its `to_float` is "exact"; (c) both, the condition and the
+verdict. A decimal delta's value can still be exact (0.5 at delta 0.1),
+which (b) would say for a constant. Recommended: (b), once the ranges are
+at hand where `lane units` runs.
+
+#### LN-2205: Stage 1's lexer doesn't warn of a keyword's case
+- Status: open
+- Source: building LN-1481, 2026-12-30
+- Rules: R28, R93; LN-1481
+
+L1380 is in stage 0's lexer only: stage 1's lexer (`language/stage1/`)
+reads `True` as `true` with no warning. Left for the stage 1 work, which
+is being built at the same time.
+
+#### LN-2206: What a module-qualified name may reach
+- Status: decision needed (built as (a), 65e7cec)
+- Source: building LN-006, 2026-12-30
+- Rules: R26, R119; LN-006, LN-668
+
+As built, `parsing::f(x)` is allowed only for an item the file's `use`
+line for `parsing` lists, by its name in the file (its new name after
+`as`); the path is optional, and means nothing the name alone doesn't.
+Options: (a) as built: the item list stays the one way a name enters a
+file, and the path is a reminder of where it comes from; (b) a `use`
+line may name a module with no list, `use local common::parsing;`, and
+then any public item is reached only qualified, `parsing::f(x)`, as
+Rust and Ada do; (c) as (a), but once a file qualifies an item it must
+qualify it everywhere. Example: with `use local common::parsing {
+digit_value__count_i };`, (a) takes both `digit_value__count_i("7")`
+and `parsing::digit_value__count_i("7")`, and refuses
+`parsing::greet()` (L1383). (b) would give R26's "every item listed" an
+exception. Recommended: (a).
+
+#### LN-2207: A hole takes no module path
+- Status: decision needed (built as (a), 65e7cec)
+- Source: building LN-006, 2026-12-30
+- Rules: R21; LN-006, LN-1240
+
+A hole names a value by its name, a call or an element (`{f(x)}`,
+LN-1240), and a hole's first colon outside brackets starts its format's
+name (`{total__count_i:money}`). As built, `{parsing::f(x)}` isn't read
+as a qualified call: the colon is taken as a format's start, and the
+error is about the format. Options: (a) as built: a hole takes the name
+alone; (b) read `::` in a hole as a path, so the first single colon
+starts the format; (c) as (a), with an error of its own that says to
+write the name alone. Example: `write_output("{parsing::DIGIT_LIMIT__COUNT_I}\n");`.
+Recommended: (c) now, (b) if programs want it.
+
+#### LN-2208: Stage 1 doesn't read `::` as one symbol or a qualified name
+- Status: open
+- Source: building LN-006, 2026-12-30
+- Rules: R26; LN-006
+
+Stage 0's lexer now reads `::` written with no space as one symbol, and
+the grammar says so (`ModulePath`, `BakeryName`, `QualifiedName`).
+Stage 1's lexer still reads two colons, and its parser has no qualified
+name. Left for the stage 1 work, which is being built at the same time.
+
+#### LN-2209: Messages about a file that renames a type name the type by its own name
+- Status: decision needed (built as (a), 65e7cec)
+- Source: building LN-1340, 2026-12-30
+- Rules: R119; LN-1340
+
+As built, a file that renames a type is mapped back to the type's own
+name before it is checked (LN-1340), so a message about it names the
+type by its own name: after `use local common::shapes { shape as form
+};`, a mistake in `x__form := 3__count_i;` says `x__shape`, while the
+line shown under it says `x__form`. Options: (a) as built: one name for
+one type in every message, the module's; (b) map the names in a
+message back to the file's new names before it is shown; (c) both,
+"`x__form` (`x__shape`)". Rust's messages name a renamed type by its
+path (`a::TextSpan`), not by the `as` name. Recommended: (c), the
+message's own words for the file, and the type's own name beside them.
+
+#### LN-2210: A module's `.liner` names a type its body renames by the type's own name
+- Status: decision needed (built as (a), 65e7cec)
+- Source: building LN-1340, 2026-12-30
+- Rules: R43; LN-1340, LN-664
+
+A `.liner` has no `use` lines, so when a module's body renames a type
+it imports (`use local common::shapes { shape as form };`), the
+signatures its `.liner` repeats name the type by its own name
+(`function area__count_i(f__shape);`), while the body writes
+`area__count_i(f__form)`; the two match once the body is mapped back.
+Options: (a) as built; (b) let the `.liner` take its body's renames,
+so both say `f__form`; (c) refuse a rename in a module body whose
+`.liner` names the type. Recommended: (a): a `.liner` is read by
+importers, who see the module's own names.
+
+#### LN-2211: A named fixed-point number's delta counts the zeros written after its point
+- Status: decision needed (built as (a), 65e7cec)
+- Source: building LN-1400, 2026-12-30
+- Rules: R108; LN-1400, LN-108
+
+LN-1400 gives a named fixed-point number in a product the delta its
+digits give. As built, every digit written after the point counts:
+`2.5__volts_q` is at delta 0.1 and `2.50__volts_q` at delta 0.01, so
+the product with `i__amperes_q` at delta 0.001 is at delta 0.000_1 or
+0.000_01, and it rounds where it is stored either way. Options: (a) as
+built: the digits say the precision meant, as a measured value's
+trailing zeros do; (b) the coarsest delta that holds the value
+(`2.50` is at delta 0.1); (c) a power of ten is not enough for a value
+such as `0.125`, so take the coarsest binary or decimal delta that holds
+it. Example: `(2.50__volts_q * i__amperes_q).round_nearest_even()`.
+Ada reads a decimal literal as an exact universal value, whatever its
+digits; Lane's product needs a delta, so one is taken. Recommended: (a).
+
+## Thumb-2 target build
+
+#### LN-2000: The Cortex-M4 target compiles a subset of stage 0
+- Status: open (the subset built, 5fc31c6; binary32 floats and recursion, 05921ab; nullable values, views, conversions that divide and fixed point, 782fdf7; stores into views and filled record arrays, 08611a3)
+- Source: building LN-1879, 2026-12-30
+- Rules: R15, R53; LN-1879
+
+`lane build file.lane --main main --target cortex-m4` (or a bakery
+target whose chip's core is a Cortex-M4) writes an ELF32 image for
+bare metal: a vector table, a reset handler, static memory only. It
+builds whole numbers (64-bit, in register pairs), flags, characters,
+bit patterns up to 64 bits, choices, fixed-size arrays (any rank) and
+texts, records, rows stored whole, lists of rows, contexts and loops, for-each over an
+array or a text, calls with the run-time checks the VM keeps
+(overflow, division, bounds, ranges, a text's fit, contracts with the
+calling line, shift counts, a bit pattern's width), binary32 floats on
+the FPU (LN-2004), recursion with its stated depth in the stack bound,
+unit conversions (those that divide too), fixed-point values with their
+exact decimal, nullable scalars and records, views whose elements are
+next to each other (stored into by a copy or a fill), text holes (with a format only when it changes
+nothing, such as `exact`), and the exit status. Everything else is
+refused with L1300 naming what, never compiled wrong, and so is a kept
+check a template doesn't handle: binary64 floats (L1304), 128-bit whole
+numbers (which a `range ?` past 64 bits makes), a fixed-point product
+converted by a factor other than 1 or -1, collections, views with gaps,
+the text helpers and named text types, some lists of texts, tasks
+(LN-2005), files and the process built-ins.
+`programs_match_the_vm_on_the_cortex_m4` lists, each run, which test
+programs are built and which are refused and why. Expected: the subset
+grows to the x86-64 back end's, in that order of use: the text helpers
+and lists of texts, collections, then 128-bit numbers through the
+runtime.
+
+#### LN-2001: The memory map when no chip file names one
+- Status: decision needed (built as (a), 5fc31c6)
+- Source: building LN-1879, 2026-12-30
+- Rules: R5, R62; LN-1887
+
+A chip's target file says where flash and RAM are (its first region
+that isn't writable, and its first that is); the image is placed
+there, and a program that doesn't fit is L1301. `--target cortex-m4`
+alone names no chip. Options: (a) as built: a documented default, the
+Cortex-M memory map's code and SRAM areas, flash at `0x0000_0000`
+(1 MiB) and RAM at `0x2000_0000` (128 KiB), printed on the build line;
+(b) refuse to build without a chip file, as a linker with no script
+does for a bare-metal target; (c) a default that takes its sizes from
+the bakery target's `memory__mebibytes`. GCC and Clang need a linker
+script; cortex-m-rt needs a `memory.x`; GNAT's ravenscar runtimes are
+built per board. For example, `lane build blink.lane --target
+cortex-m4` builds today with (a); with (b) it would ask for a target
+block naming a chip, `target board { chip: "chips/demo_mcu.target", }`,
+and `--target board`. Recommended: (a) for tests and trying the target,
+with (b) for `--proven` builds, where a hidden default has no place.
+
+#### LN-2002: Only the Cortex-M4 core is a target
+- Status: open
+- Source: building LN-1879, 2026-12-30
+- Rules: R15
+
+A chip file whose `core` isn't `cortex-m4` or `cortex-m4f` is L1302.
+The Cortex-M3 and M7 run the same Thumb-2 code (the M7 also has
+binary64 in hardware, LN-2004); the M0 and M0+ (ARMv6-M) lack most
+32-bit instructions the encoder writes (`movw`, `movt`, `udiv`, wide
+compares), and the M33 adds the security extension. Expected: the M3
+and M7 as aliases once tested; ARMv6-M as its own instruction
+selection.
+
+#### LN-2003: How a stop is reported on a board with no debugger
+- Status: decision needed (built as (a), 5fc31c6)
+- Source: building LN-1879, 2026-12-30
+- Rules: R100, R53
+
+A failed run-time check writes the VM's report through Arm
+semihosting (`bkpt 0xab`: SYS_WRITE to standard error), exits with
+SYS_EXIT_EXTENDED and status 70, then turns interrupts off and waits
+for an interrupt in a loop forever. Every exception but reset goes to
+the same fault path. Semihosting needs a debugger or an emulator: on a
+board running alone, `bkpt` itself faults, and the fault path ends in
+the loop with nothing reported. Options: (a) as built: semihosting,
+then the loop, documented as debug-only; (b) a stop record (the
+diagnostic's code and source position) written to RAM that the reset
+handler doesn't clear, then a system reset, so the next start can see
+why; (c) a stop procedure the program names in the bakery (a UART
+write, a safe output state), called before the loop. Rust's
+cortex-m-rt calls a `#[panic_handler]` the program chooses; GNAT's
+ravenscar runtimes call `Last_Chance_Handler`, which a board overrides;
+GCC with newlib's `rdimon` uses semihosting as here. For example, with
+(c) a bakery target might say `on_stop: safe_state,` and the stop would
+call `procedure safe_state(void)` (drive the outputs off, write the code
+to a UART) before the loop. Recommended: (c), with (a) as its default,
+so a stop always does what the program says.
+
+#### LN-2004: binary64 floats on the Cortex-M4
+- Status: decision needed (built as (a): binary64 refused 5fc31c6, binary32 on the FPU 05921ab)
+- Source: building LN-1879, 2026-12-30
+- Rules: R86; LN-1879
+
+The Cortex-M4's FPU (FPv4-SP) does binary32 only. Built: a program
+with a binary64 value is L1304, and binary32 runs on the FPU, with the
+VM's checks and output. Options: (a) as built: binary64 refused,
+binary32 through the FPU; (b) binary64 in a software library, as GCC's libgcc and
+Rust's compiler-builtins do (slow, and a large body of code to verify);
+(c) binary64 only on cores with a double FPU (the Cortex-M7). For
+example, `variable v__volts_f := 1.5__volts_f;` is binary64 unless the
+recipe says `unit volts float 32;`, and is L1304 on this target
+with (a). Recommended: (a) with (c) when the M7 is a target: no hidden
+software floating point in a safety build.
+
+#### LN-2005: Tasks don't run on the Cortex-M target
+- Status: open
+- Source: building LN-1879, 2026-12-30
+- Rules: R53; LN-511
+
+A program with tasks is refused (L1300). Expected: a cyclic executive
+on SysTick: each task's step called at its period from a table built
+when compiling, deadlines checked, as the VM's simulated scheduler runs
+them; then the device registers they own (LN-2006) and interrupts.
+
+#### LN-2006: Register accesses are built for Thumb-2 and reached by no program
+- Status: open (the instruction selection built, 5fc31c6)
+- Source: building LN-1879, 2026-12-30
+- Rules: R100; LN-561, LN-1879
+
+`thumb/device.rs` emits one `ldrb`, `ldrh` or `ldr` (`strb`, `strh`,
+`str`) of the register's width at its address, the address in r12 from
+`movw` and `movt`, tested against Capstone. An 8-byte register or an
+address past 32 bits is refused. A device is a task step's parameter,
+so no program reaches it until tasks run (LN-2005). The Unicorn runner
+already maps the peripheral and system areas and can trace and seed
+register values (`--trace-devices`, `--device`).
+
+#### LN-2007: Records and arrays are passed by address, not as AAPCS composites
+- Status: decision needed (built as (a), 5fc31c6)
+- Source: building LN-1879, 2026-12-30
+- Rules: R54
+
+Scalars follow AAPCS as double words: each (a whole number, a flag, a
+character, a choice, a bit pattern) in an even register pair or an
+8-byte-aligned stack slot, and a result in r0:r1.
+A record, array or text goes as its address (with each dimension's
+length for an array parameter), and an aggregate result through an
+address the caller passes first, as the x86-64 back end does. AAPCS
+passes a small composite in registers by value. Options: (a) as built,
+Lane's own rule for aggregates, which matters only when calling C; (b)
+AAPCS composites in full, so a Lane routine can be called from C. Lane
+has no C interface yet (R54). For example, `moved__point(p__point,
+5__count_i)` passes the record's address in r0 and 5 in r2:r3 with (a);
+with (b) a 24-byte record would go on the stack by value. Recommended:
+(a) now; (b) with R54.
+
+#### LN-2008: Whole numbers are 64-bit on a 32-bit core
+- Status: decision needed (built as (a), 5fc31c6)
+- Source: building LN-1879, 2026-12-30
+- Rules: R86
+
+Every whole number is 64 bits in a register pair, as on the VM, so
+results and overflow checks are the VM's exactly; a multiply checks
+through a runtime routine and a division of two numbers that fit 32
+bits is one `udiv`. Options: (a) as built; (b) 32 bits when the
+range proves it fits, as R86 plans for every target: `variable
+k__count_i range 0__count_i .. 100__count_i` would take one register
+and its `k__count_i + 1__count_i` one `adds`, where (a) takes two. Recommended: (a) until R86's
+widths are built for every engine, then (b).
+
 ## WebAssembly target build
 
 #### LN-2030: The WebAssembly target's name
@@ -14845,7 +16434,9 @@ known only when running and isn't a parameter every call bounds
 collection whose capacity is known only when running, and arrays of
 text or of a named text type; a file name made when running, arguments, standard input and
 the outcome built-ins; module-level nullable records, text and arrays,
-and arrays of nullable values; tasks.
+and arrays of nullable values; tasks. A proven build (`--checks none`)
+is refused with exit status 64: it lists the checks left in the code
+built, which only the native back ends can do yet.
 `src/wasm/README.md` lists what is compiled. 128-bit whole numbers,
 fixed point's range checks, `to_float` and `to_fixed`, fixed-point
 products, conversions with an offset or a fraction, views, rows of
@@ -14992,7 +16583,7 @@ by`) and making a collection whose capacity is known only when running
 are refused (L1320, LN-2035). Recommended: (a).
 
 #### LN-2042: A view of text in WebAssembly had the capacity of its room, not its length
-- Status: fixed (the commit that adds this entry)
+- Status: fixed in e553d6d
 - Source: `LANE_WASM_DIFF=1` run of the native differential tests, 2026-12-30
 - Rules: R84, LN-1103
 

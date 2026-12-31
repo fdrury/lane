@@ -764,3 +764,81 @@ fn converting_between_fixed_point_and_floats_is_deliberate() {
         "2.50 1.25\n"
     );
 }
+
+/// LN-1346: `lane units` lists each conversion between fixed point and
+/// floats, `to_float` with whether it can round, and `to_fixed` with its
+/// method and the destination's delta.
+#[test]
+fn lane_units_lists_conversions_between_fixed_point_and_floats() {
+    let src = "procedure show(y__volts_f, a__amperes_f) {
+    variable v__volts_q range -10.0__volts_q .. 10.0__volts_q delta 0.01 := 0;
+    variable b__amperes_q range -10.0__amperes_q .. 10.0__amperes_q delta 1/256 := 0;
+    variable back__volts_f := 0.0f;
+    variable single__amperes_f := 0.0f;
+    v__volts_q := to_fixed(y__volts_f).round_toward_zero();
+    b__amperes_q := to_fixed(a__amperes_f).round_nearest_even();
+    back__volts_f := to_float(v__volts_q);
+    single__amperes_f := to_float(b__amperes_q);
+    write_output(\"{back__volts_f:exact} {single__amperes_f:exact}\\n\");
+    return;
+} end show;
+
+procedure main(void) {
+    show(1.5__volts_f, 2.5__amperes_f);
+    return;
+} end main;
+";
+    assert_eq!(float_codes(src), Vec::<&str>::new());
+    let (program, _) = crate::front_end_formats(src, &float_units(), &crate::tests::exact_format());
+    let listed = crate::units::listing(&program, "main.lane");
+    for want in [
+        "Conversions between fixed point and floats (LN-923)",
+        "main.lane:6:19  to_fixed(y__volts_f).round_toward_zero()  volts, a float -> fixed point at delta 0.01 into `v__volts_q`: rounds toward zero, once",
+        "to_fixed(a__amperes_f).round_nearest_even()  amperes, a float -> fixed point at delta 1/256 into `b__amperes_q`: rounds to nearest, ties to even, once",
+        "to_float(v__volts_q)  volts, fixed point at delta 0.01 -> a binary64 float: rounded once to the nearest binary64, ties to even (a decimal delta)",
+        "to_float(b__amperes_q)  amperes, fixed point at delta 1/256 -> a binary32 float: exact while its steps fit 24 bits, else rounded to the nearest binary32, ties to even",
+    ] {
+        assert!(listed.contains(want), "{want}\n{listed}");
+    }
+    // A program with none says so.
+    let none = crate::front_end_formats(
+        &crate::tests::main_with("    return;\n"),
+        &float_units(),
+        &crate::tests::exact_format(),
+    )
+    .0;
+    assert!(crate::units::listing(&none, "main.lane")
+        .contains("No conversions between fixed point and floats.\n"));
+}
+
+/// LN-1400: a named fixed-point number in a product or a quotient keeps
+/// its unit, with the delta its digits give (`2.5__metres_per_second_q`
+/// is at delta 0.1), as a constant of its value would, on the VM and
+/// natively; it was L0313 (a `count` there).
+#[test]
+fn a_named_fixed_point_number_in_a_product_keeps_its_unit() {
+    let src = program(
+        "constant T__SECONDS_Q delta 0.001 := 2.345__seconds_q;",
+        "    variable d__metres_q range -100.0__metres_q .. 100.0__metres_q delta 0.01 := 0;
+    variable back__metres_q range -100.0__metres_q .. 100.0__metres_q delta 0.01 := 0;
+    variable v__metres_per_second_q range -100.0__metres_per_second_q .. 100.0__metres_per_second_q delta 0.01 := 0;
+    d__metres_q := (2.5__metres_per_second_q * T__SECONDS_Q).round_nearest_even();
+    back__metres_q := (-1.5__metres_per_second_q * T__SECONDS_Q).round_toward_zero();
+    v__metres_per_second_q := (d__metres_q / 0.5__seconds_q).round_toward_zero();
+    write_output(\"{d__metres_q} {back__metres_q} {v__metres_per_second_q}\\n\");
+",
+    );
+    assert_eq!(codes(&src), Vec::<&str>::new(), "{src}");
+    // 2.5 × 2.345 = 5.8625, to the nearest 0.01 (ties to even) 5.86;
+    // -1.5 × 2.345 = -3.5175, toward zero -3.51; 5.86 / 0.5 = 11.72.
+    assert_eq!(run(&src).unwrap(), "5.86 -3.51 11.72\n");
+    // Its unit is checked as a constant's would be: metres per second
+    // times seconds is metres, not seconds.
+    let wrong = program(
+        "constant T__SECONDS_Q delta 0.001 := 2.345__seconds_q;",
+        "    variable t__seconds_q range -100.0__seconds_q .. 100.0__seconds_q delta 0.01 := 0;
+    t__seconds_q := (2.5__metres_per_second_q * T__SECONDS_Q).round_nearest_even();
+",
+    );
+    assert!(!codes(&wrong).is_empty(), "{wrong}");
+}

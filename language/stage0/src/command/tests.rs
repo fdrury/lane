@@ -501,6 +501,7 @@ command main_command {
     );
     let raw = "command main_command {
     usage_status USAGE__MAIN_STATUS;
+    options none;
     positional all__words {
         placeholder \"WORD\";
     }
@@ -518,6 +519,636 @@ command main_command {
     let ran = agreeing("raw", raw, src, &[&["-n", "--", "--help"], &[]]);
     assert_eq!(ran[0].stdout, "-n|--|--help|");
     assert_eq!((ran[1].stdout.as_str(), ran[1].exit), ("", 0));
+}
+
+/// A command with no options still reads `--help` and `--version`
+/// (LN-2124), a hidden positional field is left out of the usage line, and
+/// `write_usage_error` writes the program's own usage errors; with
+/// `options none;` a usage error has no "Try" line, since there is no
+/// `--help`.
+#[test]
+fn help_without_options_hidden_fields_and_usage_errors() {
+    let command = "command main_command {
+    summary \"Write the words.\";
+    usage_status USAGE__MAIN_STATUS;
+    positional all__words {
+        placeholder \"WORD\";
+        hidden;
+    }
+}
+";
+    let src = "procedure main__main_status(arguments__main_command) {
+    start context_none if arguments__main_command.all__words.count__count_i == 0 {
+        write_usage_error(\"no words\");
+        return USAGE__MAIN_STATUS;
+    } end context_none;
+    start loop_words for word__word in arguments__main_command.all__words.items__word[first .. first + (arguments__main_command.all__words.count__count_i - 1__count_i)] {
+        write_output(word__word.bytes__byte[first .. first + (word__word.size__count_i - 1__count_i)]);
+        write_output(\"|\");
+        restart loop_words;
+    } end loop_words;
+    return SUCCESS__MAIN_STATUS;
+} end main__main_status;
+";
+    let ran = agreeing(
+        "plain",
+        command,
+        src,
+        &[
+            &["a", "-", "-5"],
+            &[],
+            &["--help"],
+            &["--vers"],
+            &["-x"],
+            &["--help=x"],
+            &["--", "--help"],
+        ],
+    );
+    let shown: Vec<String> = ran
+        .iter()
+        .map(|r| format!("{}{}{}", r.stdout, r.stderr, r.exit))
+        .collect();
+    assert_eq!(shown[0], "a|-|-5|0");
+    assert_eq!(
+        shown[1],
+        "main: no words\nTry 'main --help' for more information.\n2"
+    );
+    assert_eq!(
+        shown[2],
+        "Usage: main [OPTION]...\nWrite the words.\n\n      --help               display this help and exit\n      --version            output version information and exit\n0"
+    );
+    assert_eq!(shown[3], "main\n0");
+    assert_eq!(
+        shown[4],
+        "main: invalid option -- 'x'\nTry 'main --help' for more information.\n2"
+    );
+    assert_eq!(
+        shown[5],
+        "main: option '--help' doesn't allow an argument\nTry 'main --help' for more information.\n2"
+    );
+    assert_eq!(shown[6], "--help|0");
+    // With `options none;`, no line points to a `--help` there isn't.
+    let raw = "command main_command {
+    usage_status USAGE__MAIN_STATUS;
+    options none;
+    positional first__word {
+        placeholder \"FIRST\";
+    }
+}
+";
+    let src = "procedure main__main_status(arguments__main_command) {
+    start context_dash if arguments__main_command.first__word.size__count_i == 0 {
+        write_usage_error(\"an empty word\");
+        return USAGE__MAIN_STATUS;
+    } end context_dash;
+    write_output(arguments__main_command.first__word.bytes__byte[first .. first + (arguments__main_command.first__word.size__count_i - 1__count_i)]);
+    return SUCCESS__MAIN_STATUS;
+} end main__main_status;
+";
+    let ran = agreeing("bare", raw, src, &[&["--help"], &[], &["a", "b"], &[""]]);
+    let shown: Vec<String> = ran
+        .iter()
+        .map(|r| format!("{}{}{}", r.stdout, r.stderr, r.exit))
+        .collect();
+    assert_eq!(shown[0], "--help0");
+    assert_eq!(shown[1], "main: missing operand\n2");
+    assert_eq!(shown[2], "main: extra operand 'b'\n2");
+    assert_eq!(shown[3], "main: an empty word\n2");
+}
+
+/// `options before operands;` stops reading options at the first
+/// positional word (LN-2121); `unsupported` names are known, refused, and
+/// make a prefix ambiguous (LN-2123); and a digit in a cluster starts the
+/// older number (LN-2125).
+#[test]
+fn options_first_unsupported_names_and_digits_in_clusters() {
+    let command = "command main_command {
+    usage_status USAGE__MAIN_STATUS;
+    options before operands;
+    option lines__count_i range 0 .. 1_000__count_i {
+        short \"-n\";
+        obsolete \"-NUM\";
+        default 10__count_i;
+        invalid \"invalid number of lines\";
+    }
+    option quiet__flag {
+        short \"-q\";
+        long \"--quiet\";
+    }
+    unsupported {
+        short \"-z\";
+        long \"--zero-terminated\";
+    }
+    unsupported {
+        long \"--quilt\";
+    }
+    positional all__words {
+        placeholder \"WORD\";
+    }
+}
+";
+    let src = "procedure main__main_status(arguments__main_command) {
+    write_output(\"lines {arguments__main_command.lines__count_i}\\n\");
+    start context_quiet if arguments__main_command.quiet__flag {
+        write_output(\"quiet\\n\");
+        leave context_quiet;
+    } end context_quiet;
+    start loop_words for word__word in arguments__main_command.all__words.items__word[first .. first + (arguments__main_command.all__words.count__count_i - 1__count_i)] {
+        write_output(word__word.bytes__byte[first .. first + (word__word.size__count_i - 1__count_i)]);
+        write_output(\"|\");
+        restart loop_words;
+    } end loop_words;
+    return SUCCESS__MAIN_STATUS;
+} end main__main_status;
+";
+    let ran = agreeing(
+        "first",
+        command,
+        src,
+        &[
+            &["-q12", "a"],
+            &["-12", "-q"],
+            &["a", "-q", "--"],
+            &["--", "-q"],
+            &["-qz"],
+            &["--zero"],
+            &["--qui"],
+            &["-q3x"],
+            &["-z5"],
+        ],
+    );
+    let shown: Vec<String> = ran
+        .iter()
+        .map(|r| format!("{}{}{}", r.stdout, r.stderr, r.exit))
+        .collect();
+    assert_eq!(shown[0], "lines 12\nquiet\na|0");
+    assert_eq!(shown[1], "lines 12\nquiet\n0");
+    assert_eq!(shown[2], "lines 10\na|-q|--|0");
+    assert_eq!(shown[3], "lines 10\n-q|0");
+    assert_eq!(shown[4], "main: option -z is not supported yet\n2");
+    assert_eq!(
+        shown[5],
+        "main: option '--zero-terminated' is not supported yet\n2"
+    );
+    assert_eq!(
+        shown[6],
+        "main: option '--qui' is ambiguous; possibilities: '--quiet' '--quilt'\nTry 'main --help' for more information.\n2"
+    );
+    assert_eq!(shown[7], "main: invalid number of lines: '3x'\n2");
+    assert_eq!(shown[8], "main: option -z is not supported yet\n2");
+}
+
+/// A choice option that takes a value naming a member, read as GNU's
+/// `argmatch` reads it (LN-2154); options that add a word of their own to a
+/// list, in order (LN-2155); and an option with only `obsolete` (LN-2156),
+/// on every engine.
+#[test]
+fn values_that_name_members_words_options_add_and_bare_obsolete() {
+    let command = "choice scale {
+    NONE__SCALE,
+    SI__SCALE,
+    IEC__SCALE,
+    IEC_I__SCALE,
+}
+
+command main_command {
+    usage_status USAGE__MAIN_STATUS;
+    option to__scale {
+        long \"--to\";
+        short \"-t\";
+        placeholder \"UNIT\";
+        help \"scale to UNIT\";
+        default NONE__SCALE;
+        bare SI__SCALE;
+        NONE__SCALE {
+            value \"none\";
+        }
+        SI__SCALE {
+            value \"si\";
+            value \"thousands\";
+            short \"-k\";
+        }
+        IEC__SCALE {
+            value \"iec\";
+        }
+        IEC_I__SCALE {
+            value \"iec-i\";
+        }
+    }
+    option formats__words {
+        short \"-f\";
+        placeholder \"TYPE\";
+        adds \"x2\" {
+            short \"-x\";
+        }
+        adds \"c\" {
+            short \"-c\";
+            long \"--characters\";
+            help \"characters\";
+        }
+    }
+    option width__count_i range 0 .. 99__count_i {
+        obsolete \"-NUM\";
+        placeholder \"WIDTH\";
+        default 0;
+        help \"an older form of the width\";
+    }
+}
+";
+    let src = "procedure main__main_status(arguments__main_command) {
+    start context_to on arguments__main_command.to__scale {
+        NONE__SCALE {
+            write_output(\"none\\n\");
+            leave context_to;
+        }
+        SI__SCALE {
+            write_output(\"si\\n\");
+            leave context_to;
+        }
+        IEC__SCALE {
+            write_output(\"iec\\n\");
+            leave context_to;
+        }
+        IEC_I__SCALE {
+            write_output(\"iec-i\\n\");
+            leave context_to;
+        }
+    } end context_to;
+    start loop_formats for format__word in arguments__main_command.formats__words.items__word[first .. first + (arguments__main_command.formats__words.count__count_i - 1__count_i)] {
+        write_output(format__word.bytes__byte[first .. first + (format__word.size__count_i - 1__count_i)]);
+        write_output(\"|\");
+        restart loop_formats;
+    } end loop_formats;
+    write_output(\"width {arguments__main_command.width__count_i}\\n\");
+    return SUCCESS__MAIN_STATUS;
+} end main__main_status;
+";
+    let ran = agreeing(
+        "members",
+        command,
+        src,
+        &[
+            &[],
+            &["--to=iec"],
+            &["--to=iec-", "-tn"],
+            &["--to=th"],
+            &["--to=i"],
+            &["--to=x", "--bogus"],
+            &["-k", "--to=none", "-k"],
+            &["--to"],
+            &["-x", "-f", "a", "--char"],
+            &["-12", "-x"],
+            &["--to="],
+            &["--help"],
+            &["--to=it's"],
+        ],
+    );
+    let shown: Vec<String> = ran
+        .iter()
+        .map(|r| format!("{}{}{}", r.stdout, r.stderr, r.exit))
+        .collect();
+    let valid = "Valid arguments are:\n  - 'none'\n  - 'si', 'thousands'\n  - 'iec'\n  - 'iec-i'\nTry 'main --help' for more information.\n2";
+    assert_eq!(shown[0], "none\nwidth 0\n0");
+    assert_eq!(shown[1], "iec\nwidth 0\n0");
+    assert_eq!(shown[2], "none\nwidth 0\n0");
+    assert_eq!(shown[3], "si\nwidth 0\n0");
+    assert_eq!(
+        shown[4],
+        format!("main: ambiguous argument 'i' for '--to'\n{valid}")
+    );
+    assert_eq!(
+        shown[5],
+        format!("main: invalid argument 'x' for '--to'\n{valid}")
+    );
+    assert_eq!(shown[6], "si\nwidth 0\n0");
+    assert_eq!(shown[7], "si\nwidth 0\n0");
+    assert_eq!(shown[8], "none\nx2|a|c|width 0\n0");
+    assert_eq!(shown[9], "none\nx2|width 12\n0");
+    assert_eq!(
+        shown[10],
+        format!("main: ambiguous argument '' for '--to'\n{valid}")
+    );
+    assert_eq!(
+        shown[12],
+        format!("main: invalid argument 'it\\'s' for '--to'\n{valid}")
+    );
+    let help = &shown[11];
+    assert!(
+        help.contains("  -t, --to[=UNIT]          scale to UNIT\n"),
+        "{help}"
+    );
+    assert!(help.contains("  -k\n"), "{help}");
+    assert!(
+        help.contains("  -x                       same as -f x2\n"),
+        "{help}"
+    );
+    assert!(
+        help.contains("  -c, --characters         characters\n"),
+        "{help}"
+    );
+    assert!(
+        help.contains("  -WIDTH                   an older form of the width\n"),
+        "{help}"
+    );
+}
+
+/// Options that choose a member of another field, so the last one given
+/// says which value counts, as GNU's `tail -n`/`-c` (LN-2157).
+#[test]
+fn options_that_choose_a_member_of_another_field() {
+    let command = "choice measure {
+    LINES__MEASURE,
+    BYTES__MEASURE,
+}
+
+command main_command {
+    usage_status USAGE__MAIN_STATUS;
+    option measure__measure {
+        default LINES__MEASURE;
+    }
+    option lines__count_i range 0 .. 99__count_i {
+        short \"-n\";
+        obsolete \"-NUM\";
+        default 10__count_i;
+        chooses LINES__MEASURE;
+    }
+    option bytes__count_i range 0 .. 99__count_i {
+        short \"-c\";
+        default 0;
+        chooses BYTES__MEASURE;
+    }
+    option tag__flag {
+        long \"--tag\";
+        chooses BYTES__MEASURE;
+    }
+}
+";
+    let src = "procedure main__main_status(arguments__main_command) {
+    start context_measure on arguments__main_command.measure__measure {
+        LINES__MEASURE {
+            write_output(\"lines {arguments__main_command.lines__count_i}\\n\");
+            leave context_measure;
+        }
+        BYTES__MEASURE {
+            write_output(\"bytes {arguments__main_command.bytes__count_i}\\n\");
+            leave context_measure;
+        }
+    } end context_measure;
+    return SUCCESS__MAIN_STATUS;
+} end main__main_status;
+";
+    let ran = agreeing(
+        "chooses",
+        command,
+        src,
+        &[
+            &[],
+            &["-c", "3", "-n", "5"],
+            &["-n", "5", "-c", "3"],
+            &["-4", "-c2"],
+            &["-c2", "-4"],
+            &["--tag"],
+        ],
+    );
+    let shown: Vec<String> = ran
+        .iter()
+        .map(|r| format!("{}{}{}", r.stdout, r.stderr, r.exit))
+        .collect();
+    assert_eq!(
+        shown,
+        vec![
+            "lines 10\n0",
+            "lines 5\n0",
+            "bytes 3\n0",
+            "bytes 2\n0",
+            "lines 4\n0",
+            "bytes 0\n0"
+        ]
+    );
+}
+
+/// An outcome option: one of its members' options must be given, once,
+/// as GNU's `cut -b | -c | -f` (LN-2146).
+#[test]
+fn outcome_options_take_exactly_one_member() {
+    let command = "outcome selection {
+    BYTES__SELECTION gives bytes__word,
+    FIELDS__SELECTION gives fields__word,
+}
+
+command main_command {
+    usage_status USAGE__MAIN_STATUS;
+    option selection__selection {
+        conflict \"only one type of list may be specified\";
+        missing \"you must specify a list of bytes or fields\";
+        BYTES__SELECTION {
+            short \"-b\";
+            long \"--bytes\";
+            placeholder \"LIST\";
+            help \"select only these bytes\";
+        }
+        FIELDS__SELECTION {
+            short \"-f\";
+            long \"--fields\";
+            placeholder \"LIST\";
+        }
+    }
+}
+";
+    let src = "procedure main__main_status(arguments__main_command) {
+    start context_selection on arguments__main_command.selection__selection {
+        BYTES__SELECTION {
+            write_output(\"bytes \");
+            write_output(arguments__main_command.selection__selection.bytes__word.bytes__byte[first .. first + (arguments__main_command.selection__selection.bytes__word.size__count_i - 1__count_i)]);
+            write_output(\"\\n\");
+            leave context_selection;
+        }
+        FIELDS__SELECTION {
+            write_output(\"fields \");
+            write_output(arguments__main_command.selection__selection.fields__word.bytes__byte[first .. first + (arguments__main_command.selection__selection.fields__word.size__count_i - 1__count_i)]);
+            write_output(\"\\n\");
+            leave context_selection;
+        }
+    } end context_selection;
+    return SUCCESS__MAIN_STATUS;
+} end main__main_status;
+";
+    let ran = agreeing(
+        "outcome",
+        command,
+        src,
+        &[
+            &["-b", "1-3"],
+            &["--fields=2"],
+            &[],
+            &["-b1", "-f2"],
+            &["-b1", "-b2"],
+            &["-b", "12345678901234567"],
+            &["--help"],
+        ],
+    );
+    let shown: Vec<String> = ran
+        .iter()
+        .map(|r| format!("{}{}{}", r.stdout, r.stderr, r.exit))
+        .collect();
+    let try_line = "Try 'main --help' for more information.\n2";
+    assert_eq!(shown[0], "bytes 1-3\n0");
+    assert_eq!(shown[1], "fields 2\n0");
+    assert_eq!(
+        shown[2],
+        format!("main: you must specify a list of bytes or fields\n{try_line}")
+    );
+    assert_eq!(
+        shown[3],
+        format!("main: only one type of list may be specified\n{try_line}")
+    );
+    assert_eq!(
+        shown[4],
+        format!("main: only one type of list may be specified\n{try_line}")
+    );
+    assert_eq!(
+        shown[5],
+        format!("main: argument longer than 16 bytes for --bytes\n{try_line}")
+    );
+    assert!(
+        shown[6].contains("  -b, --bytes=LIST         select only these bytes\n"),
+        "{}",
+        shown[6]
+    );
+    assert!(shown[6].contains("  -f, --fields=LIST\n"), "{}", shown[6]);
+}
+
+/// The values LN-1854 lists: a character, a named text type, repeated
+/// numbers, an option that must be given (`missing`), and values that may
+/// be left off (`bare`), on every engine.
+#[test]
+fn characters_texts_numbers_required_and_bare_values() {
+    let command = "type label is text[8__count_i];
+
+record stops {
+    items__count_i[3__count_i] range 1__count_i .. 99__count_i;
+    count__count_i range 0 .. 3__count_i;
+}
+
+command main_command {
+    usage_status USAGE__MAIN_STATUS;
+    option tab__character {
+        short \"-t\";
+        long \"--tab\";
+        default \",\";
+        invalid \"the delimiter must be a single character\";
+    }
+    option mark__character_n {
+        short \"-m\";
+    }
+    option name__label {
+        short \"-l\";
+        long \"--label\";
+        missing \"you must give a label\";
+    }
+    option stops__stops {
+        short \"-s\";
+        obsolete \"-NUM\";
+        invalid \"invalid stop\";
+    }
+    option width__count_i_n range 1__count_i .. 99__count_i {
+        short \"-w\";
+        long \"--width\";
+        bare 32__count_i;
+        placeholder \"N\";
+    }
+    option suffix__word {
+        long \"--suffix\";
+        bare \"-\";
+        default \"x\";
+    }
+    positional first__label {
+        placeholder \"FIRST\";
+    }
+}
+";
+    let src = "procedure main__main_status(arguments__main_command) {
+    constant MARK__CHARACTER_N := arguments__main_command.mark__character_n;
+    constant WIDTH__COUNT_I_N := arguments__main_command.width__count_i_n;
+    write_output(\"tab {arguments__main_command.tab__character}\\n\");
+    start context_mark on MARK__CHARACTER_N {
+        null {
+            leave context_mark;
+        }
+        not null {
+            write_output(\"mark {MARK__CHARACTER_N}\\n\");
+            leave context_mark;
+        }
+    } end context_mark;
+    write_output(\"label {arguments__main_command.name__label}\\n\");
+    start loop_stops for stop__count_i in arguments__main_command.stops__stops.items__count_i[first .. first + (arguments__main_command.stops__stops.count__count_i - 1__count_i)] {
+        write_output(\"stop {stop__count_i}\\n\");
+        restart loop_stops;
+    } end loop_stops;
+    start context_width on WIDTH__COUNT_I_N {
+        null {
+            leave context_width;
+        }
+        not null {
+            write_output(\"width {WIDTH__COUNT_I_N}\\n\");
+            leave context_width;
+        }
+    } end context_width;
+    write_output(\"suffix \");
+    write_output(arguments__main_command.suffix__word.bytes__byte[first .. first + (arguments__main_command.suffix__word.size__count_i - 1__count_i)]);
+    write_output(\"\\nfirst {arguments__main_command.first__label}\\n\");
+    return SUCCESS__MAIN_STATUS;
+} end main__main_status;
+";
+    let cases: &[&[&str]] = &[
+        &["-l", "abc", "one"],
+        &["-t:", "-m", "x", "-labc", "-s", "4", "-s5", "-w", "two"],
+        &["-l", "a", "-w8", "--width", "--suffix", "f"],
+        &["-l", "a", "--width=9", "--suffix=yz", "f"],
+        &["f"],
+        &["-t", "ab", "-l", "a", "f"],
+        &["-l", "abcdefghi", "f"],
+        &["-s", "0", "-l", "a", "f"],
+        &["-s1", "-s2", "-s3", "-s4"],
+        &["-l", "a", "--width=100", "f"],
+        &["-l", "a"],
+        &["--help"],
+        &["-l", "a", "-4", "-s5", "f"],
+    ];
+    let ran = agreeing("values", command, src, cases);
+    let shown: Vec<String> = ran
+        .iter()
+        .map(|r| format!("{}{}{}", r.stdout, r.stderr, r.exit))
+        .collect();
+    let want = [
+        "tab ,\nlabel abc\nsuffix x\nfirst one\n0",
+        "tab :\nmark x\nlabel abc\nstop 4\nstop 5\nwidth 32\nsuffix x\nfirst two\n0",
+        "tab ,\nlabel a\nwidth 32\nsuffix -\nfirst f\n0",
+        "tab ,\nlabel a\nwidth 9\nsuffix yz\nfirst f\n0",
+        "main: you must give a label\nTry 'main --help' for more information.\n2",
+        "main: the delimiter must be a single character: 'ab'\n2",
+        "main: argument longer than 8 characters for --label\nTry 'main --help' for more information.\n2",
+        "main: invalid stop: '0'\n2",
+        "main: -s given more than 3 times\nTry 'main --help' for more information.\n2",
+        "main: invalid argument: '100'\n2",
+        "main: missing operand\nTry 'main --help' for more information.\n2",
+        "Usage: main [OPTION]... FIRST
+
+Mandatory arguments to long options are mandatory for short options too.
+  -t, --tab=TAB
+  -m MARK
+  -l, --label=NAME
+  -s STOPS
+  -w, --width[=N]
+      --suffix[=SUFFIX]
+      --help               display this help and exit
+      --version            output version information and exit
+0",
+        "tab ,\nlabel a\nstop 4\nstop 5\nsuffix x\nfirst f\n0",
+    ];
+    for (k, w) in want.iter().enumerate() {
+        assert_eq!(&shown[k], w, "case {:?}", cases[k]);
+    }
 }
 
 /// Each problem in a declaration has its code.
@@ -610,11 +1241,174 @@ fn bad_declarations_are_refused() {
     );
     // No fields.
     assert_eq!(codes(&with(""), main), vec!["L1240"]);
+    // The `options` clause: a mode it doesn't know, two of them, and
+    // `options none;` with an option.
+    let word = "    positional w__word {\n        placeholder \"W\";\n    }\n";
+    assert_eq!(
+        codes(&with(&format!("    options sometimes;\n{word}")), main),
+        vec!["L1247"]
+    );
+    assert_eq!(
+        codes(
+            &with(&format!("    options none;\n    options none;\n{word}")),
+            main
+        ),
+        vec!["L1247"]
+    );
+    assert_eq!(
+        codes(&with(&format!("    options none;\n{quiet}")), main),
+        vec!["L1247"]
+    );
+    assert_eq!(
+        codes(
+            &with(&format!(
+                "    options none;\n    unsupported {{\n        short \"-z\";\n    }}\n{word}"
+            )),
+            main
+        ),
+        vec!["L1247"]
+    );
+    // `unsupported`: no names, a clause it doesn't have, a name taken.
+    assert_eq!(
+        codes(&with(&format!("    unsupported {{\n    }}\n{word}")), main),
+        vec!["L1248"]
+    );
+    assert_eq!(
+        codes(
+            &with(&format!(
+                "    unsupported {{\n        short \"-z\";\n        help \"x\";\n    }}\n{word}"
+            )),
+            main
+        ),
+        vec!["L1248"]
+    );
+    assert_eq!(
+        codes(
+            &with(&format!(
+                "    unsupported {{\n        short \"-q\";\n    }}\n{quiet}"
+            )),
+            main
+        ),
+        vec!["L1242"]
+    );
+    // `missing` where the field may be left out anyway, or isn't one value.
+    assert_eq!(
+        codes(
+            &with("    option n__count_i range 0 .. 9__count_i {\n        short \"-n\";\n        default 1__count_i;\n        missing \"x\";\n    }\n"),
+            main
+        ),
+        vec!["L1250"]
+    );
+    assert_eq!(
+        codes(
+            &with(
+                "    option quiet__flag {\n        short \"-q\";\n        missing \"x\";\n    }\n"
+            ),
+            main
+        ),
+        vec!["L1250"]
+    );
+    assert_eq!(
+        codes(
+            &with("    positional w__word {\n        missing \"x\";\n    }\n"),
+            main
+        ),
+        vec!["L1250"]
+    );
+    // `bare` on an option with no value, or a value that doesn't fit.
+    assert_eq!(
+        codes(
+            &with("    option quiet__flag {\n        short \"-q\";\n        bare 1__count_i;\n    }\n"),
+            main
+        ),
+        vec!["L1252"]
+    );
+    assert_eq!(
+        codes(
+            &with("    option n__count_i_n range 0 .. 9__count_i {\n        short \"-n\";\n        bare 10__count_i;\n    }\n"),
+            main
+        ),
+        vec!["L1252"]
+    );
+    // A character's default is one character.
+    assert_eq!(
+        codes(
+            &with("    option c__character {\n        short \"-c\";\n        default \"ab\";\n    }\n"),
+            main
+        ),
+        vec!["L1243"]
+    );
+    assert_eq!(
+        codes(
+            &with("    option c__character {\n        short \"-c\";\n    }\n"),
+            main
+        ),
+        vec!["L1243"]
+    );
+    // `hidden` on an option.
+    assert_eq!(
+        codes(
+            &with("    option quiet__flag {\n        short \"-q\";\n        hidden;\n    }\n"),
+            main
+        ),
+        vec!["L1249"]
+    );
     // The main procedure.
     let nothing = "procedure main(arguments__main_command) {\n    return;\n} end main;\n";
     assert_eq!(codes(&with(quiet), nothing), vec!["L1246"]);
     // A clean one has none.
     assert!(codes(&with(quiet), main).is_empty());
+    // A choice option with a value (LN-2154): names need a member's
+    // `value`, values need names, and no two members share a word.
+    let scale = "    option colour__colour_mode {\n        long \"--colour\";\n        default NEVER__COLOUR_MODE;\n        NEVER__COLOUR_MODE {\n            short \"-n\";\n        }\n    }\n";
+    assert_eq!(codes(&with(scale), main), vec!["L1253"]);
+    let unnamed = "    option colour__colour_mode {\n        default NEVER__COLOUR_MODE;\n        NEVER__COLOUR_MODE {\n            value \"never\";\n        }\n    }\n";
+    assert_eq!(codes(&with(unnamed), main), vec!["L1253"]);
+    let twice = "    option colour__colour_mode {\n        long \"--colour\";\n        default NEVER__COLOUR_MODE;\n        NEVER__COLOUR_MODE {\n            value \"no\";\n        }\n        AUTO__COLOUR_MODE {\n            value \"no\";\n        }\n    }\n";
+    assert_eq!(codes(&with(twice), main), vec!["L1253"]);
+    // A text the lexer refuses in a command is reported (LN-2151).
+    let nul = "    option all__words {\n        short \"-e\";\n        adds \"a\\0b\" {\n            short \"-x\";\n        }\n    }\n";
+    assert_eq!(codes(&with(nul), main), vec!["L0103"]);
+    // `chooses` (LN-2157): a member of one choice option, not on a choice.
+    let nowhere = "    option quiet__flag {\n        short \"-q\";\n        chooses ALWAYS__COLOUR_MODE;\n    }\n";
+    assert_eq!(codes(&with(nowhere), main), vec!["L1255"]);
+    let on_choice = "    option colour__colour_mode {\n        default NEVER__COLOUR_MODE;\n        chooses AUTO__COLOUR_MODE;\n        AUTO__COLOUR_MODE {\n            short \"-a\";\n        }\n    }\n";
+    assert_eq!(codes(&with(on_choice), main), vec!["L1255"]);
+    let twice = "    option quiet__flag {\n        short \"-q\";\n        chooses ALWAYS__COLOUR_MODE;\n        chooses AUTO__COLOUR_MODE;\n    }\n    option colour__colour_mode {\n        default NEVER__COLOUR_MODE;\n        AUTO__COLOUR_MODE {\n            short \"-a\";\n        }\n    }\n";
+    assert_eq!(codes(&with(twice), main), vec!["L1255"]);
+    // `adds` (LN-2155): only on a list of words, with a word it holds.
+    let on_flag = "    option quiet__flag {\n        short \"-q\";\n        adds \"x\" {\n            short \"-x\";\n        }\n    }\n";
+    assert_eq!(codes(&with(on_flag), main), vec!["L1254"]);
+    let too_long = "    option all__words {\n        short \"-e\";\n        adds \"abcdefghijklmnopq\" {\n            short \"-x\";\n        }\n    }\n";
+    assert_eq!(codes(&with(too_long), main), vec!["L1254"]);
+    // An outcome option needs `missing`; `conflict` is only for one.
+    let outcome_types = "outcome pick {\n    ONE__PICK gives one__word,\n}\n";
+    let no_missing = format!("{outcome_types}command main_command {{\n    usage_status USAGE__MAIN_STATUS;\n    option pick__pick {{\n        ONE__PICK {{\n            short \"-o\";\n        }}\n    }}\n}}\n");
+    assert_eq!(codes(&no_missing, main), vec!["L1256"]);
+    let stray = "    option quiet__flag {\n        short \"-q\";\n        conflict \"x\";\n    }\n";
+    assert_eq!(codes(&with(stray), main), vec!["L1256"]);
+    // A command with an error of its own: the program's call of
+    // `write_usage_error` adds no second error (LN-2150).
+    let calling = "procedure main__main_status(arguments__main_command) {\n    write_usage_error(\"x\");\n    return SUCCESS__MAIN_STATUS;\n} end main__main_status;\n";
+    assert_eq!(
+        codes(
+            &with("    option quiet__flag {\n        short \"q\";\n    }\n"),
+            calling
+        ),
+        vec!["L1242"]
+    );
+    // A control character in a default or a bare value is written back as
+    // its escape (LN-2151).
+    let escaped = "    option colour__word {\n        long \"--colour\";\n        default \"\\e[1m\";\n        bare \"\\a\\r\\f\\v\\b\";\n    }\n";
+    assert_eq!(codes(&with(escaped), main), Vec::<&str>::new());
+    // The written parser's names don't clash with the program's own
+    // (LN-2149): `split` has a constant `LETTERS__TEXT`.
+    let clashing = "constant LETTERS__TEXT := \"abc\";\nconstant WORD__BYTE := to_byte(\"a\");\nconstant PROGRAM__TEXT := \"x\";\nconstant MESSAGE__TEXT := \"m\";\nconstant AT__COUNT_I := 0__count_i;\n";
+    let words = "    option quiet__flag {\n        short \"-q\";\n    }\n    option name__word_n {\n        short \"-n\";\n    }\n    positional rest__words {\n        placeholder \"FILE\";\n    }\n";
+    assert_eq!(
+        codes(&with(words), &format!("{clashing}{main}")),
+        Vec::<&str>::new()
+    );
 }
 
 /// A command's diagnostic names its recipe, and each new code has an
@@ -631,7 +1425,8 @@ fn command_diagnostics_name_the_recipe_and_are_explained() {
     let lines = TYPES.lines().count() as u32;
     assert_eq!(d.span.line, lines + 3);
     for code in [
-        "L1240", "L1241", "L1242", "L1243", "L1244", "L1245", "L1246", "L1259",
+        "L1240", "L1241", "L1242", "L1243", "L1244", "L1245", "L1246", "L1247", "L1248", "L1249",
+        "L1250", "L1252", "L1253", "L1254", "L1255", "L1256", "L1259",
     ] {
         assert!(crate::diag::explain(code).is_some(), "{code}");
     }

@@ -22,6 +22,9 @@
 pub mod check;
 mod compile;
 pub mod engine;
+pub mod library;
+#[cfg(test)]
+mod library_tests;
 mod parse;
 mod resolve;
 mod run;
@@ -74,8 +77,9 @@ pub struct PatternError {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ErrorKind {
-    /// The pattern isn't valid POSIX syntax of its flavour.
-    Syntax(String),
+    /// The pattern isn't valid POSIX syntax of its flavour: why, and the
+    /// message.
+    Syntax(Reason, String),
     /// A back-reference, which only the backtracking search matches.
     BackReference,
     /// The program would take more instructions than allowed.
@@ -83,9 +87,19 @@ pub enum ErrorKind {
 }
 
 impl PatternError {
+    /// Why, as a pattern compiled while running reports it.
+    #[cfg_attr(not(test), allow(dead_code))]
+    pub fn reason(&self) -> Reason {
+        match &self.kind {
+            ErrorKind::Syntax(r, _) => *r,
+            ErrorKind::BackReference => Reason::BackReference,
+            ErrorKind::TooLarge { .. } => Reason::TooLarge,
+        }
+    }
+
     pub fn message(&self) -> String {
         match &self.kind {
-            ErrorKind::Syntax(m) => m.clone(),
+            ErrorKind::Syntax(_, m) => m.clone(),
             ErrorKind::BackReference => {
                 "a back-reference can't be matched without backtracking".to_string()
             }
@@ -96,6 +110,101 @@ impl PatternError {
     }
 }
 
+/// Why a pattern is refused, as a pattern compiled while running reports
+/// it (LN-1836): the members of the language's `pattern_error`, in order,
+/// named after POSIX's `REG_` codes where one fits.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[cfg_attr(not(test), allow(dead_code))]
+pub enum Reason {
+    /// A repetition with nothing to repeat: first, after an anchor, or
+    /// after another repetition (`REG_BADRPT`).
+    BadRepetition,
+    /// `\` before a character it gives no meaning (`\w`).
+    BadEscape,
+    /// `\` at the end (`REG_EESCAPE`).
+    TrailingBackslash,
+    /// `\n` before group `n` is closed (`REG_ESUBREG`).
+    BadBackReference,
+    /// A `[`, `[:`, `[=` or `[.` never closed (`REG_EBRACK`).
+    UnclosedBracket,
+    /// A group never closed (`REG_EPAREN`).
+    UnclosedGroup,
+    /// A basic `\)` with no group open (`REG_ERPAREN`).
+    UnopenedGroup,
+    /// An interval never closed, or a basic `\}` alone (`REG_EBRACE`).
+    UnmatchedBrace,
+    /// An interval with no number, over 255, or backwards (`REG_BADBR`).
+    BadInterval,
+    /// A range that runs backwards, or starts or ends with a class, or a
+    /// `-` after a range (`REG_ERANGE`).
+    BadRange,
+    /// `[:name:]` that isn't a class (`REG_ECTYPE`).
+    BadClass,
+    /// `[=ab=]` or `[.ab.]`, not one character (`REG_ECOLLATE`).
+    BadCollating,
+    /// An empty alternative (`a|`), which POSIX leaves undefined.
+    EmptyAlternative,
+    /// A byte outside 7-bit ASCII.
+    NotAscii,
+    /// More than 9 groups.
+    TooManyGroups,
+    /// A back-reference, where the search never backtracks.
+    BackReference,
+    /// More instructions than allowed (`REG_ESIZE`).
+    TooLarge,
+}
+
+#[cfg_attr(not(test), allow(dead_code))]
+impl Reason {
+    /// Every reason, in the order of the language's `pattern_error`.
+    pub const ALL: [Reason; 17] = [
+        Reason::BadRepetition,
+        Reason::BadEscape,
+        Reason::TrailingBackslash,
+        Reason::BadBackReference,
+        Reason::UnclosedBracket,
+        Reason::UnclosedGroup,
+        Reason::UnopenedGroup,
+        Reason::UnmatchedBrace,
+        Reason::BadInterval,
+        Reason::BadRange,
+        Reason::BadClass,
+        Reason::BadCollating,
+        Reason::EmptyAlternative,
+        Reason::NotAscii,
+        Reason::TooManyGroups,
+        Reason::BackReference,
+        Reason::TooLarge,
+    ];
+
+    /// Its member of the language's `pattern_error`.
+    pub fn member(self) -> &'static str {
+        PATTERN_ERRORS[Reason::ALL.iter().position(|&r| r == self).unwrap_or(0)]
+    }
+}
+
+/// The members of the language's `pattern_error`, in order.
+#[cfg_attr(not(test), allow(dead_code))]
+pub const PATTERN_ERRORS: [&str; 17] = [
+    "BAD_REPETITION__PATTERN_ERROR",
+    "BAD_ESCAPE__PATTERN_ERROR",
+    "TRAILING_BACKSLASH__PATTERN_ERROR",
+    "BAD_BACK_REFERENCE__PATTERN_ERROR",
+    "UNCLOSED_BRACKET__PATTERN_ERROR",
+    "UNCLOSED_GROUP__PATTERN_ERROR",
+    "UNOPENED_GROUP__PATTERN_ERROR",
+    "UNMATCHED_BRACE__PATTERN_ERROR",
+    "BAD_INTERVAL__PATTERN_ERROR",
+    "BAD_RANGE__PATTERN_ERROR",
+    "BAD_CLASS__PATTERN_ERROR",
+    "BAD_COLLATING__PATTERN_ERROR",
+    "EMPTY_ALTERNATIVE__PATTERN_ERROR",
+    "NOT_ASCII__PATTERN_ERROR",
+    "TOO_MANY_GROUPS__PATTERN_ERROR",
+    "BACK_REFERENCE__PATTERN_ERROR",
+    "TOO_LARGE__PATTERN_ERROR",
+];
+
 /// One instruction of a compiled pattern.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Inst {
@@ -103,8 +212,10 @@ pub enum Inst {
     Char(u8),
     /// Match any character.
     Any,
-    /// Match a character in the set: bit `c` of the 128.
-    Set(u128),
+    /// Match a character in the set: bit `c` of the 128, and every byte
+    /// from 128 up if the flag is set (a negated bracket expression, as
+    /// `[^a]`, as in the C locale). Encoded with the flag as operand x.
+    Set(u128, bool),
     /// Go on at both: the first is tried first (it wins a tie).
     Split(u32, u32),
     /// Go on at this instruction.
@@ -131,7 +242,7 @@ impl Inst {
         match self {
             Inst::Char(_) => 1,
             Inst::Any => 2,
-            Inst::Set(_) => 3,
+            Inst::Set(..) => 3,
             Inst::Split(..) => 4,
             Inst::Jump(_) => 5,
             Inst::Save(_) => 6,
@@ -203,6 +314,77 @@ impl Program {
         run::search(self, text)
     }
 
+    /// Whether the pattern matches anywhere in `text`, never backtracking,
+    /// stopping at the first match found (LN-1837).
+    pub fn matches(&self, text: &[u8]) -> bool {
+        run::search_with(self, text, true).is_some()
+    }
+
+    /// The program [`Program::encode`] encoded, as a pattern compiled while
+    /// running holds it (LN-1836), checked instruction by instruction: an
+    /// operand out of its range is refused, so a search never reads past
+    /// the program or its captures.
+    pub fn decode(bytes: &[u8]) -> Result<Program, String> {
+        let word = |at: usize| -> Result<u32, String> {
+            bytes
+                .get(at..at + 4)
+                .map(|b| u32::from_le_bytes([b[0], b[1], b[2], b[3]]))
+                .ok_or_else(|| "the program is cut short".to_string())
+        };
+        let count = word(0)? as usize;
+        let groups = word(4)? as usize;
+        let loops = word(8)? as usize;
+        if count == 0 || count > INSTRUCTIONS_MAX || groups > GROUPS || loops > count {
+            return Err(format!(
+                "its header says {count} instructions, {groups} groups and {loops} loop registers"
+            ));
+        }
+        let mut insts = Vec::with_capacity(count);
+        let mut backrefs = false;
+        for k in 0..count {
+            let at = INSTRUCTION_BYTES * (k + 1);
+            let c = *bytes.get(at).ok_or("the program is cut short")?;
+            let (x, y) = (word(at + 4)?, word(at + 8)?);
+            let target = |t: u32| (t as usize) < count;
+            let inst = match c {
+                code::CHAR if x < 128 => Inst::Char(x as u8),
+                code::ANY => Inst::Any,
+                code::SET if x <= 1 => {
+                    let b = bytes
+                        .get(at + 16..at + 32)
+                        .ok_or("the program is cut short")?;
+                    let mut bits = [0u8; 16];
+                    bits.copy_from_slice(b);
+                    Inst::Set(u128::from_le_bytes(bits), x == 1)
+                }
+                code::SPLIT if target(x) && target(y) => Inst::Split(x, y),
+                code::JUMP if target(x) => Inst::Jump(x),
+                code::SAVE if (x as usize) < SLOTS => Inst::Save(x as u8),
+                code::START => Inst::Start,
+                code::END => Inst::End,
+                code::MARK if (x as usize) < loops => Inst::Mark(x),
+                code::MOVED if (x as usize) < loops => Inst::Moved(x),
+                code::BACK if (1..=GROUPS as u32).contains(&x) => {
+                    backrefs = true;
+                    Inst::Back(x as u8)
+                }
+                code::MATCH => Inst::Match,
+                _ => {
+                    return Err(format!(
+                        "instruction {k} (code {c}) has an operand out of range"
+                    ))
+                }
+            };
+            insts.push(inst);
+        }
+        Ok(Program {
+            insts,
+            groups,
+            loops,
+            backrefs,
+        })
+    }
+
     /// The leftmost-longest match in `text`, by backtracking within
     /// `budget` steps.
     pub fn search_backtracking(&self, text: &[u8], budget: u64) -> Result<Option<Captures>, Spent> {
@@ -227,11 +409,12 @@ impl Program {
                 Inst::Split(x, y) => (x, y),
                 Inst::Jump(x) | Inst::Mark(x) | Inst::Moved(x) => (x, 0),
                 Inst::Save(n) | Inst::Back(n) => (u32::from(n), 0),
+                Inst::Set(_, high) => (u32::from(high), 0),
                 _ => (0, 0),
             };
             b[4..8].copy_from_slice(&x.to_le_bytes());
             b[8..12].copy_from_slice(&y.to_le_bytes());
-            if let Inst::Set(bits) = *inst {
+            if let Inst::Set(bits, _) = *inst {
                 b[16..32].copy_from_slice(&bits.to_le_bytes());
             }
         }

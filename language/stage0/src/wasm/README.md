@@ -319,4 +319,6 @@ Each is refused with L1320:
   process built-ins), and the outcome built-ins (`read_chunk`, ...);
 - module-level nullable records, text and arrays, and arrays of
   nullable values;
-- tasks and connections.
+- tasks and connections;
+- a proven build (`--checks none`), refused with exit status 64:
+  `--checks needed` (the default) and `--checks all` build.

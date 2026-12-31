@@ -39,7 +39,13 @@ fn reads(inst: Inst, c: u8) -> bool {
     match inst {
         Inst::Char(x) => x == c,
         Inst::Any => true,
-        Inst::Set(bits) => c < 128 && (bits >> c) & 1 == 1,
+        Inst::Set(bits, high) => {
+            if c < 128 {
+                (bits >> c) & 1 == 1
+            } else {
+                high
+            }
+        }
         _ => false,
     }
 }
@@ -98,7 +104,7 @@ fn add(
             Inst::Mark(_) | Inst::Moved(_) => stack.push(Frame::Explore(pc + 1)),
             // Refused when compiling for this search.
             Inst::Back(_) => {}
-            Inst::Char(_) | Inst::Any | Inst::Set(_) | Inst::Match => {
+            Inst::Char(_) | Inst::Any | Inst::Set(..) | Inst::Match => {
                 list.pcs.push(pc);
                 list.caps.push(caps);
             }
@@ -114,6 +120,13 @@ fn add(
 /// so once a match is found no new thread starts, and the ones that
 /// started after it are dropped.
 pub(super) fn search(p: &Program, text: &[u8]) -> Option<Captures> {
+    search_with(p, text, false)
+}
+
+/// [`search`], or with `whether` only whether any match exists: the search
+/// stops at the first thread that reaches `Match` (LN-1837), with its
+/// captures, which need not be the leftmost-longest match's.
+pub(super) fn search_with(p: &Program, text: &[u8], whether: bool) -> Option<Captures> {
     let n = p.insts.len();
     let mut now = Threads::new(n);
     let mut next = Threads::new(n);
@@ -152,6 +165,9 @@ pub(super) fn search(p: &Program, text: &[u8]) -> Option<Captures> {
                 };
                 if better {
                     best = Some(caps);
+                    if whether {
+                        return best;
+                    }
                 }
             } else if pos < text.len() && reads(inst, text[pos]) {
                 add(
@@ -215,7 +231,7 @@ pub(super) fn backtrack(p: &Program, text: &[u8], budget: u64) -> Result<Option<
                 }
                 steps += 1;
                 match p.insts[pc] {
-                    i @ (Inst::Char(_) | Inst::Any | Inst::Set(_)) => {
+                    i @ (Inst::Char(_) | Inst::Any | Inst::Set(..)) => {
                         if pos < text.len() && reads(i, text[pos]) {
                             pc += 1;
                             pos += 1;

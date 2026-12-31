@@ -1155,7 +1155,7 @@ impl<'a> Vm<'a> {
                     let args: Vec<Value> = self.stack.drain(start..).collect();
                     let v = if *m == Method::ParseInteger && self.gives_wide(pc - 1) {
                         wide_parse(self.slot_ref(*slot), span)?
-                    } else if m.pattern().is_some() {
+                    } else if m.searches() {
                         let r = self.slot_ref(*slot).clone();
                         self.pattern(*m, &r, &args, span)?
                     } else {
@@ -1174,7 +1174,7 @@ impl<'a> Vm<'a> {
                     let receiver = self.pop();
                     let v = if *m == Method::ParseInteger && self.gives_wide(pc - 1) {
                         wide_parse(&receiver, span)?
-                    } else if m.pattern().is_some() {
+                    } else if m.searches() {
                         self.pattern(*m, &receiver, &args, span)?
                     } else {
                         collections::read(*m, &receiver, &args, span)?

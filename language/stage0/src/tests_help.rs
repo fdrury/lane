@@ -554,12 +554,11 @@ fn help_documents_every_flag_of_build() {
         "--main",
         "--target",
         "-o out",
-        "--keep-checks",
+        "--checks needed|all|none",
         "--debug-info",
         "--debug-info=embedded",
         "--listing <file>",
         "--listing-format",
-        "--proven",
         "--format json",
         "--ir <file.ir>",
     ] {

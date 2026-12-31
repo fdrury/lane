@@ -25,9 +25,9 @@
 //! so a bug there gives the same wrong answer everywhere (certification
 //! 4).
 
-mod gen;
-mod oracle;
-mod reduce;
+pub(crate) mod gen;
+pub(crate) mod oracle;
+pub(crate) mod reduce;
 
 use std::collections::BTreeMap;
 use std::path::PathBuf;

@@ -2918,6 +2918,7 @@ task sampler {
     every: 1__milliseconds_i,
     deadline: 1__milliseconds_i,
     budget: 10__microseconds_i,
+    above: logger,
 }
 
 task logger {
