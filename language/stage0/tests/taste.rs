@@ -270,3 +270,156 @@ procedure main(void) {
     assert!(report.contains("failed: main.lane:6:"), "{report}");
     assert!(report.contains("#####      return;"), "{report}");
 }
+
+/// `lane taste --native` (LN-2390): the native executable, measured,
+/// prints what `lane run` prints and exits the same; its `.taste` file is
+/// the VM's for the same run, byte for byte, and loads and merges with
+/// VM runs.
+#[test]
+fn native_runs_save_load_and_merge_with_vm_runs() {
+    let dir = Folder::new("native");
+    let d = dir.0.as_path();
+    std::fs::write(d.join("main.lane"), PROGRAM).unwrap();
+    for (t, out) in [("t1", "true"), ("t2", "false")] {
+        let vm_save = format!("{t}.vm.taste");
+        let native_save = format!("{t}.native.taste");
+        let vm = lane(
+            d,
+            &[
+                "taste",
+                "main.lane",
+                "--main",
+                t,
+                "--save",
+                &vm_save,
+                "--report",
+                "none",
+            ],
+        );
+        let native = lane(
+            d,
+            &[
+                "taste",
+                "main.lane",
+                "--main",
+                t,
+                "--native",
+                "--save",
+                &native_save,
+                "--report",
+                "none",
+            ],
+        );
+        assert_eq!(vm, native, "{t}");
+        assert_eq!((native.0.trim(), native.2), (out, 0));
+        assert_eq!(
+            std::fs::read_to_string(d.join(&vm_save)).unwrap(),
+            std::fs::read_to_string(d.join(&native_save)).unwrap(),
+            "{t}"
+        );
+    }
+    // A native run added to a VM run's file, and a VM run to a native's.
+    let (stdout, report, code) = lane(
+        d,
+        &[
+            "taste",
+            "main.lane",
+            "--main",
+            "t3",
+            "--native",
+            "--load",
+            "t1.vm.taste",
+            "--load",
+            "t2.native.taste",
+            "--save",
+            "three.taste",
+        ],
+    );
+    assert_eq!((stdout.trim(), code), ("false", 0), "{report}");
+    assert!(report.contains("program main.lane, 3 runs"), "{report}");
+    assert!(report.contains("MC/DC 2 of 3"), "{report}");
+    let (_, merged, code) = lane(
+        d,
+        &[
+            "taste",
+            "merge",
+            "t1.native.taste",
+            "t2.vm.taste",
+            "three.taste",
+        ],
+    );
+    assert_eq!(code, 0, "{merged}");
+    assert!(merged.contains("program main.lane, 5 runs"), "{merged}");
+    // `--native` runs the program, so it needs `--main`.
+    let (_, err, code) = lane(
+        d,
+        &["taste", "main.lane", "--native", "--load", "t1.vm.taste"],
+    );
+    assert_eq!(code, 64, "{err}");
+    // No executable is left beside the program.
+    let left: Vec<_> = std::fs::read_dir(d)
+        .unwrap()
+        .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+        .filter(|n| n.contains(".taste-"))
+        .collect();
+    assert!(left.is_empty(), "{left:?}");
+}
+
+/// A native run a check stops: `lane run`'s output, error report and
+/// exit status, and the failed check counted as on the VM.
+#[test]
+fn a_native_run_a_check_stops_counts_the_failed_check() {
+    let dir = Folder::new("native-fail");
+    let d = dir.0.as_path();
+    std::fs::write(
+        d.join("main.lane"),
+        "constant PAST_END__COUNT_I := 2__count_i;
+
+procedure main(void) {
+    variable a__count_i[2__count_i] range 0 .. 9__count_i := { all := 0 };
+    variable k__count_i range 0 .. 9__count_i := PAST_END__COUNT_I;
+    write_output(\"{a__count_i[first + k__count_i]}\");
+    write_output(\"\\n\");
+    return;
+} end main;
+",
+    )
+    .unwrap();
+    let run = lane(d, &["run", "main.lane", "--main", "main"]);
+    let taste = lane(
+        d,
+        &[
+            "taste",
+            "main.lane",
+            "--main",
+            "main",
+            "--native",
+            "--output",
+            "n.txt",
+            "--save",
+            "n.taste",
+        ],
+    );
+    assert_eq!(run, taste);
+    assert_eq!(run.2, 70);
+    lane(
+        d,
+        &[
+            "taste",
+            "main.lane",
+            "--main",
+            "main",
+            "--output",
+            "v.txt",
+            "--save",
+            "v.taste",
+        ],
+    );
+    let report = std::fs::read_to_string(d.join("n.txt")).unwrap();
+    assert!(report.contains("failed: main.lane:6:"), "{report}");
+    assert_eq!(report, std::fs::read_to_string(d.join("v.txt")).unwrap());
+    assert_eq!(
+        std::fs::read_to_string(d.join("n.taste")).unwrap(),
+        std::fs::read_to_string(d.join("v.taste")).unwrap()
+    );
+}
