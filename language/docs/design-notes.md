@@ -1648,8 +1648,8 @@ every check, and one that fails reports its own code (LN-2201).
   stored again (not kept when `i` or `v` reads the array itself), and each
   element of `a` a problem names gets McCarthy's read-over-write rules:
   where every position equals the store's it is `v`, where one differs
-  it is the element before the store, an atom of which nothing else is
-  known (LN-861). Element stores into one array follow one another as a
+  it is the element before the store, an atom known only to be in the
+  array's declared range (LN-861). Element stores into one array follow one another as a
   chain (up to 8, a count), each read over the one before it, so after
   `a[i] := 3; a[j] := 5;` where `i != j`, `a[i]` is 3; any other store
   into the array, or into what a link's position or value reads, ends

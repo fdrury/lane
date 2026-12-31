@@ -1036,7 +1036,8 @@ impl<'a, 'p, 'g> Tr<'a, 'p, 'g> {
     /// value stored where every position is the store's, and the element
     /// before the store (a new atom) where one differs; that one, in turn,
     /// is read over the store before it in the chain (LN-2272), and the
-    /// last is an atom of which nothing else is known. Sound because each
+    /// last is an atom known only to be in the array's declared range.
+    /// Sound because each
     /// link is a store into the array with nothing stored into it between
     /// (any other store into the array ends the chain), and nothing its
     /// position or value reads stored since (the ranges end it then).
@@ -1049,6 +1050,15 @@ impl<'a, 'p, 'g> Tr<'a, 'p, 'g> {
         };
         let here = Env::default();
         let array = self.name_key(base, &here)?;
+        // An element before a store is in the array's declared range, as
+        // every element is (each store into it is checked or proved).
+        let declared = self
+            .fa
+            .var_of(base)
+            .and_then(|v| match self.fa.vars[v].kind {
+                super::VarKind::Declared(iv) => iv,
+                _ => None,
+            });
         // The chain, the last store first: each store's positions, value,
         // and why.
         let mut chain: Vec<(Vec<Lin>, Lin, String)> = Vec::new();
@@ -1100,7 +1110,7 @@ impl<'a, 'p, 'g> Tr<'a, 'p, 'g> {
                     break;
                 }
                 let old = format!("{}@before{}", self.keys[r as usize], depth + 1);
-                let Some(old) = self.keyed(old, None) else {
+                let Some(old) = self.keyed(old, declared) else {
                     break;
                 };
                 match decide::read_over_write(now, &xs, at, v, old) {

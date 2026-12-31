@@ -16208,7 +16208,7 @@ in an imported contract is matched to its function by where it is
 defined, not by name. Test: `a_callees_ensures_reaches_through_an_import`.
 
 #### LN-2272: Read-over-write keeps only the last store into an array
-- Status: fixed (0907c54): element stores into one array form a chain (up to 8), each read over the one before (notes 5.2a); the element before the first link still has no interval
+- Status: fixed (0907c54): element stores into one array form a chain (up to 8), each read over the one before (notes 5.2a), and the element before the first link has the array's declared range
 - Source: prover phase 3, part 2, 2026-12-30 (LN-861); `ranges.rs` (`store_fact`), `ranges/solve.rs`
 - Rules: R110; related LN-551, LN-861
 
