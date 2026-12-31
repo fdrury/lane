@@ -113,17 +113,17 @@ procedure main(void) {
     write_output(\"{at__count_i}\\n\");
     at__count_i := line_total__count_i(GRID__COUNT_I[row: first + TWO__COUNT_I]);
     write_output(\"row {at__count_i}\\n\");
-    at__count_i := line_total__count_i(GRID__COUNT_I[row: all][column: first + 1__count_i]);
+    at__count_i := line_total__count_i(GRID__COUNT_I[column: first + 1__count_i]);
     write_output(\"column {at__count_i}\\n\");
     at__count_i := total__count_i(GRID__COUNT_I[row: first + 1__count_i .. first + TWO__COUNT_I][column: first + 1__count_i .. first + TWO__COUNT_I]);
     write_output(\"block {at__count_i}\\n\");
     at__count_i := total__count_i(SQUARE__COUNT_I);
     write_output(\"square {at__count_i}\\n\");
-    copy__count_i[row: all][column: last] := { all := NINE__COUNT_I };
+    copy__count_i[column: last] := { all := NINE__COUNT_I };
     copy__count_i[row: first] := { all := SEVEN__COUNT_I };
     at__count_i := total__count_i(copy__count_i);
     write_output(\"copy {at__count_i}\\n\");
-    cube__count_i[layer: last][row: all][column: first + 1__count_i] := { all := NINE__COUNT_I };
+    cube__count_i[layer: last][column: first + 1__count_i] := { all := NINE__COUNT_I };
     at__count_i := total__count_i(cube__count_i[layer: last]);
     write_output(\"layer {at__count_i}\\n\");
     names__character[name: first + 1__count_i] := \"abc \";
@@ -180,28 +180,23 @@ fn errors(body: &str) -> Vec<(&'static str, String, Option<String>)> {
 const GRID: &str = "    variable grid__count_i[x: 4__count_i][y: 3__count_i] range 0 .. 9__count_i := { all := 0 };\n";
 
 #[test]
-fn every_dimension_is_named_in_declaration_order() {
+fn dimensions_are_named_in_any_order() {
     let one = |body: &str| {
         let e = errors(&format!("{GRID}{body}"));
         assert_eq!(e.len(), 1, "{body}: {e:#?}");
         e.into_iter().next().unwrap()
     };
-    // Missing before one written: the fix-it writes the missing one
-    // `all`. Those after the last one written are whole (LN-1656).
-    let (code, message, help) = one("    grid__count_i[y: first] := { all := 1__count_i };\n");
-    assert_eq!(code, "L0633");
-    assert_eq!(
-        message,
-        "`grid__count_i` has the dimensions `x` and `y`, and this doesn't name `x` (R56)"
-    );
-    assert_eq!(
-        help.unwrap(),
-        "every dimension up to the last one written is named: `grid__count_i[x: all][y: first]` (`all` is the whole dimension)"
-    );
-    assert!(errors(&format!(
-        "{GRID}    grid__count_i[x: first] := {{ all := 1__count_i }};\n"
-    ))
-    .is_empty());
+    // A dimension not named is whole, wherever it stands, and the names
+    // are written in any order (LN-2600).
+    for body in [
+        "    grid__count_i[y: first] := { all := 1__count_i };\n",
+        "    grid__count_i[x: first] := { all := 1__count_i };\n",
+        "    grid__count_i[y: first + 1__count_i][x: last] := 1__count_i;\n",
+        "    grid__count_i[y: first .. first + 1__count_i][x: last] := { all := 1__count_i };\n",
+        "    grid__count_i[y: first + 1__count_i .. last] := { all := 1__count_i };\n",
+    ] {
+        assert!(errors(&format!("{GRID}{body}")).is_empty(), "{body}");
+    }
     // Commas between the dimensions, the form before LN-1656: one
     // error, whose help writes a bracket each, and nothing else.
     let (code, message, help) = one("    grid__count_i[x: first, y: last] := 1__count_i;\n");
@@ -223,17 +218,40 @@ fn every_dimension_is_named_in_declaration_order() {
     assert!(help
         .unwrap()
         .starts_with("write `other__count_i[x: 2__count_i][y: 2__count_i]`"));
-    // A whole dimension at the end is left out: `[y: all]` says nothing.
+    // `all` is not written, at the end or before another: the help drops
+    // the bracket, and the index is read without it.
     let (code, message, help) =
         one("    grid__count_i[x: first + 1__count_i][y: all] := { all := 1__count_i };\n");
     assert_eq!(code, "L0823");
     assert_eq!(
         message,
-        "a whole dimension at the end is left out: `[y: all]` says nothing (R84)"
+        "`all` is not written in an index: `[y: all]` says nothing, since a dimension the index doesn't name is whole (R84)"
     );
-    assert!(help
-        .unwrap()
-        .starts_with("write `grid__count_i[x: first + 1__count_i]`"));
+    assert_eq!(
+        help.unwrap(),
+        "write `grid__count_i[x: first + 1__count_i]`"
+    );
+    let (code, _, help) =
+        one("    grid__count_i[x: all][y: first + 1__count_i] := { all := 1__count_i };\n");
+    assert_eq!(code, "L0823");
+    assert_eq!(
+        help.unwrap(),
+        "write `grid__count_i[y: first + 1__count_i]`"
+    );
+    // The help writes the rest in the declared order.
+    let (code, _, help) = one(
+        "    variable cube__count_i[x: 2__count_i][y: 2__count_i][z: 2__count_i] range 0 .. 9__count_i := { all := 0 };\n    cube__count_i[z: first][y: all][x: last] := 1__count_i;\n",
+    );
+    assert_eq!(code, "L0823");
+    assert_eq!(help.unwrap(), "write `cube__count_i[x: last][z: first]`");
+    // `[y: first .. last]` is the whole dimension too, said once.
+    let (code, message, _) =
+        one("    grid__count_i[y: first .. last][x: first] := { all := 1__count_i };\n");
+    assert_eq!(code, "L0823");
+    assert_eq!(
+        message,
+        "a whole dimension is left out, not written `[y: first .. last]`"
+    );
     // Unknown, with the names it has.
     let (code, message, help) = one("    grid__count_i[x: first][z: first] := 1__count_i;\n");
     assert_eq!(code, "L0634");
@@ -243,13 +261,9 @@ fn every_dimension_is_named_in_declaration_order() {
     let (code, message, _) = one("    grid__count_i[x: first][x: last] := 1__count_i;\n");
     assert_eq!(code, "L0635");
     assert_eq!(message, "the dimension `x` is named twice (R56)");
-    // Out of order: the fix-it gives the declared order.
-    let (code, _, help) = one("    grid__count_i[y: first + 1__count_i][x: last] := 1__count_i;\n");
-    assert_eq!(code, "L0636");
-    assert_eq!(
-        help.unwrap(),
-        "write `grid__count_i[x: last][y: first + 1__count_i]`: one order, so each element is written one way"
-    );
+    // Repeated in another order, and named twice with another between.
+    let (code, _, _) = one("    grid__count_i[y: first][x: first][y: last] := 1__count_i;\n");
+    assert_eq!(code, "L0635");
     // Positions in brackets of their own, and a row: as C writes them,
     // `grid[y][x]`, the last bracket runs along `x` (LN-1464).
     let (code, _, help) = one("    grid__count_i[first + 1__count_i][first] := 1__count_i;\n");
@@ -391,12 +405,13 @@ fn arguments_name_their_parameters_dimensions() {
 
 #[test]
 fn named_dimensions_have_explanations() {
-    for code in [
-        "L0633", "L0634", "L0635", "L0636", "L0637", "L0638", "L0117",
-    ] {
+    for code in ["L0633", "L0634", "L0635", "L0637", "L0638", "L0117"] {
         let text = crate::diag::explain(code).unwrap();
         assert!(text.contains("R56") || text.contains("LN-343"), "{code}");
     }
+    // The order of an index was L0636's, retired: any order is written
+    // (LN-2600).
+    assert!(crate::diag::explain("L0636").unwrap().contains("LN-2600"));
 }
 
 /// LN-343: adjacent literals are one text; holes work in every part.
@@ -473,7 +488,7 @@ function turned__count_i(grid__count_i[row:][column:] range 0 .. 9__count_i) ran
 } end turned__count_i;
 procedure main(void) {
     variable g__count_i[row: 3__count_i][column: 2__count_i] range 0 .. 9__count_i := { all := 1__count_i };
-    write_output(\"{turned__count_i(g__count_i[row: all][column: first + TWO__COUNT_I .. last])}\");
+    write_output(\"{turned__count_i(g__count_i[column: first + TWO__COUNT_I .. last])}\");
     write_output(\"\\n\");
     return;
 } end main;
@@ -521,9 +536,11 @@ fn a_mapping_maps_every_dimension_as_an_argument() {
         codes(&program("grid__count_i[x is row][y: first]")),
         vec!["L0411"]
     );
+    // A renaming view's brackets match by name in any order (LN-2600),
+    // and the view keeps the array's order, `x` then `column`.
     assert_eq!(
         codes(&program("grid__count_i[y is column][x: first .. first]")),
-        vec!["L0639"]
+        vec!["L0637"]
     );
     // The names must still be the parameter's.
     assert_eq!(
@@ -539,5 +556,10 @@ fn a_mapping_maps_every_dimension_as_an_argument() {
     let turned = main_with(&format!(
         "{GRID}    variable copy__count_i[row: 3__count_i][column: 4__count_i] range 0 .. 9__count_i := grid__count_i[y is row][x is column];\n"
     ));
-    assert_eq!(codes(&turned), vec!["L0639"]);
+    // Its brackets match by name in any order (LN-2600), and the view
+    // keeps the array's order, `column` by `row`, so storing it where
+    // `row` comes first would turn it (LN-2603).
+    let d = crate::front_end(&turned).1;
+    assert_eq!(d.iter().map(|d| d.code).collect::<Vec<_>>(), ["L0637"]);
+    assert!(d[0].help.as_deref().unwrap().contains("LN-2603"), "{d:#?}");
 }

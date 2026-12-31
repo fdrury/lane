@@ -9,15 +9,14 @@
 //!   (`line__text[80__count_i]`, `row__count_i[]`). The parser checks these forms
 //!   (L0633, L0635, L0638), and the form before LN-1656, every dimension
 //!   in one bracket with commas, is L0221.
-//! - **Indices and views** name each dimension they write, one bracket
-//!   each, in declaration order, up to the last one written; the rest are
-//!   whole: `grid__flag[x: first + 3__count_i][y: first + 5__count_i]` (an element),
-//!   `grid__flag[x: all][y: first + 2__count_i]` (a column),
-//!   `grid__flag[x: first + 2__count_i .. first + 4__count_i]` (three whole rows). Only
-//!   one order is accepted, so each element is written one way and the
-//!   brackets read as the declaration does; a different order is L0636,
-//!   whose fix-it gives the declared one, and a whole dimension written
-//!   at the end is L0823.
+//! - **Indices and views** name the dimensions they fix or narrow, one
+//!   bracket each, in any order, and every dimension they don't name is
+//!   whole (LN-2600): `grid__flag[x: first + 3__count_i][y: first + 5__count_i]`
+//!   and `grid__flag[y: first + 5__count_i][x: first + 3__count_i]` are one
+//!   element, `grid__flag[y: first + 2__count_i]` a column,
+//!   `grid__flag[x: first + 2__count_i .. first + 4__count_i]` three whole
+//!   rows. `all` is not written in an index: `[x: all]` is L0823, read as
+//!   if its bracket weren't there. Each dimension is named once (L0635).
 //! - **Lengths** name the dimension: `grid__flag.x.capacity()`. A later
 //!   dimension's length, and `last` in a later dimension, become a
 //!   `DimLength`, read from the array's sizes without indexing a row
@@ -30,11 +29,14 @@
 //!
 //! This pass runs first, before every other check: it checks the names
 //! and rewrites each named index into the positional form the rest of the
-//! compiler knows (`grid[first + 3__count_i][first + 5__count_i]`, `grid[all][first + 2__count_i]`,
+//! compiler knows, in declaration order with the whole dimensions filled
+//! in (`grid[first + 3__count_i][first + 5__count_i]`, `grid[all][first + 2__count_i]`,
 //! a row `grid[first + 2__count_i]` when the whole dimensions come last), so the
-//! checker, the engines, and native code are unchanged. Every name it
+//! checker, the engines, and native code are unchanged: the declaration's
+//! order fixes the layout, and no index depends on it. Every name it
 //! checks is written in the program; the checker's messages show the
-//! positions it rewrote with their names again (`show_named`).
+//! positions it rewrote with their names again (`show_named`), in
+//! declaration order.
 
 use std::cell::RefCell;
 use std::collections::HashMap;
@@ -126,19 +128,16 @@ pub fn names_of(first: &Expr) -> Option<Vec<String>> {
     (k == 0).then_some(all)
 }
 
-/// Parts written one bracket each (LN-1656), `[y: first + i][x: all]`
-/// from `y: first + i` and `x: all`, with the whole dimensions at the end
-/// left out, as they are when written (LN-254): `[y: first + i]`. When
-/// every part is whole, all are kept (that is L0823's own case).
+/// Parts written one bracket each (LN-1656), in the order given (the
+/// declaration's), with every whole dimension left out, as it is when
+/// written (LN-2600): `[x: first + j]` from `y: all` and `x: first + j`.
+/// When every part is whole nothing is left: the array itself.
 pub fn one_each(parts: &[String]) -> String {
-    let whole = |p: &String| p.ends_with(": all");
-    let mut keep = parts.len();
-    if !parts.iter().all(whole) {
-        while keep > 1 && whole(&parts[keep - 1]) {
-            keep -= 1;
-        }
-    }
-    parts[..keep].iter().map(|p| format!("[{p}]")).collect()
+    parts
+        .iter()
+        .filter(|p| !p.ends_with(": all"))
+        .map(|p| format!("[{p}]"))
+        .collect()
 }
 
 /// One part of a named index, as written: `x: first + 3__count_i`, `y: all`.
@@ -544,7 +543,7 @@ impl Resolver {
             }
         } else if let (Shape::Named(want), Some(Init::Expr(value))) = (&shape, &d.init) {
             let have = self.shape_of(value);
-            self.matching(want, &have, value.span, &format!("`{}`", d.name.text));
+            self.matching(want, &have, value, &format!("`{}`", d.name.text));
         }
         if module_level {
             self.globals.insert(d.name.norm.clone(), shape);
@@ -644,7 +643,7 @@ impl Resolver {
                 if let Shape::Named(want) = self.shape_of(target) {
                     let have = self.shape_of(value);
                     let place = format!("`{}`", crate::units::show(target));
-                    self.matching(&want, &have, value.span, &place);
+                    self.matching(&want, &have, value, &place);
                 }
             }
             StmtKind::AssignList { target, init } => {
@@ -660,7 +659,7 @@ impl Resolver {
                     self.expr(v);
                     if let Shape::Named(want) = self.result.clone() {
                         let have = self.shape_of(v);
-                        self.matching(&want, &have, v.span, "the function's result");
+                        self.matching(&want, &have, v, "the function's result");
                     }
                 }
             }
@@ -703,32 +702,47 @@ impl Resolver {
         }
     }
 
-    /// L0637: a whole array stored where other dimensions are named.
-    fn matching(&mut self, want: &[Name], have: &Shape, at: Span, place: &str) {
+    /// L0637: a whole array stored where other dimensions are named. The
+    /// same names in another order are refused too: an index names
+    /// dimensions in any order (LN-2600), but a whole array is laid out in
+    /// its declaration's order, so storing it in another would turn it, a
+    /// choice left to the owner (LN-2603); an argument may turn it by
+    /// mapping the names (LN-475).
+    fn matching(&mut self, want: &[Name], have: &Shape, value: &Expr, place: &str) {
         let Shape::Named(have) = have else { return };
         if same_names(want, have) {
             return;
         }
-        let msg = if have.len() == want.len()
-            && want.iter().all(|w| have.iter().any(|h| h.norm == w.norm))
-        {
-            format!(
-                "{place} names its dimensions {} in that order, and this array names them {}",
-                listed(want),
-                listed(have)
+        let reordered =
+            have.len() == want.len() && want.iter().all(|w| have.iter().any(|h| h.norm == w.norm));
+        let (msg, help) = if reordered {
+            let mapped: String = want
+                .iter()
+                .map(|w| format!("[{} is {}]", w.text, w.text))
+                .collect();
+            (
+                format!(
+                    "{place} names its dimensions {} in that order, and this array names them {}",
+                    listed(want),
+                    listed(have)
+                ),
+                format!(
+                    "an index names dimensions in any order, but a whole array keeps its declared order, so this would turn it (LN-2603): for an argument, map the names in the call, `{}{mapped}`, which passes it turned (LN-475); elsewhere, declare both in one order",
+                    crate::units::show(value)
+                ),
             )
         } else {
-            format!(
-                "{place} names its dimensions {}, and this array names its {}",
-                listed(want),
-                listed(have)
+            (
+                format!(
+                    "{place} names its dimensions {}, and this array names its {}",
+                    listed(want),
+                    listed(have)
+                ),
+                "the names say which dimension is which, so they must match: for an argument, map them in the call (`f(grid[x is row][y is column])`, LN-475), in any order, which turns the array when the order differs; elsewhere, rename the dimensions of one of them".to_string(),
             )
         };
-        self.diags.push(
-            Diagnostic::error("L0637", at, format!("{msg} (R56)")).with_help(
-                "the names say which dimension is which, so they must match: for an argument, map them in the call (`f(grid[x is row][y is column])`, LN-475), in any order, which turns the array when the order differs; elsewhere, rename the dimensions of one of them",
-            ),
-        );
+        self.diags
+            .push(Diagnostic::error("L0637", value.span, format!("{msg} (R56)")).with_help(help));
     }
 
     // ------------------------------------------------------ expressions
@@ -916,7 +930,7 @@ impl Resolver {
                         {
                             let have = self.shape_of(v);
                             let place = format!("the field `{}`", f.name.text);
-                            self.matching(want, &have, v.span, &place);
+                            self.matching(want, &have, v, &place);
                         }
                     }
                 }
@@ -944,7 +958,7 @@ impl Resolver {
                     if matches!(have, Shape::Named(_)) {
                         if let Shape::Named(want) = self.shape_of(lhs) {
                             let place = format!("the other array of `{}`", op.symbol());
-                            self.matching(&want, &have, rhs.span, &place);
+                            self.matching(&want, &have, rhs, &place);
                         }
                     }
                 }
@@ -1015,7 +1029,7 @@ impl Resolver {
             if let Shape::Named(want) = shape {
                 let have = self.shape_of(arg);
                 let place = format!("the parameter `{param}` of `{}`", callee.text);
-                self.matching(want, &have, arg.span, &place);
+                self.matching(want, &have, arg, &place);
             }
         }
     }
@@ -1066,7 +1080,7 @@ impl Resolver {
                 ),
             )
             .with_help(format!(
-                "write `{}{}`, one bracket per dimension, each named, in declaration order; `all` is a whole dimension, left out at the end",
+                "write `{}{}`, one bracket for each dimension it fixes or narrows, each named, in any order; a dimension left out is whole",
                 show(of),
                 one_each(&parts)
             )),
@@ -1110,11 +1124,11 @@ impl Resolver {
             }
         };
         // Beside a position or a range, or anywhere but an argument, a
-        // mapping renames the dimensions of a view, in their order
-        // (LN-596).
+        // mapping renames the dimensions of a view, which keeps the
+        // array's order (LN-596).
         let all_mapped = parts.iter().all(|p| matches!(p.kind, NamedKind::Rename(_)));
         if !all_mapped || !as_argument {
-            return self.renamed_view(e, base, parts, as_argument);
+            return self.renamed_view(e, base, parts);
         }
         let Shape::Named(names) = self.shape_of(&base) else {
             self.diags.push(
@@ -1193,11 +1207,12 @@ impl Resolver {
 
     /// `other__count_i[row is x][col is y]`, or `[row: first + 1 .. first + 2]
     /// [col is y]` (LN-596): a view whose kept dimensions are called by new
-    /// names, in the array's own order. Renaming moves no data: it is the
-    /// view, as a `Transposed` that keeps the order, so its shape has the
-    /// new names. Turning the array (another order) is an argument's alone
-    /// (LN-475, L0639).
-    fn renamed_view(&mut self, e: &mut Expr, base: Expr, parts: Vec<NamedPart>, as_argument: bool) {
+    /// names. The brackets match the array's dimensions by name, in any
+    /// order (LN-2600), and the view keeps the array's own order. Renaming
+    /// moves no data: it is the view, as a `Transposed` that keeps the
+    /// order, so its shape has the new names. Turning the array is an
+    /// argument's alone, with every dimension mapped (LN-475).
+    fn renamed_view(&mut self, e: &mut Expr, base: Expr, parts: Vec<NamedPart>) {
         let show = crate::units::show;
         let span = e.span;
         let Shape::Named(names) = self.shape_of(&base) else {
@@ -1217,54 +1232,10 @@ impl Resolver {
             };
             return;
         };
-        let written: Vec<usize> = parts
-            .iter()
-            .filter_map(|p| names.iter().position(|n| n.norm == p.name.norm))
-            .collect();
-        if written.windows(2).any(|w| w[0] > w[1]) && written.len() == parts.len() {
-            let what = if as_argument {
-                "beside a position or a range"
-            } else {
-                "outside an argument"
-            };
-            self.diags.push(
-                Diagnostic::error(
-                    "L0639",
-                    span,
-                    format!(
-                        "`{}{}` would turn the array, which only an argument does, with every dimension mapped; {what} a view renames its dimensions in their order (R56)",
-                        show(&base),
-                        parts.iter().map(|p| format!("[{}]", show_part(p))).collect::<String>()
-                    ),
-                )
-                .with_help(format!(
-                    "write the dimensions in the order {} declares them, {}",
-                    show(&base),
-                    listed(&names)
-                )),
-            );
-            // The array with no names known, so nothing reports them again.
-            e.kind = ExprKind::Transposed {
-                base: Box::new(base),
-                order: Vec::new(),
-                names: Vec::new(),
-                from: Vec::new(),
-            };
-            return;
-        }
+        // In any order (LN-2600); the dimensions it doesn't name are
+        // whole, and keep their names.
         let (parts, ok) = match self.order(&base, &names, parts, span) {
-            Ok((mut parts, _)) => {
-                // The dimensions after the last one written are whole,
-                // and keep their names (LN-1656).
-                for n in &names[parts.len()..] {
-                    parts.push(NamedPart {
-                        name: n.clone(),
-                        kind: NamedKind::All(span),
-                        span,
-                    });
-                }
-                (parts, true)
-            }
+            Ok((parts, _)) => (parts, true),
             Err(parts) => (parts, false),
         };
         // The kept dimensions, each by its new name or its own.
@@ -1389,13 +1360,16 @@ impl Resolver {
         *e = build(base, parts, names, e.span);
     }
 
-    /// The parts in the array's declaration order, or `Err` with them as
-    /// written after reporting what is missing, unknown, or repeated.
+    /// The parts in the array's declaration order, one for each declared
+    /// dimension, or `Err` with them as written after reporting what is
+    /// unknown or repeated.
     ///
-    /// The dimensions after the last one written are whole and left out
-    /// (LN-1656, as LN-254 left out a last `[all]`): `grid[y: first + i]`
-    /// is a row, and a whole dimension written at the end,
-    /// `grid[y: first + i][x: all]`, is L0823, read as if left out.
+    /// An index names the dimensions it fixes or narrows, in any order,
+    /// and every dimension it doesn't name is whole (LN-2600): its part is
+    /// filled in as `all`, so `grid[x: first + j]` is a column of
+    /// `grid[y: 3][x: 3]`. `all` itself is not written: `grid[y: all][x:
+    /// first + j]` is L0823, read as if the bracket weren't there, and so
+    /// is `[y: first .. last]` (which the parser reports, L0823).
     #[allow(clippy::type_complexity)]
     fn order(
         &mut self,
@@ -1405,6 +1379,11 @@ impl Resolver {
         at: Span,
     ) -> Result<(Vec<NamedPart>, Vec<Name>), Vec<NamedPart>> {
         let show = crate::units::show;
+        let (whole, parts): (Vec<NamedPart>, Vec<NamedPart>) = parts
+            .into_iter()
+            .partition(|p| matches!(p.kind, NamedKind::All(_)));
+        let parts: Vec<NamedPart> = parts.into_iter().filter(|p| !first_to_last(p)).collect();
+        let position = |p: &NamedPart| names.iter().position(|n| n.norm == p.name.norm);
         let mut ok = true;
         let mut seen: Vec<&NamedPart> = Vec::new();
         for p in &parts {
@@ -1424,67 +1403,53 @@ impl Resolver {
                 ok = false;
                 continue;
             }
-            if !names.iter().any(|n| n.norm == p.name.norm) {
+            if position(p).is_none() {
                 self.diags.push(unknown_dimension(base, &p.name, names));
                 ok = false;
             }
             seen.push(p);
         }
-        // The dimensions after the last one written, left out whole.
-        let written_up_to = names
-            .iter()
-            .rposition(|n| parts.iter().any(|p| p.name.norm == n.norm))
-            .map_or(0, |k| k + 1);
-        let missing: Vec<Name> = names
-            .iter()
-            .enumerate()
-            .filter(|(k, n)| !parts.iter().any(|p| p.name.norm == n.norm) && *k < written_up_to)
-            .map(|(_, n)| n.clone())
-            .collect();
-        // Only names missing: read as the fix-it writes it, each `all`.
-        let only_missing = ok && !missing.is_empty();
-        if !missing.is_empty() && ok {
-            let full: Vec<String> = names
+        if let Some(first) = whole.first() {
+            // `[y: all]` says nothing a left-out bracket doesn't (LN-2600).
+            let mut kept: Vec<&NamedPart> = seen.clone();
+            kept.sort_by_key(|p| position(p).unwrap_or(usize::MAX));
+            let shown: Vec<String> = kept.iter().map(|p| show_part(p)).collect();
+            let brackets: Vec<String> = whole
                 .iter()
-                .map(|n| match parts.iter().find(|p| p.name.norm == n.norm) {
-                    Some(p) => show_part(p),
-                    None => format!("{}: all", n.text),
-                })
+                .map(|p| format!("`[{}]`", show_part(p)))
                 .collect();
-            self.diags.push(
-                Diagnostic::error(
-                    "L0633",
-                    at,
-                    format!(
-                        "`{}` has the dimensions {}, and this doesn't name {} (R56)",
-                        show(base),
-                        listed(names),
-                        listed(&missing)
-                    ),
+            let message = if parts.is_empty() {
+                format!(
+                    "`all` is not written in an index, and with every dimension whole this is `{}` itself (R84)",
+                    show(base)
                 )
-                .with_help(format!(
-                    "every dimension up to the last one written is named: `{}{}` (`all` is the whole dimension)",
+            } else {
+                format!(
+                    "`all` is not written in an index: {} says nothing, since a dimension the index doesn't name is whole (R84)",
+                    brackets.join(" and ")
+                )
+            };
+            self.diags.push(
+                Diagnostic::error("L0823", first.span, message).with_help(format!(
+                    "write `{}{}`",
                     show(base),
-                    one_each(&full)
+                    one_each(&shown)
                 )),
             );
-            ok = false;
         }
         if !ok {
-            // Read as one position per declared dimension, so nothing
-            // cascades: the parts it names (the first of each), and for
-            // each it doesn't, `all` when names are only missing (as the
-            // fix-it writes them) or else `first`.
+            // Read as one position per declared dimension up to the last
+            // one written, so nothing cascades: the parts it names (the
+            // first of each), and `first` for each it doesn't.
+            let written_up_to = names
+                .iter()
+                .rposition(|n| parts.iter().any(|p| p.name.norm == n.norm))
+                .map_or(0, |k| k + 1);
             let filled = names
                 .iter()
                 .take(written_up_to.max(1))
                 .map(|n| match parts.iter().find(|p| p.name.norm == n.norm) {
                     Some(p) => p.clone(),
-                    None if only_missing => NamedPart {
-                        name: n.clone(),
-                        kind: NamedKind::All(at),
-                        span: at,
-                    },
                     None => NamedPart {
                         name: n.clone(),
                         kind: NamedKind::Index(Expr {
@@ -1498,74 +1463,31 @@ impl Resolver {
                 .collect();
             return Err(filled);
         }
-        let in_order = parts.iter().zip(names).all(|(p, n)| p.name.norm == n.norm);
-        let mut parts = parts;
-        if !in_order {
-            parts.sort_by_key(|p| names.iter().position(|n| n.norm == p.name.norm));
-            let written: Vec<String> = parts.iter().map(show_part).collect();
-            self.diags.push(
-                Diagnostic::error(
-                    "L0636",
-                    at,
-                    format!(
-                        "`{}`'s dimensions are written in the order they are declared, {} (R56)",
-                        show(base),
-                        listed(names)
-                    ),
-                )
-                .with_help(format!(
-                    "write `{}{}`: one order, so each element is written one way",
-                    show(base),
-                    one_each(&written)
-                )),
-            );
-        }
-        if parts.iter().all(|p| matches!(p.kind, NamedKind::All(_))) {
-            self.diags.push(
-                Diagnostic::error(
-                    "L0823",
-                    at,
-                    "every dimension is whole: this is the array itself",
-                )
-                .with_help(format!("write `{}`", show(base))),
-            );
+        if parts.is_empty() {
             // Read as the array itself.
             return Err(Vec::new());
         }
-        let mut parts = parts;
-        if matches!(parts.last().map(|p| &p.kind), Some(NamedKind::All(_))) {
-            // One way to write each view: a whole dimension at the end is
-            // left out (LN-254, LN-1656).
-            let mut kept = parts.clone();
-            while matches!(kept.last().map(|p| &p.kind), Some(NamedKind::All(_))) {
-                kept.pop();
-            }
-            let shown: Vec<String> = kept.iter().map(show_part).collect();
-            let whole: Vec<String> = parts[kept.len()..]
-                .iter()
-                .map(|p| format!("`[{}]`", show_part(p)))
-                .collect();
-            self.diags.push(
-                Diagnostic::error(
-                    "L0823",
-                    parts[kept.len()].span,
-                    format!(
-                        "a whole dimension at the end is left out: {} says nothing (R84)",
-                        whole.join(" and ")
-                    ),
-                )
-                .with_help(format!(
-                    "write `{}{}`: the dimensions after the last one written are whole",
-                    show(base),
-                    one_each(&shown)
-                )),
-            );
-            parts = kept;
-        }
-        Ok((parts, names.to_vec()))
+        // In declaration order, each dimension not named whole.
+        let filled = names
+            .iter()
+            .map(|n| match parts.iter().find(|p| p.name.norm == n.norm) {
+                Some(p) => p.clone(),
+                None => NamedPart {
+                    name: n.clone(),
+                    kind: NamedKind::All(at),
+                    span: at,
+                },
+            })
+            .collect();
+        Ok((filled, names.to_vec()))
     }
 }
 
+/// `[y: first .. last]`: the whole dimension, which the parser reports
+/// (L0823) and which is read as if the bracket weren't there.
+fn first_to_last(p: &NamedPart) -> bool {
+    matches!(&p.kind, NamedKind::Range(s, None) if matches!(s.kind, ExprKind::First))
+}
 /// L0634: a dimension the array doesn't have.
 fn unknown_dimension(array: &Expr, dim: &Name, names: &[Name]) -> Diagnostic {
     Diagnostic::error(
@@ -1663,9 +1585,15 @@ fn build(base: Expr, parts: Vec<NamedPart>, names: Option<Vec<Name>>, span: Span
         parts.pop();
     }
     let name_of = |k: usize| all_names.get(k).cloned().unwrap_or_default();
+    // The first dimension a span belongs to is kept: the whole
+    // dimensions filled in share the index's span (LN-2600).
     let label = |k: usize, e: &Expr| {
         if !all_names.is_empty() {
-            LABELS.with(|l| l.borrow_mut().insert(e.span, (k, all_names.clone())));
+            LABELS.with(|l| {
+                l.borrow_mut()
+                    .entry(e.span)
+                    .or_insert_with(|| (k, all_names.clone()));
+            });
         }
     };
     // The positions before the first range.

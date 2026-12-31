@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Migrate Lane source to a new surface syntax, by script.
 
-Two migrations, each named on the command line:
+Three migrations, each named on the command line:
 
   routine-ends        every function and procedure ends `} end name;`, as a
                       context ends `} end context_x;` (LN-1653, R39).
@@ -15,6 +15,15 @@ Two migrations, each named on the command line:
                       the end of an index or view is left out:
                       `grid[y: first + i, x: all]` becomes
                       `grid[y: first + i]` (LN-1656, R56, R84).
+  whole-dimensions    `all` is no longer written in a named index: every
+                      `[name: all]` bracket is left out, wherever it
+                      stands, since a dimension an index doesn't name is
+                      whole: `grid[y: all][x: first + j]` becomes
+                      `grid[x: first + j]` (LN-2600, R84). Brackets that
+                      are all `all` (the array itself, an error) are left
+                      as written, and so is a bracket on a line that names
+                      L0823, or with L0823 in the next three lines: those
+                      are the examples of the error itself.
 
 It reads Lane files (`.lane`, `.liner`, `.recipe`, `.bakery`), Markdown
 (`.md`), JavaScript (`.js`, the editors' tests; dimension brackets only,
@@ -32,6 +41,7 @@ rewritten by a second run over it; run it on your own files.)
 Usage, from anywhere:
   python3 language/stage0/tools/migrate_syntax.py routine-ends [--check] FILE...
   python3 language/stage0/tools/migrate_syntax.py dimension-brackets [--check] FILE...
+  python3 language/stage0/tools/migrate_syntax.py whole-dimensions [--check] FILE...
 With no files it migrates every tracked file of those kinds in the
 repository (`git ls-files`) but the dated records (the findings register,
 the decision sheet, the reviews and the proposals), which keep the code
@@ -481,6 +491,91 @@ def dimension_brackets(t):
     return "".join(out)
 
 
+WHOLE = re.compile(r"^\s*[A-Za-z][A-Za-z0-9]*(?:_[A-Za-z0-9]+)*\s*:\s*all\s*$")
+NAMES_L0823 = re.compile(r"L0823")
+
+
+def shows_the_error(src, at):
+    """Whether the bracket at `src[at]` is an example of L0823 itself: its
+    line, or one of the three after it, names the code."""
+    start = src.rfind("\n", 0, at) + 1
+    end = start
+    for _ in range(4):
+        nl = src.find("\n", end)
+        if nl < 0:
+            end = len(src)
+            break
+        end = nl + 1
+    return bool(NAMES_L0823.search(src[start:end]))
+
+
+def whole_dimensions(t, base, src):
+    """`t` (at `base` in `src`) with every `[name: all]` bracket of a named
+    index left out, unless every bracket of the index is one, or it shows
+    the error (`shows_the_error`)."""
+    out = []
+    i = 0
+    n = len(t)
+    while i < n:
+        attached = i > 0 and (t[i - 1].isalnum() or t[i - 1] in "_])")
+        m = DIM_START.match(t, i) if t[i] == "[" and attached else None
+        if not m:
+            out.append(t[i])
+            i += 1
+            continue
+        # The run of named brackets, with the space between them.
+        run = []  # (start, end) of each bracket, `end` past its `]`
+        j = i
+        while j < n and t[j] == "[" and DIM_START.match(t, j):
+            end = bracket_end(t, j)
+            if end < 0:
+                break
+            run.append((j, end + 1))
+            k = end + 1
+            while k < n and t[k] in " \t\r\n":
+                k += 1
+            if k < n and t[k] == "[" and DIM_START.match(t, k):
+                j = k
+            else:
+                break
+        if not run:
+            out.append(t[i])
+            i += 1
+            continue
+        whole = [bool(WHOLE.match(t[a + 1:b - 1])) for a, b in run]
+        last = run[-1][1]
+        if all(whole) or not any(whole) or shows_the_error(src, base + i):
+            out.append(t[i:last])
+            i = last
+            continue
+        kept = [k for k in range(len(run)) if not whole[k]]
+        pieces = []
+        for idx, k in enumerate(kept):
+            a, b = run[k]
+            if idx > 0:
+                # The space before this bracket, as written (a line break
+                # between brackets stays one).
+                pieces.append(t[run[k - 1][1]:a])
+            pieces.append(t[a:b])
+        out.append("".join(pieces))
+        i = last
+    return "".join(out)
+
+
+def whole_dimensions_file(path, src):
+    if not path.endswith(".rs"):
+        return whole_dimensions(src, 0, src)
+    out = []
+    last = 0
+    for piece in rust_pieces(src):
+        start, end = (piece[1], piece[2])
+        out.append(src[last:start])
+        out.append(whole_dimensions(src[start:end], start, src))
+        last = end
+    out.append(src[last:])
+    return "".join(out)
+
+
 # ------------------------------------------------------------------ files
 
 def apply_insertions(src, inserts):
@@ -542,7 +637,7 @@ def tracked_files(root):
 
 
 def main(argv):
-    if len(argv) < 2 or argv[1] not in ("routine-ends", "dimension-brackets"):
+    if len(argv) < 2 or argv[1] not in ("routine-ends", "dimension-brackets", "whole-dimensions"):
         sys.stderr.write(__doc__)
         return 2
     what = argv[1]
@@ -563,6 +658,8 @@ def main(argv):
                 # and rewritten by hand.
                 continue
             new = routine_ends_file(path, src, missing)
+        elif what == "whole-dimensions":
+            new = whole_dimensions_file(path, src)
         else:
             new = dimension_brackets_file(path, src)
         if new != src:

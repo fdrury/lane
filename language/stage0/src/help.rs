@@ -921,13 +921,15 @@ NAMED DIMENSIONS
       grid__flag[x: first + 3__count_i][y: first + 5__count_i] := true;
       grid__flag.x.capacity()                  the length of dimension x
       function lit__count_i(grid__flag[x:][y:]) range 0 .. 19_600__count_i {
-  Every index names its dimensions, in the order they are declared;
-  whole dimensions at the end are left out, so a row is
-  `grid__flag[x: first + 3__count_i]` (L0633 for a missing one before
-  one written, L0634 unknown, L0635 repeated, L0636 out of order, L0823
-  for a whole one written at the end, and L0221 for commas between
-  dimensions, the form before LN-1656); an argument names the same
-  dimensions as its parameter (L0637). A parameter is read-only; a copy to change takes its shape,
+  An index names the dimensions it fixes or narrows, in any order, and
+  every dimension it doesn't name is whole (LN-2600):
+  `grid__flag[y: first + 5__count_i][x: first + 3__count_i]` is the
+  element above, `grid__flag[x: first + 3__count_i]` a row and
+  `grid__flag[y: first + 5__count_i]` a column. `all` is not written in
+  an index (L0823); L0633 is a bracket without a name, L0634 an unknown
+  dimension, L0635 a repeated one, and L0221 commas between dimensions,
+  the form before LN-1656. An argument names the same dimensions as
+  its parameter, in its order (L0637). A parameter is read-only; a copy to change takes its shape,
   its lengths and dimensions' names (LN-058):
       variable copy__flag[same as grid__flag] := grid__flag;
   in storage of the most the routine's `-- requires` states,
@@ -949,16 +951,16 @@ NAMED DIMENSIONS
 
 VIEWS: WINDOWS INTO ARRAYS
   A view is a window into an array, read and written in place. Each
-  dimension is named: a position drops it, a range `start .. end` keeps
-  it (both ends included, `.. last` to the end), and `all` keeps it
-  whole:
+  dimension it fixes or narrows is named, in any order: a position
+  drops it, a range `start .. end` keeps it (both ends included, `..
+  last` to the end), and a dimension not named is kept whole:
       line__text[first + 6__count_i .. first + 12__count_i]   7 characters from the 7th
       grid[y: first + i]              a row
       grid[y: first + 2__count_i .. first + 4__count_i]
                                               3 whole rows
       grid[y: first + 2__count_i .. first + 4__count_i][x: first + 4__count_i .. first + 8__count_i]
                                               a block of 3 rows of 5
-      grid[y: all][x: first + j]              a column
+      grid[x: first + j]              a column
   A view of `n` from `first + i` ends at `first + i + n -
   1__count_i`; an empty view ends one before it starts.
   A view is passed to a parameter with the same dimensions (`b[y:][x:]`

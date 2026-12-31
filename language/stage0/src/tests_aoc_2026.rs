@@ -1006,7 +1006,7 @@ fn a_routine_ends_with_its_own_name() {
 /// `][`, so nothing else is reported.
 #[test]
 fn each_dimension_has_its_own_bracket() {
-    let fine = "function total__count_i(cells__count_i[row:][column:] range 0 .. 9__count_i) range 0 .. 81__count_i {\n    return cells__count_i.sum();\n} end total__count_i;\nprocedure main(void) {\n    variable grid__count_i[y: 3__count_i][x: 3__count_i] range 0 .. 9__count_i := { all := 1__count_i };\n    grid__count_i[y: first + 1__count_i][x: first + 2__count_i] := 5__count_i;\n    grid__count_i[y: last] := { all := 2__count_i };\n    write_output(\"{grid__count_i[y: first + 1__count_i].sum()} {grid__count_i[y: all][x: last].sum()} {grid__count_i[y: last][x: first .. first + 1__count_i].sum()} {total__count_i(grid__count_i[y is row][x is column])}\\n\");\n    return;\n} end main;\n";
+    let fine = "function total__count_i(cells__count_i[row:][column:] range 0 .. 9__count_i) range 0 .. 81__count_i {\n    return cells__count_i.sum();\n} end total__count_i;\nprocedure main(void) {\n    variable grid__count_i[y: 3__count_i][x: 3__count_i] range 0 .. 9__count_i := { all := 1__count_i };\n    grid__count_i[y: first + 1__count_i][x: first + 2__count_i] := 5__count_i;\n    grid__count_i[y: last] := { all := 2__count_i };\n    write_output(\"{grid__count_i[y: first + 1__count_i].sum()} {grid__count_i[x: last].sum()} {grid__count_i[y: last][x: first .. first + 1__count_i].sum()} {total__count_i(grid__count_i[y is row][x is column])}\\n\");\n    return;\n} end main;\n";
     assert_eq!(codes(fine), Vec::<&str>::new(), "{:#?}", diags(fine));
     assert_eq!(run(fine).unwrap(), "7 8 4 16\n");
 
@@ -1040,13 +1040,24 @@ fn each_dimension_has_its_own_bracket() {
         "{helps:?}"
     );
 
-    // A whole dimension at the end says nothing; one left out before a
-    // dimension written is missing.
+    // `all` is not written, at the end or before another dimension
+    // (LN-2600).
     let trailing = fine.replace(
         "grid__count_i[y: last] :=",
         "grid__count_i[y: last][x: all] :=",
     );
     assert_eq!(codes(&trailing), ["L0823"]);
-    let middle = fine.replace("grid__count_i[y: all][x: last]", "grid__count_i[x: last]");
-    assert_eq!(codes(&middle), ["L0633"]);
+    let middle = fine.replace("grid__count_i[x: last]", "grid__count_i[y: all][x: last]");
+    assert_eq!(codes(&middle), ["L0823"]);
+}
+
+/// LN-2600: an index names the dimensions it fixes or narrows in any
+/// order, and every dimension it doesn't name is whole; the declaration's
+/// order lays the array out. The same on the VM and natively.
+#[test]
+fn named_dimensions_in_any_order() {
+    let src = "function total__count_i(cells__count_i[row:][column:] range 0 .. 99__count_i) range 0 .. 9_999__count_i {\n    return cells__count_i[row: first].sum() + (10__count_i * cells__count_i[column: last].sum());\n} end total__count_i;\nprocedure main(void) {\n    variable grid__count_i[y: 3__count_i][x: 4__count_i] range 0 .. 99__count_i := { all := 0 };\n    grid__count_i[x: first + 1__count_i][y: first + 2__count_i] := 7__count_i;\n    grid__count_i[y: first + 2__count_i][x: first + 2__count_i] := 1__count_i;\n    grid__count_i[x: last] := { all := 5__count_i };\n    grid__count_i[x: first .. first + 1__count_i][y: first] := { all := 2__count_i };\n    write_output(\"{grid__count_i[y: first + 2__count_i][x: first + 1__count_i]} {grid__count_i[x: first + 1__count_i][y: first + 2__count_i]}\\n\");\n    write_output(\"{grid__count_i[x: last].sum()} {grid__count_i[y: first].sum()} {grid__count_i[y: last].sum()}\\n\");\n    write_output(\"{grid__count_i[x: first + 1__count_i .. first + 2__count_i][y: first + 1__count_i .. last].sum()} {grid__count_i[y: first + 1__count_i .. last][x: first + 1__count_i .. first + 2__count_i].sum()}\\n\");\n    write_output(\"{total__count_i(grid__count_i[x is column][y is row])} {total__count_i(grid__count_i[y is row][x is column])}\\n\");\n    return;\n} end main;\n";
+    assert_eq!(codes(src), Vec::<&str>::new(), "{:#?}", diags(src));
+    // Row y0: 2 2 0 5; row y1: 0 0 0 5; row y2: 0 7 1 5.
+    assert_eq!(run(src).unwrap(), "7 7\n15 9 13\n8 8\n159 159\n");
 }
