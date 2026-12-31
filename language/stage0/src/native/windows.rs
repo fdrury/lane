@@ -8,7 +8,7 @@
 
 use super::pe::Image;
 use super::runtime::{PATH_BUFFER, SCRATCH};
-use super::x86::{Alu, Asm, Cond, Mem, Reg, Symbol, Width};
+use super::x86::{Alu, Asm, Cond, Label, Mem, Reg, Symbol, Width};
 
 use Reg::*;
 use Width::*;
@@ -27,6 +27,10 @@ pub struct Kernel32 {
     module_name: Symbol,
     last_error: Symbol,
     exit_process: Symbol,
+    /// In a library (R54), where every exit goes instead: the stop that
+    /// returns to the C caller (`codegen/export.rs`), with the status in
+    /// rcx. A library never ends the process.
+    pub exit_hook: Option<Label>,
 }
 
 impl Kernel32 {
@@ -42,6 +46,7 @@ impl Kernel32 {
             module_name: img.import(k32, "GetModuleFileNameA"),
             last_error: img.import(k32, "GetLastError"),
             exit_process: img.import(k32, "ExitProcess"),
+            exit_hook: None,
         }
     }
 
@@ -71,6 +76,10 @@ impl Kernel32 {
 
     /// Exit with the status in rcx; never returns.
     pub fn emit_exit(&self, a: &mut Asm) {
+        if let Some(hook) = self.exit_hook {
+            a.jmp(hook);
+            return;
+        }
         a.call_mem(Mem::Symbol(self.exit_process, 0));
         a.int3();
     }
@@ -79,6 +88,11 @@ impl Kernel32 {
     /// us), then look up the console handles.
     pub fn emit_start(&self, a: &mut Asm, stdout: Symbol, stderr: Symbol) {
         a.sub_rsp_imm32(0x28);
+        self.emit_handles(a, stdout, stderr);
+    }
+
+    /// Look up the console handles (rsp aligned, with shadow space).
+    pub fn emit_handles(&self, a: &mut Asm, stdout: Symbol, stderr: Symbol) {
         a.mov_ri(W32, Rcx, STD_OUTPUT_HANDLE);
         a.call_mem(Mem::Symbol(self.get_std_handle, 0));
         a.store(W64, Mem::Symbol(stdout, 0), Rax);

@@ -2487,7 +2487,12 @@ impl Loader<'_> {
 }
 
 /// Parse a `.liner` as file number `file`.
-fn parse_spec(source: &str, file: u16, limits: &Limits, diags: &mut Vec<Diagnostic>) -> Vec<Item> {
+pub(crate) fn parse_spec(
+    source: &str,
+    file: u16,
+    limits: &Limits,
+    diags: &mut Vec<Diagnostic>,
+) -> Vec<Item> {
     // A spec declares types, so its declarations words are keywords (K11).
     let start = diags.len();
     let mut tokens = crate::lexer::lex_declarations(source, diags, &mut Vec::new());

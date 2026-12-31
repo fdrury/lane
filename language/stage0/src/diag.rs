@@ -3764,6 +3764,61 @@ pub const EXPLANATIONS: &[(&str, &str, &str)] = &[
         "A job runs inside one window of its partition (LN-2249, LN-2252); an event task's job waits for a window with room for its budget.\n      Fix: make a window of the partition at least as long as the task's budget, or shorten the budget.",
     ),
     (
+        "L1420",
+        "A library C calls is built from a package that lists routines",
+        "`lane build x.lane --library` (and `lane header x.lane`) builds a library a C program \
+      calls (R54, design notes 13.4): the routines C may call are the ones the package's \
+      `.liner` lists, so the file must be a package's body with its `.liner` beside it, and \
+      the `.liner` must list at least one function or procedure.\n\
+      Fix: write `x.liner` beside `x.lane` with the signatures C may call, as the body writes \
+      them, then build again.",
+    ),
+    (
+        "L1421",
+        "A routine whose parameters or result can't cross to C",
+        "Every value that crosses to C has a layout both sides agree on and is checked as it \
+      comes in (R54): whole numbers (`_i`, with their ranges) as `int64_t`, floats as `double` \
+      or `float`, flags as `uint8_t` (0 or 1), characters as `char` (0 to 127), bit patterns \
+      and bytes as `uint8_t` to `uint64_t`, members of a choice as `int32_t`, records of those \
+      (and of text kept in a record) as a C struct with Lane's layout, and arrays and text of \
+      scalars as a pointer and lengths, nullable values as a pointer (null for null), and \
+      array and text results as a buffer C gives (and a place for the length, when it is \
+      known only when running), and fixed-point numbers (`_q`) as `int64_t`, their steps of \
+      the delta. Collections, 128-bit numbers, arrays of records or texts, named text types \
+      (LN-2328), and fixed-point numbers whose range isn't written in numbers (LN-2327) \
+      don't cross yet. The message names the parameter or result.\n\
+      Fix: give C a routine that takes and gives values that cross, and call the rest from \
+      it; or leave the routine out of the `.liner`.",
+    ),
+    (
+        "L1422",
+        "A library C calls can't use the process built-ins",
+        "In a library the process belongs to the C program: its arguments, standard input, \
+      files and exit status (13.10), as do tasks, connections and device registers, which \
+      belong to a program with tasks. A library's routines may write to standard output and \
+      standard error, which it writes after each call.\n\
+      Fix: pass what the routine reads as parameters and give back what it finds; the C side \
+      reads the files and the arguments.",
+    ),
+    (
+        "L1423",
+        "A library C calls for a target not built yet",
+        "Libraries C calls are built for x86-64 Windows (a COFF `.obj`) and x86-64 Linux (an ELF \
+      `.o`) so far (LN-2330); the Cortex-M4 and WebAssembly back ends build programs only.\n\
+      Fix: build with `--target windows-x86-64` or `--target linux-x86-64`.",
+    ),
+    (
+        "L1424",
+        "A proven library whose entry point has a precondition",
+        "A proven build (`--checks none`, R115) lowers no check of a `requires` line: each is \
+      proved at every call instead (LN-150), and the body's other checks are left out on its \
+      strength. A call from C is proved nowhere, so in a proven library an entry point's \
+      precondition would go unchecked, and so might the checks that rely on it (LN-2337).\n\
+      Fix: build the library with `--checks needed`, which checks each precondition when C \
+      calls (a failed one is a stop, STOPPED); or give C a routine with no precondition that \
+      checks the condition itself and calls this one.",
+    ),
+    (
         "L1430",
         "A test program the Cortex-M4 kernel doesn't run yet",
         "`lane build --target cortex-m4` on a test program (LN-1265) compiles its scenario and \

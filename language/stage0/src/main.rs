@@ -4,6 +4,8 @@
 //!   lane check <file.lane>... [--format human|json] [--target <target>]
 //!   lane run <file.lane> [--main <procedure>] [--target <target>] [--checks needed|all] [-- arguments...]
 //!   lane build <file.lane> [--main <procedure>] [--target <target>] [-o out]
+//!   lane build <package.lane> --library [--target <system>] [-o <object>] [--header <file.h>]
+//!   lane header <package.lane> [--target <system>] [-o <file.h>]
 //!   lane timing <file.lane> [--target <target>] [--checks needed|all|none]
 //!   lane test [<file.lane> | <folder>]...
 //!   lane fetch [<folder>]
@@ -1600,6 +1602,7 @@ fn command() -> ExitCode {
             }
         }
         "build" => native::build_command(&args[1..]),
+        "header" => native::library::header_command(&args[1..]),
         "timing" => timing_command(&args[1..]),
         "test" => testrun::command(&args[1..]),
         "fetch" => fetch::command(&args[1..]),
@@ -3225,6 +3228,8 @@ procedure main(void) {
             include_str!("main.rs"),
             include_str!("native/codegen.rs"),
             include_str!("native/codegen/coll.rs"),
+            include_str!("native/codegen/export.rs"),
+            include_str!("native/library.rs"),
             include_str!("native/runtime.rs"),
         ];
         let mut missing = Vec::new();

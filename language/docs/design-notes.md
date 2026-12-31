@@ -156,7 +156,7 @@ a real name carries its unit (L0406).
 | R51 | Retired (LN-316): there is no `++`, `--`, `+=`, `-=`, `*=`, or `/=`. A change is an assignment, `x := x + 1__count_i;` (6.2). Each shortcut is a targeted error whose fix-it is the assignment (L0111, L0110). | Retired; the errors are implemented |
 | R52 | Lane stands alone: a self-hosted native toolchain takes priority over using existing tools as a certification shortcut. Reviewer advice is adopted only where it doesn't compromise this. | Decided |
 | R53 | **No program-wide globals.** State is passed as parameters and returned, often as records. State that persists is the state a task's step takes and returns (LN-500). Tasks and interrupts share data only through shared values and channels; there are no protected objects (LN-502). External data uses the calibration and register storage classes. | Decided; tasks, shared values, channels, and the health step built in stage 0 on the VM, a program with tasks refusing module-level variables (11.1, L0854 to L0859, L0863, L0864), with WCET and response times from `lane timing` (12.3); the kernel not yet (LN-500 to LN-512) |
-| R54 | Lane is callable from C: C-ABI exports, C headers generated from `.liner` specs, explicit boundary layouts, an initialization entry point, and validation of incoming values at the boundary. | Decided; planned (LN-023) |
+| R54 | Lane is callable from C: C-ABI exports, C headers generated from `.liner` specs, explicit boundary layouts, an initialization entry point, and validation of incoming values at the boundary. | Decided; built in stage 0 for x86-64 Windows and Linux (`lane build --library`, 13.4; LN-2320 to LN-2338); the Cortex-M4 not yet (LN-2330) |
 | R55 | `else if` arms are evaluated in order and the first true arm runs, as in C. Arms need not be exclusive, but an arm whose condition the checker proves always false where it is tested, the arms above it false, never runs, and one proved always true makes the arms below it dead: both are errors (L0728, R100, LN-1488). | Decided; implemented |
 | R56 | Multi-dimensional arrays name their dimensions, e.g. `variable grid__flag[x: 140__count_i][y: 140__count_i] := { all := false };`, indexed `grid__flag[x: first + 3__count_i][y: first + 5__count_i]`, viewed `grid__flag[x: all][y: first + 2__count_i]`, with length `grid__flag.x.capacity()`. Each dimension has its own bracket with its name (LN-1656), so a row `grid__flag[x: first + 3__count_i]` reads as the start of an element; the form before LN-1656, every dimension in one bracket with commas, is L0221. Every index and view names its dimensions in declaration order, whole dimensions at the end left out (R84); a parameter names them without sizes, `grid__flag[x:][y:]`, and an argument (or a whole array assigned or returned) names the same ones in the same order, or maps its own to them in the call, in any order, `total__count_i(grid__flag[x is row][y is column])`, which turns it when the order differs (LN-475). A one-dimensional array names none. See 10.1. A view may rename a dimension it keeps whole, `other__count_i[row is x][col is y]`, in the declared order, so arrays of other names meet in one array operation (LN-596, 10.7); the arrays of an operation name the same dimensions in the same order (L0637). | Decided (owner, 2026-11-20; mapping, 2026-11-21); implemented in stage 0, on every engine and natively (L0633-L0639), renaming in a view (LN-596) too |
 | R57 | No overloading of names or operators. | Decided |
@@ -5978,18 +5978,131 @@ use local flight::control::pid { update };
 
 ### 13.4 Interoperability with C (R35, R54)
 
-- **C calls Lane (planned):**
-  - Exported procedures use each target's C calling convention.
-  - A C header is generated from each `.liner`.
-  - Boundary types have explicit layouts.
-  - An initialization entry point sets up static data.
-  - Incoming values are validated at the boundary.
-  - Later: AUTOSAR ARXML generation.
-- **Lane calls C (deferred):** if adopted, it is opt-in per project,
-  limited to quarantined packages, declared with full Lane types and
-  contracts marked as trusted assumptions, validated at runtime on
-  return, given no pointers into Lane memory, isolated by MPU/partition
-  where possible, and reported in the build's purity statement.
+**C calls Lane (R54, LN-023; built in stage 0 for x86-64 Windows and
+Linux).** A package's `.liner` says what C may call:
+
+```
+lane build thermostat.lane --library [--target linux-x86-64] [-o thermostat.o] [--header thermostat.h] [--checks needed|all|none]
+lane header thermostat.lane [-o thermostat.h]
+```
+
+`--library` checks the package's body with its `.liner`, as `lane
+check` does, and writes a relocatable object, an ELF `.o` on Linux or a
+COFF `.obj` on Windows, beside the body, and a C header beside the
+object (`lane header` writes the header alone). The object holds the
+package, Lane's runtime, and one entry point for each routine the
+`.liner` lists, in its order; it imports nothing on Linux (system calls)
+and only `kernel32` on Windows, and its only global symbols are the
+entry points, so nothing else clashes with a name of the C program
+(`native/object.rs`, `native/library.rs`, `native/codegen/export.rs`).
+`projects/examples/c-interop` is a package, `thermostat`, and a C
+program that calls it, `main.c`. `--checks` is as for a program
+(LN-1334): `none` is a proven library, built only if every run-time
+check the entry points reach is proven (L0853 lists each one that
+isn't); the boundary's checks of what C passes stay in every build, as
+they are the checks a proof of the body relies on. A proven library
+whose entry point has a precondition is refused (L1424): a proven build
+proves each `requires` at its calls, and C's calls are proved nowhere
+(LN-2337).
+
+- **Names.** Routine `gap__tenths_celsius_i` of package `thermostat` is
+  `thermostat_gap__tenths_celsius_i` in C, its unit still in its name;
+  record `room_state` is `thermostat_room_state`, member
+  `LOW__HEATER_MODE` is `THERMOSTAT_LOW__HEATER_MODE`. The library's own
+  names put `__` after the package, `thermostat__init`,
+  `THERMOSTAT__OK`, which no Lane name can spell (a Lane name never
+  starts with `_`). The package's file name is the prefix (LN-2333);
+  `__` inside a name is legal C but reserved in C++ (LN-2326).
+- **The calling convention.** Each entry point follows the target's C
+  convention (System V on Linux, Microsoft x64 on Windows), saves every
+  register that convention says a callee keeps, returns a status
+  (`int32_t`), and gives the routine's result, if it has one, through a
+  pointer passed last (LN-2321):
+  ```c
+  thermostat__status thermostat_gap__tenths_celsius_i(const thermostat_room_state *now__room_state, int64_t *result);
+  ```
+- **Boundary types**, each with a layout both sides agree on:
+  | Lane | C |
+  |------|---|
+  | whole number (`_i`) | `int64_t`, checked against its declared range (LN-2325) |
+  | fixed-point number (`_q`) | `int64_t`, its stored whole number of steps of the delta (12.50 m at `delta 0.01` is 1250), checked against its range in steps; the header states the delta and both ranges |
+  | float, binary32 float | `double`, `float`, checked finite |
+  | flag | `uint8_t`, 0 or 1 |
+  | character | `char`, 0 to 127 |
+  | bit pattern, byte | `uint8_t` to `uint64_t` |
+  | member of a choice | `int32_t`, its position, with a `#define` per member |
+  | record | a struct with Lane's own layout (each field at its natural alignment, as C lays it out), passed by `const` pointer; text kept in a record is `struct { int64_t length; char characters[n]; }` |
+  | array or text of scalars | `const T *` and an `int64_t` length per dimension |
+  | nullable value or record | `const T *`, `NULL` for null; a nullable result is `T *result` and `uint8_t *result_present` (0 for null, with the result all zeroes) |
+  | array result of fixed lengths | `T *result`, a buffer C gives of the lengths the header's `#define`s state (`THERMOSTAT_SPREAD__COUNT_I_RESULT_LENGTH`), filled row after row |
+  | text result, or an array result whose length is known only when running | `T *result` (`char *` for text), a buffer of the capacity the header states (`..._RESULT_CAPACITY`, the longest `return`), and `int64_t *result_length`, where the length goes |
+
+  The header checks each record's size and every field's offset with
+  the C compiler (an array of size -1 if they differ), states each
+  value's range or kind in a comment, and copies each routine's Lane
+  signature, its ranges and proof lines, above its prototype.
+  Collections, 128-bit numbers, arrays of records or texts, named text
+  types (LN-2328), and fixed-point numbers whose range or delta isn't
+  written in numbers (LN-2327) don't cross yet: a routine that takes or
+  gives one is refused (L1421). Nor may a library's routines use the process
+  built-ins, whose process belongs to the C program (L1422).
+- **Initialization.** `thermostat__init()` sets up the standard handles
+  and the static data (the module-level values); every other entry point
+  returns `THERMOSTAT__NOT_INITIALISED` until it has run, without running
+  anything: calling before initialization is a defined status, never
+  undefined behaviour.
+- **Incoming values are checked** before any Lane code runs: each
+  argument against its type and range, each element of an array and each
+  field of a record too, each pointer not null (an array's only if its
+  length isn't 0), each length not negative. The first that fails returns
+  `THERMOSTAT__BAD_ARGUMENT`, with the C argument's position (1 for the
+  first; an array's pointer for the array) in `thermostat__detail()`, and
+  the library stays ready (LN-2323). A record (or a nullable value) is
+  copied onto Lane's stack field by field over zeroes before it is
+  checked, and checked there, so what is checked is what Lane reads, and
+  C's padding never reaches Lane, which compares records by their bytes;
+  an array is read in place for the call only (LN-2324).
+  Lane keeps no pointer into C memory: it has no pointers.
+- **A run-time stop** inside a call (a failed check, L10xx) writes its
+  message to standard error, as a program's does, and the call returns
+  `THERMOSTAT__STOPPED` with the stop's code (1040 for L1040) in
+  `thermostat__detail()`. The library is then halted: every call returns
+  `THERMOSTAT__HALTED` without running until `thermostat__init()` sets the
+  static data up again, since the stop may have left them half changed
+  (LN-2322). A failed write to standard output returns
+  `THERMOSTAT__OUTPUT_FAILED` the same way. A library never ends the
+  process.
+- **One call at a time, on Lane's own stack.** An entry point moves the
+  library from ready to busy in one atomic compare-and-exchange; a call
+  made while another runs (a signal handler, a second thread) returns
+  `THERMOSTAT__BUSY` and runs nothing (LN-2332). The call runs on a
+  static stack sized from the call graph, as an executable's is (the
+  header states its size), so it never depends on the C caller's stack;
+  on Windows the thread's stack bounds in its TEB move with it, as a
+  fibre library does (LN-2329). What Lane writes to standard output is
+  written before the call returns, so its lines and C's keep their order
+  when C's are unbuffered.
+- **Compared.** Ada exports with `pragma Export (C, ...)` or `with Export,
+  Convention => C`, builds a library from a GNAT library project, and
+  makes its user call `adainit` (elaboration) first; a call before it
+  may find its data not set up. Rust marks each function `#[no_mangle] extern
+  "C"`, builds a `staticlib` or `cdylib`, leaves the header to cbindgen,
+  and aborts the process when a panic reaches an `extern "C"` function
+  (since Rust 1.81; before, undefined behaviour). Zig's `export fn`
+  and `zig build-lib` emit a header too. Lane exports what the `.liner` already lists, so the spec
+  is the one list of the public interface; it writes the header itself;
+  every entry point checks its arguments, its state, and its own
+  re-entry; and a stop is a status, never an abort or undefined
+  behaviour. It builds an object rather than an archive or a shared
+  library (LN-2331), and the Cortex-M4's AAPCS entry points are not built
+  yet (LN-2330).
+- **Later:** AUTOSAR ARXML generation.
+
+**Lane calls C (deferred):** if adopted, it is opt-in per project,
+limited to quarantined packages, declared with full Lane types and
+contracts marked as trusted assumptions, validated at runtime on
+return, given no pointers into Lane memory, isolated by MPU/partition
+where possible, and reported in the build's purity statement.
 
 ### 13.5 Diagnostics and AI integration
 
@@ -6112,6 +6225,15 @@ interpolation, lookup tables; unit- and frame-aware) and `plotting`
   than the VM (1.5 µs per hash); day 9 (records) about 25x. Design and
   differences:
   `language/stage0/src/native/README.md`.
+- **Libraries C calls** (`lane build package.lane --library`, R54,
+  LN-023; 13.4): a package's `.liner` routines as entry points with the
+  C calling convention of x86-64 Linux (an ELF `.o`) or Windows (a COFF
+  `.obj`), a C header with Lane's layouts, ranges and contracts
+  (`lane header`), an initialization entry point, every argument
+  checked before anything runs, and a stop returned to C as a status.
+  Tested by compiling a C program against it with gcc (WSL) and the
+  Microsoft C compiler. Not yet: the Cortex-M4 (LN-2330), fixed-point
+  arrays of records and named text types (LN-2328).
 - **Cortex-M4 target** (`lane build file.lane --main <procedure>
   --target cortex-m4`, or a bakery target whose chip's core is one;
   LN-1879): an ELF32 image for bare metal, from the same IR, with no

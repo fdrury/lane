@@ -74,7 +74,7 @@ sits in the section where it was registered, whatever its ID):
 | Fixed point | 920-1346 | 9 | 0 | 0 | 5 | 0 | 0 | 0 | 14 |
 | Advent of Code starter kit | 1100-1415 | 3 | 5 | 0 | 7 | 0 | 0 | 0 | 15 |
 | Stage 1 | 1120-1417 | 14 | 1 | 1 | 9 | 0 | 0 | 0 | 25 |
-| Concurrency build | 1260-2172 | 15 | 18 | 7 | 9 | 0 | 0 | 0 | 49 |
+| Concurrency build | 1260-2172 | 14 | 18 | 7 | 10 | 0 | 0 | 0 | 49 |
 | Text type build | 1200-1210 | 6 | 0 | 2 | 3 | 0 | 0 | 0 | 11 |
 | Help audit, 2026-11-30 | 1450-1538 | 6 | 5 | 1 | 51 | 0 | 0 | 0 | 63 |
 | Advent of Code 2026 feedback | 1514-1951 | 15 | 9 | 9 | 53 | 1 | 0 | 1 | 88 |
@@ -88,16 +88,17 @@ sits in the section where it was registered, whatever its ID):
 | FPGA phase 2 build | 2050-2063 | 2 | 9 | 0 | 2 | 0 | 0 | 1 | 14 |
 | Declared commands, part 2 | 2140-2159 | 6 | 8 | 0 | 6 | 0 | 0 | 0 | 20 |
 | Decided features build, 2026-12-30 | 2200-2211 | 2 | 9 | 0 | 1 | 0 | 0 | 0 | 12 |
-| Thumb-2 target build | 2000-2009 | 5 | 5 | 0 | 0 | 0 | 0 | 0 | 10 |
-| WebAssembly target build | 2030-2310 | 4 | 8 | 0 | 2 | 0 | 0 | 0 | 14 |
+| Thumb-2 target build | 2000-2009 | 3 | 5 | 0 | 2 | 0 | 0 | 0 | 10 |
+| WebAssembly target build | 2030-2310 | 3 | 8 | 0 | 3 | 0 | 0 | 0 | 14 |
 | Stage 1 parser build | 2090-2102 | 9 | 1 | 0 | 3 | 0 | 0 | 0 | 13 |
 | Prover phase 3, part 2 | 2270-2274 | 2 | 0 | 0 | 2 | 0 | 0 | 1 | 5 |
 | Native kernel build | 2240-2253 | 0 | 11 | 0 | 3 | 0 | 0 | 0 | 14 |
 | Test and fuzz hygiene build, 2026-12-30 | 2300-2308 | 1 | 0 | 0 | 7 | 1 | 0 | 0 | 9 |
-| Kernel round 3 build, 2026-12-31 | 2340-2359 | 1 | 8 | 0 | 3 | 0 | 0 | 1 | 13 |
-| **Total** | | **384** | **166** | **107** | **576** | **10** | **1** | **8** | **1252** |
+| Kernel round 3 build, 2026-12-31 | 2340-2355 | 1 | 8 | 0 | 3 | 0 | 0 | 1 | 13 |
+| C interoperability build, 2026-12-31 | 2320-2339 | 8 | 11 | 0 | 0 | 0 | 0 | 1 | 20 |
+| **Total** | | **388** | **185** | **107** | **584** | **10** | **1** | **10** | **1285** |
 
-Duplicates: LN-626 is a duplicate of LN-960, LN-1319 of LN-470, LN-1581, LN-1839 and LN-1888 of LN-1693, LN-1951 of LN-1944, LN-2063 of LN-2171, LN-2274 of LN-1580, and LN-2347 of LN-2310. The register's counts are
+Duplicates: LN-626 is a duplicate of LN-960, LN-1319 of LN-470, LN-1581, LN-1839 and LN-1888 of LN-1693, LN-1951 of LN-1944, LN-2063 of LN-2171, LN-2274 of LN-1580, and LN-2339 and LN-2347 of LN-2310. The register's counts are
 re-run whenever entries change status in bulk; if the table and the entries
 disagree, the entries are right.
 
@@ -344,13 +345,16 @@ exists; 2015 day 5 went from 141 to 108 lines. L0210 (a comment on an
 `else` that only exits) is still an error, not a lint.
 
 #### LN-023: C interoperability
-- Status: decided (R54; R35 deferred)
+- Status: decided (R54; R35 deferred); C calls Lane built in stage 0 for x86-64 Windows and Linux (`lane build --library`, design notes 13.4); its open choices are LN-2320 to LN-2338
 - Source: review 11-18 #8; safety scorecard 8; notes OQ 24
 - Rules: R35, R54
 
 AUTOSAR calls the application from C, and test harnesses need C. C
-calling Lane is decided (R54) and planned; its details (OQ 24) and the
-build are still to come. Lane calling C is deferred.
+calling Lane is decided (R54) and built: a package's `.liner` routines
+become C entry points in an object file with a generated header,
+checked at the boundary, with an initialization entry point and stops
+returned as statuses (13.4). The Cortex-M4 (LN-2330) and AUTOSAR ARXML
+are still to come. Lane calling C is deferred.
 
 #### LN-024: Calibration parameters
 - Status: decided (owner, 2026-11-26): one hardware and calibration proposal (with LN-026 and LN-071); the proposal is written; its decisions are LN-560 to LN-573
@@ -18026,3 +18030,343 @@ raises an error in a partition's error handler to the partition level
 again. Built: (b), on the VM and in Oven alike
 (`the_health_step_is_not_told_of_its_own_overrun`); (c) once a safe
 state exists. A target's kernel is to give the same response.
+
+## C interoperability build, 2026-12-31
+
+#### LN-2320: A project asks for a library with `lane build <package.lane> --library`
+- Status: decision needed (built as (a))
+- Source: C interoperability build, 2026-12-31 (R54, LN-023)
+- Rules: R54, R34, R43
+
+C calls Lane (R54) is built for x86-64 Windows and Linux (design notes
+13.4). A library is asked for on the command line: `lane build
+thermostat.lane --library` checks the package's body with its `.liner`
+and writes `thermostat.o` (Linux) or `thermostat.obj` (Windows) and
+`thermostat.h`; `lane header thermostat.lane` writes the header alone.
+The routines C may call are exactly the ones the `.liner` lists, in
+its order. Options: (a) as built, a flag on a package's body, with the
+`.liner` as the one list of what is public; (b) a bakery block,
+`library thermostat { package: thermostat, target: ..., }`, so `lane
+build` with no file builds it, as a `program` block builds a program;
+(c) both. For example, with (a) a Makefile runs `lane build
+thermostat.lane --library --target linux-x86-64`; with (b) it runs
+`lane build thermostat`. Compared: GNAT builds a library from a library
+project file, Rust from `crate-type = ["staticlib"]` in `Cargo.toml`,
+Zig from `zig build-lib` or a `build.zig` step. Recommended: (a) now,
+(b) when the bakery's `program` blocks gain targets for libraries.
+
+#### LN-2321: Every entry point returns a status and gives its result through a pointer
+- Status: decision needed (built as (a))
+- Source: C interoperability build, 2026-12-31
+- Rules: R54, R38
+
+`thermostat_gap__tenths_celsius_i(const thermostat_room_state *now,
+int64_t *result)` returns `thermostat__status` (`int32_t`: OK,
+NOT_INITIALISED, BAD_ARGUMENT, STOPPED, BUSY, HALTED, OUTPUT_FAILED) and
+writes the routine's result through the pointer it takes last, only
+when the status is OK; `thermostat__detail()` says more (an argument's
+position, a stop's code). Options: (a) as built, a status always, so a
+C caller can't use a result that wasn't given; (b) return the result
+itself, as the Lane routine does, and leave the status to a second call
+(`thermostat__status_of_last_call()`), as `errno` is; (c) (a) for
+routines that can fail and (b) for those the compiler proves can't
+(no argument to check, no run-time check left). For example, with (b)
+`int64_t gap = thermostat_gap__tenths_celsius_i(&room);` reads well but
+gives 0 when the call was refused, and nothing makes the caller look.
+Recommended: (a).
+
+#### LN-2322: A run-time stop inside a library returns STOPPED and halts the library until it is set up again
+- Status: decision needed (built as (a))
+- Source: C interoperability build, 2026-12-31
+- Rules: R54, R37
+
+A failed run-time check (L10xx) in a call writes its message to
+standard error, as a program's does, and the call returns
+`THERMOSTAT__STOPPED`, the stop's code in `thermostat__detail()` (1001
+for L1001). The library is then halted: every call returns
+`THERMOSTAT__HALTED` without running until `thermostat__init()` sets its
+static data up again, since the stop may have left them half changed.
+The stop returns to the entry point by restoring its stack pointer (as
+`longjmp` does), so nothing of the stopped call runs after it. Options:
+(a) as built; (b) a handler the C side may supply (a weak symbol,
+`void thermostat__on_stop(int64_t code)`), called before the status is
+returned, for a system that must log or go to a safe state at once;
+(c) end the process, as a Lane program does (exit status 70). For
+example, with (b) an engine controller's handler commands limp-home
+mode before the call even returns. Recommended: (a), with (b) added
+when a project needs it; the message on standard error could become
+optional with it.
+
+#### LN-2323: An argument outside its type or range is refused with BAD_ARGUMENT, not stopped
+- Status: decision needed (built as (a))
+- Source: C interoperability build, 2026-12-31
+- Rules: R54, R22
+
+Every argument is checked before any Lane code runs: its type (a flag
+0 or 1, a character 0 to 127, a member's position, a finite float), its
+declared range, each element of an array and field of a record, each
+pointer not null, each length not negative. The first that fails returns
+`THERMOSTAT__BAD_ARGUMENT` with the C argument's position (1 for the first), nothing
+runs, nothing is written to standard error, and the library stays
+ready. Options: (a) as built, an outcome the caller handles; (b) a
+coded run-time stop, as a failed range check inside Lane is (a message,
+STOPPED, the library halted). For example, `thermostat_warmer(205, 101,
+&warmer)` (the step's range is 0 to 100) returns BAD_ARGUMENT with detail
+2 under (a), and halts the library under (b). (a) is safe because nothing
+has changed; (b) treats a caller's bug as seriously as Lane's own.
+Recommended: (a).
+
+#### LN-2324: An array argument is read in place for the call, not copied
+- Status: decision needed (built as (a))
+- Source: C interoperability build, 2026-12-31
+- Rules: R54
+
+A record argument is copied onto Lane's stack (field by field over
+zeroes, so C's padding never reaches Lane, which compares records by
+their bytes) and checked there, so what is checked is what Lane reads.
+An array or text argument is checked element by element,
+then read where C keeps it, for the call only: Lane has no pointers, so
+it can't keep one after the call. If another thread of the C program
+changes the array during the call, Lane may read a value that was never
+checked. Options: (a) as built, no copy, and the header says "read in
+place for the call only"; (b) copy every array into Lane's stack, which
+needs a declared largest length (`samples__tenths_celsius_i[] capacity
+1_000`); (c) (a), and the header asks the caller not to change it during
+the call. Recommended: (a) with (c)'s sentence, since the library also
+refuses a second call while one runs (LN-2332).
+
+#### LN-2325: Whole numbers cross as `int64_t` whatever their range
+- Status: decision needed (built as (a))
+- Source: C interoperability build, 2026-12-31
+- Rules: R54, R86
+
+A whole number is 64 bits in Lane (LN-350), and crosses as `int64_t`,
+its declared range in a comment and checked on the way in. Options: (a)
+as built; (b) the smallest C type that holds the range, `int16_t` for
+`range -400 .. 600`. For example, under (b) a C caller passing a `long`
+of 70_000 to an `int16_t` parameter has it cut to 4_464 by C before the
+boundary sees it, a value in range; under (a) the boundary sees 70_000
+and refuses it. Records keep Lane's layout either way. Recommended: (a).
+
+#### LN-2326: C names keep Lane's `__`, which C++ reserves
+- Status: decision needed (built as (a))
+- Source: C interoperability build, 2026-12-31
+- Rules: R54, R1
+
+An entry point is `thermostat_gap__tenths_celsius_i`: the package, `_`,
+and the routine's Lane name, unit included; the library's own names put
+`__` after the package (`thermostat__init`, `THERMOSTAT__OK`), which no
+Lane name can spell. A `__` inside a name is legal C (C reserves names
+that start with `__` or `_` and a capital), but C++ reserves every name
+holding `__`, so a C++ caller using the header (it has `extern "C"`) is
+formally outside the standard, though every compiler accepts it.
+Options: (a) as built; (b) `__` written `_u_` in C (`thermostat_gap_u_tenths_celsius_i`),
+so the header is strict C++ too, at the cost of the unit standing out
+less. Recommended: (a) while callers are C.
+
+#### LN-2327: A fixed-point number whose range names a constant doesn't cross
+- Status: open
+- Source: C interoperability build, 2026-12-31
+- Rules: R54, LN-108
+
+A fixed-point number (`_q`), as a parameter, a result or a record field,
+crosses as its stored whole number of steps of its delta, an `int64_t`:
+`length__metres_q range -10.0__metres_q .. 10.0__metres_q delta 0.01` is
+-1000 to 1000 in C, checked there, and the header says "steps of 0.01
+(-1_000 .. 1_000 steps: -10.00 .. 10.00)". The IR keeps neither a
+fixed-point value's delta nor its range in steps, so the library command
+reads them from the declarations, and only when written in numbers: a
+range that names a constant (`range 0.0 .. LIMIT__METRES_Q delta 0.5`)
+is refused (L1421). To build: keep each fixed-point slot's delta and
+range in steps in the IR where it is lowered (constants folded), which
+`--ir` builds need too.
+
+#### LN-2328: Arrays of records and named text types don't cross yet
+- Status: open
+- Source: C interoperability build, 2026-12-31
+- Rules: R54
+
+The boundary takes whole numbers, floats, flags, characters, bit
+patterns, bytes, members of a choice, records of those (with text kept
+in a record), arrays and text of scalars, nullable values and records (a
+pointer, null for null; a nullable result is the value and a presence
+flag), and array and text results: C gives a buffer of the lengths the
+header's `#define`s state (`P_SPREAD__COUNT_I_RESULT_LENGTH_1`), or, for
+text and an array whose `return`s differ in length (LN-452), of its
+capacity (`P_LABEL__TEXT_RESULT_CAPACITY`) and a place for the length.
+A routine which takes or gives a collection, a 128-bit number, an array
+of records or texts, or a named text type is refused (L1421). An array
+of records needs a copy on Lane's stack whose size is known only when
+running (the records' padding must be zero for Lane's comparisons); a
+named text type would cross as the text struct records already use.
+
+#### LN-2329: The library runs on its own stack; a stop's return conflicts with hardware shadow stacks
+- Status: open
+- Source: C interoperability build, 2026-12-31
+- Rules: R54, R5
+
+Each call moves to a static stack sized from the call graph, as an
+executable's (the header states its size), so it never depends on the
+caller's; on Windows the thread's stack base and limit in its TEB
+(`gs:[8]`, `gs:[0x10]`) move with it and back, as fibre libraries do. A
+stop returns to the entry point by restoring the stack pointer, skipping
+the returns of the frames between, as `longjmp` does. A process with
+hardware shadow stacks (Intel CET) checks every return against its
+shadow copy: on Windows when the C program is linked `/CETCOMPAT`, on
+Linux only when every object is marked for it (Lane's object isn't, so
+the program runs without them). There a stop would fault. To build: pop
+the shadow stack to the entry point's frame (`rdsspq`, `incsspq`) before
+returning, and mark the ELF object for shadow stacks, or document that a
+C program linking Lane opts out. The example linked `/CETCOMPAT` passes
+on this build's machine, whose processor has no shadow stacks, so the
+fault is unverified here: the fix needs a processor that has them to
+test on.
+
+#### LN-2330: The Cortex-M4 builds no library yet
+- Status: open
+- Source: C interoperability build, 2026-12-31
+- Rules: R54, LN-1879, LN-2007
+
+`lane build x.lane --library --target cortex-m4` is refused (L1423). The
+Thumb-2 back end passes every whole number as a 64-bit register pair and
+records by address (LN-2007, LN-2008), so its entry points need wrappers
+of their own: AAPCS arguments in r0 to r3 and the stack, an ELF32
+relocatable object (its `.o` writer is not written), and a stop that
+returns to the entry point. A C program for a board is where this
+matters most; it is the next target to build.
+
+#### LN-2331: A library is a relocatable object, not an archive or a shared library
+- Status: decision needed (built as (a))
+- Source: C interoperability build, 2026-12-31
+- Rules: R54, R15
+
+The build writes one object (`.o`, `.obj`), which the C program's linker
+joins (`gcc main.c thermostat.o`, `cl main.c thermostat.obj`). Options:
+(a) as built; (b) also an archive (`libthermostat.a`, `thermostat.lib`),
+which build systems expect of a library, written by Lane itself (an
+`ar` archive is a few headers); (c) also a shared library (`.so`,
+`.dll`), which needs position-independent code (Lane's already is) and
+an export table. For safety-critical systems static linking is the
+norm. Recommended: (a), with (b) when a project's build asks for it.
+
+#### LN-2332: A library runs one call at a time, and refuses a second with BUSY
+- Status: decision needed (built as (a))
+- Source: C interoperability build, 2026-12-31
+- Rules: R54, R53
+
+Each entry point moves the library from ready to busy with one atomic
+compare-and-exchange (`lock cmpxchg`), and back when it returns. A call
+made while another runs, from a signal handler or a second thread,
+returns `THERMOSTAT__BUSY` and runs nothing. Options: (a) as built, refuse;
+(b) wait for the running call to end (a lock), which can't work from a
+signal handler and can deadlock; (c) one library state per thread,
+which Lane's static data (one stack, one output buffer) doesn't allow.
+Recommended: (a).
+
+#### LN-2333: The library's prefix is the package's file name
+- Status: decision needed (built as (a))
+- Source: C interoperability build, 2026-12-31
+- Rules: R54, R43
+
+`flight/control/pid.lane` gives `pid_...` names in C. Two packages with
+the same file name in different folders, linked into one C program,
+would clash. Options: (a) as built, the file name; (b) the module path
+from the project root, `flight_control_pid_update`; (c) a name the
+command or the bakery gives (`--prefix fcs_pid`). Recommended: (a), with
+(c) when two such packages meet.
+
+#### LN-2334: A record named `reading` is reported as not declared
+- Status: open
+- Source: C interoperability build, 2026-12-31 (writing the c-interop example)
+- Rules: R93, LN-096
+
+`record reading { ... }` in a `.liner`, with a parameter `now__reading`,
+gives L0409 at every use, "no record, choice, outcome, or text type
+`reading` is declared", and no error at the declaration: `reading` is a
+keyword everywhere (`reading of`, LN-096), so the declaration is
+dropped. The error should be at the declaration and say that `reading`
+is a keyword (as L0410 says a name is taken). The example names its
+record `room_state`.
+
+#### LN-2335: A library takes no listing or debug information yet
+- Status: open
+- Source: C interoperability build, 2026-12-31
+- Rules: R54, R115
+
+`--library` takes `--checks needed|all|none` as an executable's build
+does: `none` builds only if every run-time check the entry points reach
+is proven (L0853), and the boundary's own checks of what C passes are
+kept in every build, as the checks a proof of the body relies on (an
+entry point with a precondition is refused proven, LN-2337). It
+doesn't take `--listing` or `--debug-info` yet: the trace for a listing
+is recorded (a proven build reads it), but no listing is written, and
+the object has no DWARF or CodeView for a C debugger to step into Lane.
+
+#### LN-2336: A C run that can't happen is skipped with only a note
+- Status: open
+- Source: C interoperability build, 2026-12-31 (testing)
+- Rules: R54
+
+The two Linux tests that build a C program against the library with gcc
+(`a_c_program_calls_the_library_on_linux` and
+`every_kind_of_boundary_value_crosses_and_is_checked_on_linux`) run it in
+WSL, and the two Windows ones with the Microsoft C compiler. All four
+pass (gcc with `-Wall -Wextra -Werror`, cl with `/W4 /WX`). When the
+compiler isn't there, the test passes with a note on its output instead:
+during this build WSL hung for hours and the Linux runs were skipped
+unseen in the suite's summary, while LLVM's linker (`rust-lld`) still
+linked the ELF object (`a_linker_takes_the_elf_object`). A skipped run
+should be counted in the summary (an ignored test, or a line the suite's
+runner collects), so a build that ran no C program on a system says so.
+
+#### LN-2337: A proven library would leave an entry point's precondition unchecked
+- Status: decision needed (built as (a))
+- Source: C interoperability build, 2026-12-31 (a review of the boundary)
+- Rules: R54, R115, LN-150
+
+A proven build (`--checks none`) lowers no check of a `requires` line:
+each is proved at every call instead, and the body's other checks are
+left out on its strength. A call from C is proved nowhere. For example,
+`function get__count_i(xs__count_i[], at__count_i) -- requires at__count_i
+< xs__count_i.length();` built proven would read `xs__count_i[1000]`
+without a stop when C passes 1000. Options: (a) as built, a proven
+library whose entry point has a `requires` is refused (L1424), and
+`--checks needed` checks it when C calls; (b) a proven library keeps
+each entry point's `requires` as a check on entry (a failed one a stop,
+STOPPED), as it keeps the boundary's checks of what C passes, while
+calls inside Lane stay proved; (c) the precondition becomes a boundary
+check, a refusal (BAD_ARGUMENT) before anything runs. Recommended: (c),
+since a precondition is a statement about the arguments, the same kind
+of thing as a range; (a) until then.
+
+#### LN-2338: A fault inside a library call can't be caught by the C program
+- Status: open
+- Source: C interoperability build, 2026-12-31 (a review of the boundary)
+- Rules: R54
+
+The COFF object has no unwind information (`.pdata`, `.xdata`) for its
+entry points, Lane's code or its runtime, and the ELF object no
+`.eh_frame`. A hardware fault during a call (C passes an array pointer
+that isn't valid for its length, which the boundary can't check) can't be
+unwound through Lane's frames to the C program's handler (`__try` on
+Windows, a signal handler that unwinds on Linux), so the process ends.
+Lane's own stops never fault: they return STOPPED. To build: the unwind
+tables an executable's `--debug-info` already writes (LN-1586), for the
+object's code, and the stack switch described in them.
+
+#### LN-2339: WebAssembly fuzz seed 34 gives an invalid module
+- Status: duplicate of LN-2310
+- Source: C interoperability build, 2026-12-31 (the full test suite)
+- Rules: R31
+
+`wasm::tests::fuzz_seeds_agree_with_the_vm` fails at seed 34 (of the
+default 286 built): the module doesn't validate, "type mismatch:
+expected i64, found i32" in `main`, where the VM stops with L1002 at
+`variable n8__count_i_n range -10__count_i .. 10__count_i := (a4__count_i
+/ a3__count_i).round_nearest_even();`, a nullable variable given the
+rounded quotient of two whole numbers. The WebAssembly back end, the IR
+and the fuzzer are untouched by this build, so it comes from main; to
+reproduce, `LANE_WASM_FUZZ_START=34 LANE_WASM_FUZZ_SEEDS=1 cargo test
+--release fuzz_seeds_agree_with_the_vm`. Likely the value stored into
+the nullable slot is the 32-bit result of a rounding helper where the
+slot holds an `i64`.
