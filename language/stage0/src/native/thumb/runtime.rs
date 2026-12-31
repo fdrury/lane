@@ -33,6 +33,14 @@ const HANDLE: i64 = 4;
 const STDOUT: i64 = 8;
 const STDERR: i64 = 12;
 const BLOCK: i64 = 16;
+/// Where output goes instead of the buffer, when not 0: a kernel text
+/// buffer (its length word, a spare word, then its bytes, at most
+/// [`REDIRECT_CAP`]), which the kernel writes out in its own order.
+pub const REDIRECT: i64 = 28;
+pub const REDIRECT_CAP: u32 = 2040;
+/// The handle output goes to, and standard error's.
+pub const HANDLE_AT: i64 = HANDLE;
+pub const STDERR_HANDLE: i64 = STDERR;
 const BUF: i64 = 32;
 
 const SYS_OPEN: u16 = 0x01;
@@ -189,6 +197,30 @@ impl Rt {
         a.mov(R5, R0);
         a.mov(R6, R1);
         a.data_address(R4, self.state, 0);
+        // Redirected to a kernel buffer: appended there, what doesn't
+        // fit dropped.
+        let (direct, more, full) = (a.new_label(), a.new_label(), a.new_label());
+        a.ldr(R2, R4, REDIRECT);
+        a.cmp_imm(R2, 0);
+        a.bcond(Cond::Eq, direct);
+        a.bind(more);
+        a.cmp_imm(R6, 0);
+        a.bcond(Cond::Eq, full);
+        a.ldr(R3, R2, 0);
+        a.mov32(R12, REDIRECT_CAP);
+        a.cmp(R3, R12);
+        a.bcond(Cond::Cs, full);
+        a.mem(true, Size::B, R12, R5, 0);
+        a.alu(Alu::Add, false, R0, R2, R3);
+        a.mem(false, Size::B, R12, R0, 8);
+        a.addw(R3, R3, 1);
+        a.str(R3, R2, 0);
+        a.addw(R5, R5, 1);
+        a.subw(R6, R6, 1);
+        a.b(more);
+        a.bind(full);
+        a.pop(&[R4, R5, R6, PC]);
+        a.bind(direct);
         a.bind(top);
         a.cmp_imm(R6, 0);
         a.bcond(Cond::Eq, done);

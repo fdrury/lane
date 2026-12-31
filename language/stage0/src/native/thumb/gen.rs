@@ -42,6 +42,9 @@ use crate::span::Span;
 use crate::types::{Dim, Type};
 use crate::value::Value;
 
+#[path = "kernel.rs"]
+pub mod kernel;
+
 /// A code generation error: a build error with its diagnostic.
 pub type G<T> = Result<T, Diagnostic>;
 
@@ -335,6 +338,8 @@ pub struct Gen<'a> {
     /// Each recursion cycle's static state: the calls of it running (a
     /// word, then a spare one), then its measures, two words each.
     cycle_state: HashMap<u32, u32>,
+    /// Oven, when the program has tasks (`kernel.rs`, LN-2005).
+    pub kern: Option<kernel::Kern>,
 }
 
 const FP: Reg = R11;
@@ -391,6 +396,7 @@ impl<'a> Gen<'a> {
             compiled: false,
             call_line,
             cycle_state: HashMap::new(),
+            kern: None,
         }
     }
 
@@ -1601,6 +1607,9 @@ impl<'a> Gen<'a> {
             }
             Op::Call(f, argc, _) => self.call(f as usize, argc as usize, at, span)?,
             Op::CallBuiltin(b, argc) => self.builtin(b, argc as usize, at, &ty, span)?,
+            Op::MethodAt(slot, crate::builtins::Method::Dropped, 0) if self.kern.is_some() => {
+                self.k_dropped(slot, span)?
+            }
             Op::Return => {
                 let l = self.f.epilogue.unwrap();
                 self.a.b(l);
@@ -4171,6 +4180,9 @@ impl<'a> Gen<'a> {
     // ----- built-ins -----
 
     fn builtin(&mut self, b: ir::Builtin, argc: usize, at: u32, ty: &Type, span: Span) -> G<()> {
+        if let ir::Builtin::Task(k) = b {
+            return self.k_builtin(k, argc, at, span);
+        }
         let name = ir::builtin_name(b);
         let name = name.as_str();
         match (name, argc) {

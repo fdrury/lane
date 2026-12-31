@@ -881,6 +881,168 @@ procedure spin__count_i(old__count_i range 0 .. 1_000__count_i) range 0 .. 1_000
 }
 
 #[test]
+fn lane_timing_checks_function_budgets_in_the_target_block() {
+    // LN-1315: a target block holds functions to times on its chip. At
+    // 2 cycles a microsecond, `idle` fits 1 ms; `busy` can't fit 1
+    // microsecond, 2 cycles (L1436); `spin__count_i`'s loop has no bound
+    // (L1436); `bussy` names no function (L1437, with the nearest); and
+    // `seconds` doesn't convert to the core's microseconds (L1438). And
+    // `sender`, above `poller`, sends on a channel `poller` takes from
+    // with `received`: a target may deliver its item to a running job of
+    // `poller`, which the VM never does (LN-1266, LN-2353).
+    let bakery = "target ecu {
+    cycles_per__microseconds: 2,
+    budget_idle: 1__milliseconds_i,
+    budget_busy: 1__microseconds_i,
+    budget_spin__count_i: 5__milliseconds_i,
+    budget_bussy: 3__microseconds_i,
+    budget_doubled__count_i: 1__seconds_i,
+}
+
+task slow {
+    program: sys,
+    step: idle,
+    every: 1__milliseconds_i,
+    deadline: 1__milliseconds_i,
+    budget: 100__microseconds_i,
+    above: poller,
+}
+
+channel samples__count_i_channel {
+    program: sys,
+    capacity: 4,
+}
+
+task sender {
+    program: sys,
+    step: sent,
+    every: 1__milliseconds_i,
+    deadline: 500__microseconds_i,
+    budget: 100__microseconds_i,
+}
+
+task poller {
+    program: sys,
+    step: polled,
+    every: 1__milliseconds_i,
+    deadline: 1__milliseconds_i,
+    budget: 400__microseconds_i,
+}
+";
+    let source = "constant SEVEN__COUNT_I := 7__count_i;
+
+procedure sent(samples__count_i_channel range 0 .. 100__count_i) {
+    send(samples__count_i_channel, SEVEN__COUNT_I);
+    return;
+} end sent;
+
+procedure polled(samples__count_i_channel range 0 .. 100__count_i) {
+    constant ITEM__COUNT_I_N := received(samples__count_i_channel);
+    start context_item if ITEM__COUNT_I_N is not null {
+        write_output(\"{ITEM__COUNT_I_N}\\n\");
+        leave context_item;
+    } end context_item;
+    return;
+} end polled;
+constant TEN__COUNT_I := 10__count_i;
+
+procedure idle(void) {
+    return;
+} end idle;
+
+procedure busy(void) {
+    write_output(\"{SEVEN__COUNT_I} {TEN__COUNT_I} {SEVEN__COUNT_I}\\n\");
+    return;
+} end busy;
+
+function doubled__count_i(x__count_i range 0 .. 100__count_i) range 0 .. 200__count_i {
+    return x__count_i + x__count_i;
+} end doubled__count_i;
+
+procedure spin__count_i(old__count_i range 0 .. 1_000__count_i) range 0 .. 1_000__count_i {
+    variable y__count_i range 0 .. 1_000__count_i := old__count_i;
+    start loop_digits if y__count_i != SEVEN__COUNT_I {
+        y__count_i := (y__count_i / TEN__COUNT_I).round_toward_zero();
+        restart loop_digits;
+    } end loop_digits;
+    return y__count_i;
+} end spin__count_i;
+";
+    let l = load("function-budgets", bakery, source);
+    assert!(errors(&l).is_empty(), "{:#?}", l.diags);
+    let (text, diags) = timing(&l, false);
+    let mut found: Vec<&str> = diags.iter().map(|d| d.code).collect();
+    found.sort_unstable();
+    assert_eq!(
+        found,
+        vec!["L1436", "L1436", "L1437", "L1438"],
+        "{text}\n{diags:#?}"
+    );
+    let of = |code: &str| -> Vec<&Diagnostic> { diags.iter().filter(|d| d.code == code).collect() };
+    assert!(of("L1436").iter().all(|d| d.severity == Severity::Warning));
+    assert!(
+        of("L1436")[0]
+            .message
+            .contains("the function `busy` may run")
+            && of("L1436")[0].message.contains("(2 cycles on target ecu)"),
+        "{diags:#?}"
+    );
+    assert!(of("L1436")[1].message.contains("no bound"), "{diags:#?}");
+    let unknown = of("L1437")[0];
+    assert_eq!(
+        unknown.message,
+        "`budget_bussy` names no function of the program"
+    );
+    assert!(
+        unknown
+            .help
+            .as_deref()
+            .unwrap_or("")
+            .contains("`budget_busy`"),
+        "{unknown:#?}"
+    );
+    assert_eq!(unknown.severity, Severity::Error);
+    assert!(
+        of("L1438")[0]
+            .message
+            .contains("`seconds` is not a unit of time that converts to `microseconds`"),
+        "{diags:#?}"
+    );
+    assert!(
+        text.contains("function budgets (target ecu, LN-1315)"),
+        "{text}"
+    );
+    assert!(
+        text.lines().any(|l| l.contains("idle")
+            && l.contains("1 milliseconds")
+            && l.contains("2000")
+            && l.ends_with("covered")),
+        "{text}"
+    );
+    assert!(
+        text.contains("OVER BUDGET") && text.contains("UNBOUNDED"),
+        "{text}"
+    );
+    assert!(
+        text.contains("  samples__count_i_channel: on a target, `sender` may send while a job of `poller` runs"),
+        "{text}"
+    );
+    // A proven build refuses a function over its budget (R115).
+    let (_, diags) = timing(&l, true);
+    assert!(diags.iter().all(|d| d.severity == Severity::Error));
+    // With no speed, a program with tasks counts one cycle per unit of
+    // its clock, as for steps: 1 ms is 1,000 cycles.
+    let bakery = bakery.replace("    cycles_per__microseconds: 2,\n", "");
+    let l = load("function-budgets-clock", &bakery, source);
+    let (text, _) = timing(&l, false);
+    assert!(
+        text.lines()
+            .any(|l| l.contains("idle") && l.contains("1000") && l.ends_with("covered")),
+        "{text}"
+    );
+}
+
+#[test]
 fn the_idle_speed_example_runs_as_expected() {
     let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../projects/examples/idle-speed");
     if !dir.is_dir() {
@@ -915,7 +1077,13 @@ fn the_idle_speed_example_runs_as_expected() {
         text.starts_with("program idle_speed: target ecu (cycles_per__microseconds: 100"),
         "{text}"
     );
-    assert_eq!(text.matches("covered").count(), 6, "{text}");
+    // Six steps within their budgets, and `written` within its own
+    // (LN-1315).
+    assert_eq!(text.matches("covered").count(), 7, "{text}");
+    assert!(
+        text.contains("function budgets (target ecu, LN-1315)"),
+        "{text}"
+    );
     assert_eq!(text.matches(" met").count(), 6, "{text}");
 }
 

@@ -33,6 +33,9 @@ pub struct Schedule {
     /// Each window: its partition (a position in `partitions`), and where
     /// it starts and ends in the frame; sorted by start, none overlapping.
     pub windows: Vec<(usize, i64, i64)>,
+    /// Each window's block: its name and where it is written, in the
+    /// order of `windows`.
+    pub names: Vec<(String, Span)>,
 }
 
 impl Schedule {
@@ -209,6 +212,10 @@ pub fn plan(
         major_frame: frame,
         partitions,
         windows: placed.iter().map(|&(p, s, e, _)| (p, s, e)).collect(),
+        names: placed
+            .iter()
+            .map(|(_, _, _, w)| (w.name.value.clone(), w.name.span))
+            .collect(),
     };
     for k in tasks.iter_mut() {
         let Some(block) = b.tasks.get(k.block) else {
