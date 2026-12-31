@@ -1,0 +1,4 @@
+// A stage 1 parser test (syntaxtest.sh): stage 0 and stage 1 list
+// the same first syntax error, or the same tree.
+procedure p(x__count_i[3] range 0 .. 1__count_i) {
+} end p;

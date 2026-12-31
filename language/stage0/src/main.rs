@@ -8,6 +8,7 @@
 //!   lane test [<file.lane> | <folder>]...
 //!   lane fetch [<folder>]
 //!   lane ir <file.lane> --main <procedure>
+//!   lane syntax <file.lane>   (the syntax tree, for stage 1)
 //!   lane units <file.lane>
 //!   lane taste <file.lane> --main <procedure> [--save run.taste]  (coverage)
 //!   lane explain <CODE>
@@ -63,6 +64,7 @@ mod sha256;
 mod sizes;
 mod span;
 mod start;
+mod syntax;
 mod tasks;
 mod taster;
 #[cfg(test)]
@@ -1237,7 +1239,7 @@ pub fn no_main_of(loaded: &project::Loaded, command: &str) -> String {
 
 fn usage() -> ExitCode {
     eprintln!(
-        "usage:\n  lane check <file.lane>... [--format human|json] [--target <target>] [--checks needed|all|none [--main <procedure>]]\n  lane run <file.lane> [--main <procedure>] [--target <target>] [--checks needed|all] [-- arguments...]\n  lane run --ir <file.ir> [-- arguments...]\n  lane debug --dap\n  lane build <file.lane> [--main <procedure>] [--target <target>] [-o out] [--checks needed|all|none] [--debug-info[=embedded]]\n  lane build --ir <file.ir> [--target <system>] [-o out] [--debug-info[=embedded]]\n  lane timing <file.lane> [--target <target>] [--checks needed|all|none]\n  lane test [<file.lane> | <folder>]...\n  lane fetch [<folder>]\n  lane ir <file.lane> --main <procedure> [--target <target>] [-o <file.ir>] [--checks needed|all]\n  lane units <file.lane>\n  lane floats <file.lane>\n  lane ranges <file.lane>\n  lane flow <file.lane>\n  lane proof <file.lane> --main <procedure> [-o <file.proof>] [--check <file.proof>]\n  lane taste <file.lane> --main <procedure> [--save <file.taste>]   (coverage)\n  lane explain <CODE> | --list\n  lane preheat\n  lane help        (start here: explains everything)"
+        "usage:\n  lane check <file.lane>... [--format human|json] [--target <target>] [--checks needed|all|none [--main <procedure>]]\n  lane run <file.lane> [--main <procedure>] [--target <target>] [--checks needed|all] [-- arguments...]\n  lane run --ir <file.ir> [-- arguments...]\n  lane debug --dap\n  lane build <file.lane> [--main <procedure>] [--target <target>] [-o out] [--checks needed|all|none] [--debug-info[=embedded]]\n  lane build --ir <file.ir> [--target <system>] [-o out] [--debug-info[=embedded]]\n  lane timing <file.lane> [--target <target>] [--checks needed|all|none]\n  lane test [<file.lane> | <folder>]...\n  lane fetch [<folder>]\n  lane ir <file.lane> --main <procedure> [--target <target>] [-o <file.ir>] [--checks needed|all]\n  lane syntax <file.lane>   (the syntax tree, for stage 1)\n  lane units <file.lane>\n  lane floats <file.lane>\n  lane ranges <file.lane>\n  lane flow <file.lane>\n  lane proof <file.lane> --main <procedure> [-o <file.proof>] [--check <file.proof>]\n  lane taste <file.lane> --main <procedure> [--save <file.taste>]   (coverage)\n  lane explain <CODE> | --list\n  lane preheat\n  lane help        (start here: explains everything)"
     );
     ExitCode::from(diag::exit::USAGE)
 }
@@ -1603,6 +1605,7 @@ fn command() -> ExitCode {
         "fetch" => fetch::command(&args[1..]),
         "import" => devices::import_command(&args[1..]),
         "ir" => ir_command(&args[1..]),
+        "syntax" => syntax::command(&args[1..]),
         "fpga" => fpga::command(&args[1..]),
         "taste" => taster::command(&args[1..]),
         "native-selftest" => native::selftest_command(&args[1..]),

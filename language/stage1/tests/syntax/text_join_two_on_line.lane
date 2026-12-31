@@ -1,0 +1,6 @@
+// A stage 1 parser test (syntaxtest.sh): stage 0 and stage 1 list
+// the same first syntax error, or the same tree.
+procedure main(void) {
+    write_output("a"
+        "b" "c");
+} end main;

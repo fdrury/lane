@@ -3,10 +3,10 @@
 //
 // Every limit below is written as a number, because a recipe can't name
 // a constant (LN-370): 1_048_576 is lexer.liner's SOURCE_LIMIT__COUNT_I,
-// and 61 is the last position in its KEYWORDS__KEYWORD_WORD.
+// and 63 is the last position in its KEYWORDS__KEYWORD_WORD.
 
-// A keyword's spelling, padded with spaces: `descending` is the longest.
-type keyword_word is text[10__count_i];
+// A keyword's spelling, padded with spaces: `denominator` is the longest.
+type keyword_word is text[11__count_i];
 
 // A symbol's spelling, padded with spaces: `<<%` is the longest.
 type spelling is text[3__count_i];
@@ -24,6 +24,7 @@ choice token_kind {
     BITS__TOKEN_KIND,
     ASSIGN__TOKEN_KIND,
     COLON__TOKEN_KIND,
+    PATH_SEPARATOR__TOKEN_KIND,
     EQUAL__TOKEN_KIND,
     NOT_EQUAL__TOKEN_KIND,
     LESS__TOKEN_KIND,
@@ -79,7 +80,7 @@ record cursor {
 // for any other kind, and for a bit pattern stage 0 refuses, L0106).
 record token {
     kind__token_kind;
-    keyword__count_i range 0 .. 61__count_i;
+    keyword__count_i range 0 .. 63__count_i;
     value__bits64;
     start__cursor;
     end__cursor;
@@ -154,4 +155,233 @@ encoding tokens_status exit_code {
     USAGE__TOKENS_STATUS := 64,
     UNREADABLE__TOKENS_STATUS := 66,
     TOO_LARGE__TOKENS_STATUS := 65,
+}
+
+// Milestone 2, the parser (parser.lane): the syntax tree as node arrays
+// linked by index (self-hosting.md, section 4). 262_144 is parser.lane's
+// NODE_LIMIT__COUNT_I and VALUE_LIMIT__COUNT_I, and 524_288 the most
+// tokens syntax.lane keeps (the file's, then each value hole's).
+
+// What a node's line starts with, `call #same_as` the longest; and a word
+// the parser looks for in a name, padded with spaces: `otherwise` the
+// longest.
+type kind_word is text[13__count_i];
+type word is text[9__count_i];
+
+// A built-in method's name, padded with spaces:
+// `find_backtracking_extended` the longest.
+type method_word is text[26__count_i];
+
+// What a node is: one kind for each line `lane syntax` writes
+// (language/stage0/src/syntax.rs), so the listing is a table lookup.
+choice node_kind {
+    NONE__NODE_KIND,
+    PROGRAM__NODE_KIND,
+    USE_LOCAL__NODE_KIND,
+    USE_LIB__NODE_KIND,
+    PATH__NODE_KIND,
+    ITEM__NODE_KIND,
+    ALIAS__NODE_KIND,
+    CONSTANT__NODE_KIND,
+    VARIABLE__NODE_KIND,
+    FUNCTION__NODE_KIND,
+    PROCEDURE__NODE_KIND,
+    SIZE__NODE_KIND,
+    SIZE_ANY__NODE_KIND,
+    DIMENSION__NODE_KIND,
+    RANGE__NODE_KIND,
+    RANGE_CALCULATED__NODE_KIND,
+    WRAPPING__NODE_KIND,
+    DENOMINATOR__NODE_KIND,
+    DELTA__NODE_KIND,
+    ORDER__NODE_KIND,
+    ORDER_KEY__NODE_KIND,
+    VALUE__NODE_KIND,
+    LIST__NODE_KIND,
+    FILL__NODE_KIND,
+    LIST_KEY__NODE_KIND,
+    PARAMETER__NODE_KIND,
+    REQUIRES__NODE_KIND,
+    ENSURES__NODE_KIND,
+    DECREASES__NODE_KIND,
+    RECURSION__NODE_KIND,
+    DERIVES__NODE_KIND,
+    OUTPUT__NODE_KIND,
+    INPUT__NODE_KIND,
+    BLOCK__NODE_KIND,
+    PROOF_DECREASES__NODE_KIND,
+    PROOF_INVARIANT__NODE_KIND,
+    OF__NODE_KIND,
+    ASSIGN__NODE_KIND,
+    RETURN__NODE_KIND,
+    LEAVE__NODE_KIND,
+    RESTART__NODE_KIND,
+    IF__NODE_KIND,
+    CONTEXT__NODE_KIND,
+    FOR__NODE_KIND,
+    ARM__NODE_KIND,
+    END__NODE_KIND,
+    ON__NODE_KIND,
+    BRANCH__NODE_KIND,
+    MEMBER__NODE_KIND,
+    NULL_LABEL__NODE_KIND,
+    NOT_NULL_LABEL__NODE_KIND,
+    DISCARD__NODE_KIND,
+    INT__NODE_KIND,
+    INT_ZERO__NODE_KIND,
+    DECIMAL__NODE_KIND,
+    FLOAT__NODE_KIND,
+    BITS__NODE_KIND,
+    TRUE__NODE_KIND,
+    FALSE__NODE_KIND,
+    NULL__NODE_KIND,
+    TEXT__NODE_KIND,
+    HOLES__NODE_KIND,
+    TEXT_PART__NODE_KIND,
+    FORMAT__NODE_KIND,
+    NAME__NODE_KIND,
+    INDEX__NODE_KIND,
+    CALL__NODE_KIND,
+    RESTARTS__NODE_KIND,
+    CAPACITY__NODE_KIND,
+    USED__NODE_KIND,
+    NEGATE__NODE_KIND,
+    NOT__NODE_KIND,
+    BINARY__NODE_KIND,
+    FIELD__NODE_KIND,
+    ELEMENT__NODE_KIND,
+    METHOD__NODE_KIND,
+    RECORD__NODE_KIND,
+    SET__NODE_KIND,
+    IS_NULL__NODE_KIND,
+    IS_NOT_NULL__NODE_KIND,
+    FIRST__NODE_KIND,
+    LAST__NODE_KIND,
+    VIEW__NODE_KIND,
+    PART__NODE_KIND,
+    END_LAST__NODE_KIND,
+    END_BOUNDED__NODE_KIND,
+    NAMED__NODE_KIND,
+    DIMENSION_PART__NODE_KIND,
+    ALL__NODE_KIND,
+    RENAME__NODE_KIND,
+    SAME_AS__NODE_KIND,
+}
+
+// How a node's line shows its word: none; the source bytes from
+// `word_at__count_i`, `word_length__count_i` of them; a number, bit
+// pattern, or text from its token; a text part's characters; a binary
+// operator's spelling; or an order key's field and direction.
+choice word_kind {
+    NO_WORD__WORD_KIND,
+    SOURCE__WORD_KIND,
+    NUMBER__WORD_KIND,
+    BITS__WORD_KIND,
+    TEXT__WORD_KIND,
+    TEXT_PART__WORD_KIND,
+    OPERATOR__WORD_KIND,
+    ORDER_KEY__WORD_KIND,
+}
+
+// One node: its kind, where it starts (line and column, 0 for a node
+// with no place), its word, its token (a literal's, an operator's, a
+// text part's first), `extra__count_i` (a text's last token, a text
+// part's last token, an order key's direction token, -1 for none), and
+// its first child and next sibling (0 for none: node 0 is never used).
+record node {
+    kind__node_kind;
+    line__count_i range 0 .. 1_048_577__count_i;
+    column__count_i range 0 .. 1_048_577__count_i;
+    word_at__count_i range 0 .. 1_048_576__count_i;
+    word_length__count_i range 0 .. 1_048_576__count_i;
+    token__count_i range 0 .. 524_288__count_i;
+    extra__count_i range -1__count_i .. 1_048_576__count_i;
+    child__count_i range 0 .. 262_144__count_i;
+    sibling__count_i range 0 .. 262_144__count_i;
+}
+
+// The parser's routines: each is one of stage 0's parsing functions
+// (parser.rs), run as a state machine on an explicit stack, since a
+// recursive descent would recurse as deep as the program nests
+// (self-hosting.md, section 4).
+choice routine {
+    PROGRAM__ROUTINE,
+    USE__ROUTINE,
+    DECLARATION__ROUTINE,
+    RANGE__ROUTINE,
+    DELTA__ROUTINE,
+    ORDER__ROUTINE,
+    INIT__ROUTINE,
+    LIST__ROUTINE,
+    FUNCTION__ROUTINE,
+    PARAMETER__ROUTINE,
+    DERIVES__ROUTINE,
+    BLOCK__ROUTINE,
+    BLOCK_PROOF__ROUTINE,
+    STATEMENT__ROUTINE,
+    CONTEXT__ROUTINE,
+    EXPRESSION__ROUTINE,
+    OPERAND__ROUTINE,
+    UNARY__ROUTINE,
+    PRIMARY__ROUTINE,
+    ARGUMENTS__ROUTINE,
+    RECORD__ROUTINE,
+    BRACKETS__ROUTINE,
+    NAMED__ROUTINE,
+    TEXT__ROUTINE,
+}
+
+// One routine being run: its step; how many values were on the value
+// stack when it started (`mark__count_i`) and when its current part
+// started (`part__count_i`); the tokens and counts it remembers (a
+// value hole's routine keeps in `back__count_i` where to go back to
+// after the hole's own tokens); the
+// `no_record` it restores when it returns; in a text literal, where it
+// is in the literal's pieces; and stage 0's heights (its `Height`, for
+// L0120 and L0121): the level when the routine was called, the peak it
+// set aside to measure a part, and the heights it keeps (a chain's
+// deepest operand, how far it leans, and how often its operator
+// changes; a primary's steps).
+record frame {
+    routine__routine;
+    step__count_i range 0 .. 99__count_i;
+    mark__count_i range 0 .. 262_144__count_i;
+    part__count_i range 0 .. 262_144__count_i;
+    token__count_i range -1__count_i .. 524_288__count_i;
+    other__count_i range -1__count_i .. 524_288__count_i;
+    count__count_i range -1__count_i .. 524_288__count_i;
+    operator__count_i range -1__count_i .. 524_288__count_i;
+    resume__count_i range -1__count_i .. 524_288__count_i;
+    run_at__count_i range -1__count_i .. 1_048_576__count_i;
+    segment__count_i range -1__count_i .. 1_048_576__count_i;
+    back__count_i range -1__count_i .. 524_288__count_i;
+    flag__flag;
+    keep_no_record__flag;
+    cursor__cursor;
+    piece__text_step;
+    entry_nest__count_i range 0 .. 1_048_576__count_i;
+    entry_tree__count_i range 0 .. 1_048_576__count_i;
+    peak_nest__count_i range 0 .. 1_048_576__count_i;
+    peak_tree__count_i range 0 .. 1_048_576__count_i;
+    high_nest__count_i range -1_048_576__count_i .. 1_048_576__count_i;
+    high_tree__count_i range -1_048_576__count_i .. 1_048_576__count_i;
+    turns__count_i range 0 .. 524_288__count_i;
+}
+
+// How the syntax listing ends (syntax.lane): the tree is listed, or the
+// first syntax error; or as the token listing can end.
+choice syntax_status {
+    LISTED__SYNTAX_STATUS,
+    SYNTAX_ERROR__SYNTAX_STATUS,
+    USAGE__SYNTAX_STATUS,
+    UNREADABLE__SYNTAX_STATUS,
+    TOO_LARGE__SYNTAX_STATUS,
+}
+
+encoding syntax_status exit_code {
+    LISTED__SYNTAX_STATUS := 0,
+    SYNTAX_ERROR__SYNTAX_STATUS := 65,
+    USAGE__SYNTAX_STATUS := 64,
+    UNREADABLE__SYNTAX_STATUS := 66,
+    TOO_LARGE__SYNTAX_STATUS := 65,
 }

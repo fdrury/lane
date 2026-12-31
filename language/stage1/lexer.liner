@@ -43,7 +43,7 @@ constant START__LEXER_STATE := lexer_state {
 // token's `keyword__count_i` counts from it.
 // Each keyword is reserved in any case (`If` is `if`, R28), the
 // proof-line words only inside a proof line (R93, K11).
-constant KEYWORDS__KEYWORD_WORD[62__count_i] := {
+constant KEYWORDS__KEYWORD_WORD[64__count_i] := {
     "constant",
     "variable",
     "function",
@@ -100,6 +100,8 @@ constant KEYWORDS__KEYWORD_WORD[62__count_i] := {
     "range",
     "to",
     "delta",
+    "wrapping",
+    "denominator",
     "order",
     "ascending",
     "descending",

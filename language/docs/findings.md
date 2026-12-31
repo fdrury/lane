@@ -54,7 +54,7 @@ sits in the section where it was registered, whatever its ID):
 
 | Area | IDs (lowest to highest) | open | decision needed | decided | fixed | wontfix | deferred | duplicate | Total |
 |------|-----|-----:|----------------:|--------:|------:|--------:|---------:|----------:|------:|
-| Language design | 001-1944 | 105 | 21 | 63 | 222 | 7 | 1 | 2 | 421 |
+| Language design | 001-1944 | 104 | 21 | 63 | 223 | 7 | 1 | 2 | 421 |
 | Consistency audit, 2026-11-29 | 987-1144 | 8 | 0 | 2 | 25 | 0 | 0 | 0 | 35 |
 | Compiler and checker | 079-1386 | 18 | 0 | 0 | 21 | 0 | 0 | 0 | 39 |
 | Engines and native | 106-1182 | 17 | 0 | 1 | 13 | 0 | 0 | 0 | 31 |
@@ -87,10 +87,11 @@ sits in the section where it was registered, whatever its ID):
 | Run-time patterns build | 2070-2082 | 4 | 9 | 0 | 0 | 0 | 0 | 0 | 13 |
 | FPGA phase 2 build | 2050-2063 | 2 | 9 | 0 | 2 | 0 | 0 | 1 | 14 |
 | Declared commands, part 2 | 2140-2159 | 6 | 8 | 0 | 6 | 0 | 0 | 0 | 20 |
-| Decided features build, 2026-12-30 | 2200-2211 | 3 | 9 | 0 | 0 | 0 | 0 | 0 | 12 |
+| Decided features build, 2026-12-30 | 2200-2211 | 2 | 9 | 0 | 1 | 0 | 0 | 0 | 12 |
 | Thumb-2 target build | 2000-2009 | 5 | 5 | 0 | 0 | 0 | 0 | 0 | 10 |
 | WebAssembly target build | 2030-2042 | 3 | 8 | 0 | 2 | 0 | 0 | 0 | 13 |
-| **Total** | | **377** | **150** | **107** | **552** | **9** | **1** | **6** | **1202** |
+| Stage 1 parser build | 2090-2102 | 9 | 1 | 0 | 3 | 0 | 0 | 0 | 13 |
+| **Total** | | **384** | **151** | **107** | **557** | **9** | **1** | **6** | **1215** |
 
 Duplicates: LN-626 is a duplicate of LN-960, LN-1319 of LN-470, LN-1839 and LN-1888 of LN-1693, LN-1951 of LN-1944, and LN-2063 of LN-2171. The register's counts are
 re-run whenever entries change status in bulk; if the table and the entries
@@ -4759,7 +4760,7 @@ value in 64 bits and stopped with L1009, so the engines disagreed. No
 test converted a 64-bit value straight into 128 bits; one does now.
 
 #### LN-1944: The stage 1 lexer drops the name of a fraction number such as `1__count_r`
-- Status: open
+- Status: fixed (3c3fe60): the stage 1 lexer takes `_r` after a number with no exponent, a decimal token with a point and a whole one without, as stage 0 does; difftest.sh matches every file, and `tests/late-keywords.lane` uses both forms
 - Source: the lexer difftest while building LN-1753, 2026-12-29 (main c4eb080 gives the same result)
 - Rules: LN-066, LN-1128
 
@@ -10793,6 +10794,8 @@ section 5 of the plan) and `lane syntax file.lane` (the tree as an
 S-expression), each also as JSON; or a `lib.rs` so tools can link stage
 0's front end. Go has `go/scanner` and `go/parser` as libraries; rustc
 has `-Z unpretty=ast-tree`; GNAT has `-gnatdt` for its tree.
+`lane syntax` is built (LN-2091, 3c3fe60); `lane tokens` is not, so the
+lexer's test still uses `stage0-tokens`.
 
 #### LN-1121: A choice-indexed constant array names every member, with no `others`
 - Status: open
@@ -16185,15 +16188,20 @@ starts the format; (c) as (a), with an error of its own that says to
 write the name alone. Example: `write_output("{parsing::DIGIT_LIMIT__COUNT_I}\n");`.
 Recommended: (c) now, (b) if programs want it.
 
-#### LN-2208: Stage 1 doesn't read `::` as one symbol or a qualified name
-- Status: open
+#### LN-2208: Stage 1 reads `::` as one symbol, and names qualified by their module
+- Status: fixed (a055465)
 - Source: building LN-006, 2026-12-30
 - Rules: R26; LN-006
 
-Stage 0's lexer now reads `::` written with no space as one symbol, and
-the grammar says so (`ModulePath`, `BakeryName`, `QualifiedName`).
-Stage 1's lexer still reads two colons, and its parser has no qualified
-name. Left for the stage 1 work, which is being built at the same time.
+Stage 0's lexer reads `::` written with no space as one symbol, and the
+grammar says so (`ModulePath`, `BakeryName`, `QualifiedName`). Stage 1
+now does the same: its lexer gives one `::` token, `use local
+common::bytes { ... };` takes it (`: :`, with a space, is L0300 as in
+stage 0), and `parsing::f(x)` is read as stage 0 reads it, keeping the
+item's name, with a call or an element placed where the path starts.
+16 tests (`tests/syntax/qualified_*.lane`, `use_path_*.lane`) list the
+same tree or first error in both. No file in the repository writes a
+qualified name in an expression yet; `use` lines with `::` are in most.
 
 #### LN-2209: Messages about a file that renames a type name the type by its own name
 - Status: decision needed (built as (a), 65e7cec)
@@ -16687,3 +16695,238 @@ The copy now takes its length as its capacity, as the VM's slice does;
 the room it is laid out in is unchanged. Found by
 `readings_named_numbers_and_constant_sizes_match_the_vm`, which the
 narrower runs before 9d8c399 didn't cover.
+
+## Stage 1 parser build
+
+#### LN-2090: The stage 1 lexer didn't know `wrapping` or `denominator`
+- Status: fixed (3c3fe60)
+- Source: building the stage 1 parser, 2026-12-30
+- Rules: R28; LN-028, LN-066, LN-1144
+
+Stage 0 made `wrapping` (LN-028) and `denominator` (LN-066) keywords;
+the stage 1 lexer's `KEYWORDS__KEYWORD_WORD` still had 62 words, and
+`keyword_word` held 10 letters, one short of `denominator`. So stage 1
+lexed `range 0 .. 359__degrees_i wrapping` with `wrapping` as a name.
+The token difftest didn't see it: the repository used both words only
+in comments. Fixed: both words in stage 0's order, after `delta`
+(64 words), `keyword_word` of 11 letters, a token's keyword range 0 to
+63, and `tests/late-keywords.lane`, which uses both and `_r` numbers.
+
+#### LN-2091: How `lane syntax` lists a syntax tree
+- Status: decision needed (built as (a), 3c3fe60)
+- Source: building the stage 1 parser, 2026-12-30
+- Rules: LN-1120
+
+Milestone 2 compares stage 0's and stage 1's trees, so stage 0 now
+prints one (`lane syntax FILE.lane`, `stage0/src/syntax.rs`). Built:
+one node a line, two spaces of indent for each level, then its kind,
+its word if it has one, and where it starts:
+
+```
+  constant LIMIT__COUNT_I 1:1
+    value
+      int 20000 count_i 1:28
+```
+
+A file with a syntax error lists only the first one, `error L0201
+2:10`, and exits 65. Options: (a) as built, which a shell `diff` shows
+line by line; (b) S-expressions, as LN-1120 proposed, `(constant
+LIMIT__COUNT_I (value (int 20000)))`, shorter but one change moves a
+whole line; (c) JSON, for tools, as `lane check --format json` does.
+rustc's `-Z unpretty=ast-tree` and GNAT's `-gnatdt` are indented lines
+too. Recommended: (a), with (c) added if a tool needs it.
+
+#### LN-2092: The syntax listing shows only whether a view ends at `last`
+- Status: open
+- Source: building the stage 1 parser, 2026-12-30
+- Rules: R84; LN-010
+
+Stage 0's parser turns a view's end into its length as it reads it
+(`view_ends.rs`): `xs[first + i .. first + (n - 1__count_i)]` keeps the
+length `n`, worked out from both ends, and not the end as written. So
+`lane syntax` lists a view's end as `end last` or `end bounded`, and the
+stage 1 parser drops the end's expression after checking it (L0823). A
+wrong end that still parses is not caught by milestone 2. Proposed:
+milestone 4 or 5 compares the lengths, when stage 1 has the same
+algebra; or stage 0 keeps the end as written beside the length.
+
+#### LN-2093: Stage 0's tree joins `(a - b) - c` into one chain
+- Status: open
+- Source: building the stage 1 parser, 2026-12-30
+- Rules: R14; LN-1655
+
+A chain's operands (`ast.rs`, `operands`) take in a first operand that
+is the same operator's, written in parentheses: `(a - b) - c` and
+`a - b - c` are one `binary -` with three operands, and the parentheses
+are gone. Both mean the same, left to right, so nothing is wrong today;
+but a formatter built on the tree would drop them, and a tree can't show
+what the author wrote. Stage 1 copies it (the listing must agree).
+Options: (a) keep; (b) a `parenthesized` mark on the node, as Go's
+`ast.ParenExpr`. Recommended: (b) when a formatter needs it.
+
+#### LN-2094: The rounding method folded into a division is listed twice
+- Status: open
+- Source: building the stage 1 parser, 2026-12-30
+- Rules: R104, R25; LN-202
+
+Stage 0 folds `(a / b).round_toward_zero()` into the division (one
+node, `Div(TowardZero)`), and `lane syntax` lists it as `method
+round_toward_zero` over `binary /`, both at the division's place. The
+stage 1 parser keeps the method and its division as two nodes and gives
+the division the method's place when parentheses wrap both. An old
+name after a division (`(a / b).round_down()`) is stage 0's L0718 at
+the method's name, in both. A float division isn't folded (LN-202):
+stage 0 asks `written_float`, which looks through the whole operand
+(`-x__metre_f`, `(a__metre_f + b) / c`); stage 1 looks only at the
+division's own operands, a float literal or a name, element, field or
+call whose unit's letter is `f`. So `((-x__metre_f / y).round_down())`
+is L0718 in stage 1 and a tree in stage 0. No file has it.
+
+#### LN-2095: Value holes are lexed before parsing, so their tokens must be met in order
+- Status: open
+- Source: building the stage 1 parser, 2026-12-30
+- Rules: LN-1240; LN-400
+
+Stage 0 lexes and parses a value hole (`{f(x)}`, `{a[first]}`) when the
+parser meets it. The stage 1 parser can't lex into its token array from
+inside the parse (a procedure can't fill its caller's array, LN-400),
+so `syntax.lane` lexes every value hole first and puts its tokens after
+the file's end of file, each hole ended by its own. The parser takes the
+next hole's tokens each time. That holds while it meets every hole in
+order: a statement dropped after an error token (LN-358) would skip its
+holes and shift the rest. No file in the repository does that today.
+Proposed: the parser skips a dropped statement's holes too, when stage 1
+lists errors after the first.
+
+#### LN-2096: With no recursion, a recursive descent parser becomes a 3,000-line state machine
+- Status: open
+- Source: building the stage 1 parser, 2026-12-30
+- Rules: LN-065, LN-400, LN-1125
+
+Stage 0's parser is about 40 functions that call each other. Stage 1
+can't do that: recursion needs `-- recursion <= N;` and a bound proof,
+and a called procedure can't add nodes to its caller's arrays (LN-400).
+So each function became a routine whose steps are numbered by hand,
+with a stack of frames and a stack of finished nodes, all in one
+procedure (`parsed__syntax_status`, about 3,400 lines). A step asks for
+a node, a call, or its end by setting variables the loop then acts on.
+Each call costs a step number and a resume. C, Rust, and Ada write this
+as plain recursion; Ada would nest the routines inside the procedure
+that owns the tables. Proposed: a procedure that changes its caller's
+record or array passed `in out` (LN-400), which would let each routine
+be a procedure again over an explicit stack.
+
+#### LN-2097: Every syntax error takes three statements and a `leave`
+- Status: open
+- Source: building the stage 1 parser, 2026-12-30
+- Rules: R9; LN-400
+
+The parser reports about 160 errors, each as
+
+```lane
+error__count_i := L0201__COUNT_I;
+error_at__count_i := pos__count_i + 1__count_i;
+leave context_routine;
+```
+
+A helper can't do it: a function can't leave its caller's context, and
+a procedure can't set its caller's variables (LN-400). C would write a
+macro or `return error(L0201, at)`; Rust `return Err(...)` with `?`.
+Proposed: allow a function's result to be the routine's result, so a
+step can be `return failed__step(L0201__COUNT_I, at__count_i);`, one
+line.
+
+#### LN-2098: A name can't share its letters with a choice member or another name's case
+- Status: open
+- Source: building the stage 1 parser, 2026-12-30
+- Rules: R28
+
+Names ignore case, so a loop's snapshot `FRAME__FRAME` and its working
+copy `frame__frame` are one name (L0604), and a procedure
+`listed__syntax_status` clashes with the member `LISTED__SYNTAX_STATUS`
+of the choice it returns. Both were renamed (`work__frame`,
+`parsed__syntax_status`). The rule is decided (R28) and catches real
+confusions; this is only its cost in a state machine, where a constant
+and a variable often hold the same thing before and after a step.
+
+#### LN-2099: Thirty silent `else` arms each need a comment
+- Status: open
+- Source: building the stage 1 parser, 2026-12-30
+- Rules: R9
+
+An `if`/`else if` chain ends in `else`, and an `else` that only leaves
+needs a comment (L0210, after MISRA C 15.7). In the parser's steps that
+is 30 comments, all saying the cases above are the only ones. MISRA
+asks for it only on an `else if` chain's final `else`, as Lane does;
+the cost is that a state machine has many such chains. Recommended:
+keep the rule.
+
+#### LN-2100: The stage 1 parser copies stage 0's count of nesting to give its limits
+- Status: fixed (c8d8ecc)
+- Source: building the stage 1 parser, 2026-12-30
+- Rules: LN-1120; L0120, L0121
+
+On 350 small files, most with one error each
+(`language/stage1/tests/syntax/`), and every file in the repository,
+stage 1 lists the same first error as stage 0, code, line, and column,
+misspelt jumps (`restrat loop_x;`, LN-1645), statements that only call
+a built-in method (L0612, L0822), old rounding names (L0718), unnamed
+dimensions (`grid__count_i[3][4]`, L0633), and stage 0's two limits
+included: more than 256 levels of nesting (L0120: brackets, calls,
+lists, and blocks, a chain of one operator one level) and an
+expression more than 10,000 operators deep (L0121).
+
+Stage 0 counts both as it recurses (`nested`, `measured`, and `reach`
+in parser.rs): a height that rises through each operand, each `-x` or
+`x is null`, each step such as `[i]` or `.f`, and each change between
+`+` and `-` in a chain. Stage 1 doesn't recurse, so it copies the
+count: the level and the peak are two variables of the parser loop,
+and each routine frame keeps the peak it set aside while it measures a
+part, and the heights it gathers. A value hole counts from level 0, as
+stage 0 reads it with a parser of its own. Each limit is checked where
+stage 0 checks it, so the error's place matches: 255 nested
+parentheses in a procedure are L0120 at the innermost `(`'s operand,
+and a chain of 10,000 operands is L0121 just after its 9,999th
+operator. 24 tests sit at and just past each limit
+(`tests/syntax/limit_*.lane`). The bakery's `limits` block
+(`nesting: 64,`) isn't read; `lane syntax` uses stage 0's defaults
+too. Stage 1's own limits (4,096 routine frames, 262,144 nodes) are
+reached later than stage 0's on every test.
+
+#### LN-2101: Stage 0 takes minutes to check the stage 1 parser
+- Status: open
+- Source: building the stage 1 parser, 2026-12-30
+- Rules: LN-1125
+
+`lane check syntax.lane` takes 2 min 37 s; `lane check tokens.lane`, a
+third the size, takes 0.23 s (both measured together on a busy
+machine). `lane build` takes about 80 s on a quiet one, and `lane run
+syntax.lane -- FILE` about 6 minutes for a 4-line file, almost all of it
+checking and compiling. Later the same day, with five other builds on
+the machine and the parser grown to about 3,300 lines in that
+procedure, `lane check syntax.lane` took 10 to 30 minutes and `lane
+build` as long, so each change to the parser took about an hour to
+check, build, and test. The parser is one procedure with some 270
+contexts and 120 locals (LN-1125, LN-2096), so some pass in stage 0 is
+far worse than linear in a routine's size. C and
+Rust compilers take well under a second for a function of that size.
+Proposed: time each pass on `syntax.lane` (a `--timings` switch, as
+rustc's `-Z time-passes`), and fix the slow one; until then, test the
+parser natively.
+
+#### LN-2102: Stage 0's token lister for the lexer test stopped building when the lexer gained a warning
+- Status: fixed (a055465)
+- Source: building the stage 1 parser, 2026-12-30
+- Rules: LN-1120; LN-2205
+
+`language/stage1/stage0-tokens` prints stage 0's tokens for the lexer's
+differential test (`difftest.sh`). It compiles stage 0's `lexer.rs` on
+its own, with a small stand-in for `diag.rs` that had only
+`Diagnostic::error`. When the lexer began to warn of a keyword's case
+(L1380), it called `Diagnostic::warning`, so the lister no longer
+built and the test stopped at its first step, on `main` too. Nothing
+in stage 0's own tests builds the lister, so nothing failed there.
+Fixed: the stand-in gained `warning`, and the lister prints `::` as one
+symbol. Until `lane tokens` replaces the lister (LN-1120), a change to
+what `lexer.rs` calls in `diag.rs` needs the same in the stand-in;
+recommended: build the lister in stage 0's tests.

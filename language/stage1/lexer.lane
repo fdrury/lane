@@ -36,9 +36,9 @@ constant HEX_DIGIT_LIMIT__COUNT_I := 16__count_i;
 constant BINARY_DIGIT_LIMIT__COUNT_I := 64__count_i;
 constant HEX_A_VALUE__COUNT_I := 10__count_i;
 
-// The longest keyword, `descending`; and how far a capital's code is
+// The longest keyword, `denominator`; and how far a capital's code is
 // below its small letter's.
-constant KEYWORD_LONGEST__COUNT_I := 10__count_i;
+constant KEYWORD_LONGEST__COUNT_I := 11__count_i;
 constant CASE_SHIFT__COUNT_I := 32__count_i;
 
 // The position of `not` in KEYWORDS__KEYWORD_WORD: a lone `!` is lexed
@@ -183,7 +183,7 @@ function spells__flag(name__byte[], word__keyword_word) {
 
 // The keyword a name spells: its position in KEYWORDS__KEYWORD_WORD, or
 // null for a name.
-function keyword__count_i_n(name__byte[]) range 0 .. 61__count_i {
+function keyword__count_i_n(name__byte[]) range 0 .. 63__count_i {
     return null if name__byte.capacity() > KEYWORD_LONGEST__COUNT_I;
     start loop_words for word__keyword_word in KEYWORDS__KEYWORD_WORD {
         restart loop_words if word__keyword_word.used() != name__byte.capacity();
@@ -463,7 +463,7 @@ function text_step__text_step(source__byte[], cursor__cursor) {
 
 // A scan with a token from the state's cursor to `end__cursor`, which
 // is where the state goes on from.
-function made__scan(state__lexer_state, kind__token_kind, keyword__count_i range 0 .. 61__count_i, value__bits64,
+function made__scan(state__lexer_state, kind__token_kind, keyword__count_i range 0 .. 63__count_i, value__bits64,
         end__cursor) {
     return scan {
         kind__scan_kind := TOKEN__SCAN_KIND,
@@ -535,12 +535,13 @@ function before_name__cursor(source__byte[], cursor__cursor) {
     return moved__cursor(cursor__cursor, at__count_i - cursor__cursor.at__count_i);
 } end before_name__cursor;
 
-// The letter of a named number's name, small (`i`, `q`, or `f`), if the
-// name, the bytes after its `__`, is a number's unit and letter and the
-// letter fits the number's form, as stage 0's `number_name` says
+// The letter of a named number's name, small (`i`, `q`, `r`, or `f`), if
+// the name, the bytes after its `__`, is a number's unit and letter and
+// the letter fits the number's form, as stage 0's `number_name` says
 // (LN-1144): a unit that starts with a letter, holds no `__`, and doesn't
 // end in `_`, then `_` and the letter; `i` with no fraction or exponent,
-// `q` with no exponent, `f` with a fraction. Otherwise 0 (L0312).
+// `q` or `r` (a fraction, LN-066) with no exponent, `f` with a fraction.
+// Otherwise 0 (L0312).
 function name_letter__count_i(name__byte[], decimal__flag, exponent__flag) range 0 .. 255__count_i {
     return 0 if name__byte.capacity() < SHORTEST_NAME__COUNT_I;
     return form_letter__count_i(name__byte, lowered__count_i(to_count(name__byte[last])), decimal__flag,
@@ -561,6 +562,7 @@ function form_letter__count_i(name__byte[], letter__count_i range -1__count_i ..
     } end loop_unit;
     return letter__count_i if (letter__count_i == character_code("i")) and (not decimal__flag) and (not exponent__flag);
     return letter__count_i if (letter__count_i == character_code("q")) and (not exponent__flag);
+    return letter__count_i if (letter__count_i == character_code("r")) and (not exponent__flag);
     return letter__count_i if (letter__count_i == character_code("f")) and decimal__flag;
     return 0;
 } end form_letter__count_i;
@@ -713,8 +715,11 @@ function number__scan(source__byte[], state__lexer_state) {
             if letter__count_i == character_code("f");
     return made__scan(state__lexer_state, DECIMAL__TOKEN_KIND, NAMED_NUMBER__COUNT_I, NO_BITS__BITS64, END__CURSOR)
             if letter__count_i == character_code("q");
+    // A fraction (`_r`) is a decimal with its point, a whole number without.
+    return made__scan(state__lexer_state, DECIMAL__TOKEN_KIND, NAMED_NUMBER__COUNT_I, NO_BITS__BITS64, END__CURSOR)
+            if (letter__count_i == character_code("r")) and DECIMAL__FLAG;
     return made__scan(state__lexer_state, INTEGER__TOKEN_KIND, NAMED_NUMBER__COUNT_I, NO_BITS__BITS64, END__CURSOR)
-            if letter__count_i == character_code("i");
+            if (letter__count_i == character_code("i")) or (letter__count_i == character_code("r"));
     return plain__scan(state__lexer_state, FLOAT__TOKEN_KIND, END__CURSOR) if FLOAT__FLAG and DECIMAL__FLAG;
     return plain__scan(state__lexer_state, DECIMAL__TOKEN_KIND, END__CURSOR) if DECIMAL__FLAG;
     return plain__scan(state__lexer_state, INTEGER__TOKEN_KIND, END__CURSOR);
@@ -815,6 +820,8 @@ function symbol__scan(source__byte[], state__lexer_state, new_line__flag) {
     constant NEXT_EQUALS__FLAG := NEXT__COUNT_I == character_code("=");
     constant NEXT_PERCENT__FLAG := NEXT__COUNT_I == character_code("%");
     return plain__scan(state__lexer_state, ASSIGN__TOKEN_KIND, TWO__CURSOR) if COLON__FLAG and NEXT_EQUALS__FLAG;
+    // A module path's `::` (R26, LN-006); with a space inside, two colons.
+    return plain__scan(state__lexer_state, PATH_SEPARATOR__TOKEN_KIND, TWO__CURSOR) if COLON__FLAG and (NEXT__COUNT_I == character_code(":"));
     return plain__scan(state__lexer_state, COLON__TOKEN_KIND, ONE__CURSOR) if COLON__FLAG;
     return plain__scan(state__lexer_state, EQUAL__TOKEN_KIND, TWO__CURSOR) if EQUALS__FLAG and NEXT_EQUALS__FLAG;
     // A lone `=` is L0104, and lexed as `:=`.

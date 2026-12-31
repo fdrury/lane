@@ -1,0 +1,7 @@
+// A stage 1 parser test (syntaxtest.sh): stage 0 and stage 1 list
+// the same first syntax error, or the same tree.
+function f__count_i(n__count_i range 0 .. 9__count_i) range 0 .. 9__count_i
+    -- recursion 3;
+{
+    return 0;
+} end f__count_i;

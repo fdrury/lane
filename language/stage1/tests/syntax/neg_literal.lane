@@ -1,0 +1,5 @@
+// A stage 1 parser test (syntaxtest.sh): stage 0 and stage 1 list
+// the same first syntax error, or the same tree.
+procedure main(void) {
+    x__count_i := -9_223_372_036_854_775_808;
+} end main;
