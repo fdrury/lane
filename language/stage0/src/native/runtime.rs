@@ -439,13 +439,9 @@ impl Runtime {
     }
 
     /// Emit every runtime routine into `a`, and their data into `img`.
-    pub fn emit(a: &mut Asm, img: &mut Image, target: Target) -> Runtime {
-        Runtime::emit_with(a, img, target, None)
-    }
-
-    /// `emit`, for a library C calls (R54) when `library` is given: every
-    /// exit jumps to its stop instead of ending the process, and `fail`
-    /// keeps its failure record's address there, for the stop's code.
+    /// For a library C calls (R54), when `library` is given, every exit
+    /// jumps to its stop instead of ending the process, and `fail` keeps
+    /// its failure record's address there, for the stop's code.
     pub fn emit_with(
         a: &mut Asm,
         img: &mut Image,

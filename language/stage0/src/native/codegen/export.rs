@@ -115,6 +115,9 @@ pub struct LibraryOutput {
     pub code_bytes: usize,
     pub stack_bytes: u64,
     pub symbols: Vec<String>,
+    /// What a proven build checks (`--checks none`, LN-2335): the
+    /// run-time checks the code keeps and the stops it reaches.
+    pub trace: listing::Trace,
 }
 
 /// What the boundary needs that the IR doesn't keep: each record field's
@@ -169,7 +172,29 @@ enum Result_ {
     None,
     Scalar(BLeaf, Sc),
     Record(Sc),
+    /// An array of fixed lengths: C passes a buffer of them (LN-2328).
+    Array {
+        elem: BLeaf,
+        sc: Sc,
+        dims: Vec<u64>,
+    },
 }
+
+impl Result_ {
+    /// Bytes the result takes in Lane's frame (and in C's buffer).
+    fn bytes(&self) -> u64 {
+        match self {
+            Result_::Record(sc) => u64::from(sc.size()),
+            Result_::Array { sc, dims, .. } => dims
+                .iter()
+                .fold(u64::from(sc.size()), |n, d| n.saturating_mul(*d)),
+            _ => 8,
+        }
+    }
+}
+
+/// The most an array result may take: Lane's frame holds it.
+const MAX_RESULT_BYTES: u64 = 1 << 24;
 
 /// One export, worked out.
 struct Plan {
@@ -319,6 +344,7 @@ impl<'p> Cg<'p> {
         let tys = entry.params.clone();
         let strided = entry.strided.clone();
         let result_ty = entry.result.clone();
+        let result_cap = entry.result_cap;
         let help = "the boundary takes whole numbers (`_i`, with ranges), floats, flags, characters, bit patterns, bytes, members of a choice, records of those, and arrays and text of scalars; give the C side a routine that takes those, and call the rest from it";
         let mut params = Vec::new();
         for (k, ty) in tys.iter().enumerate() {
@@ -397,9 +423,40 @@ impl<'p> Cg<'p> {
                     None => return Err(why_result("is a fixed-point number (LN-2327)")),
                 }
             }
+            (Some(Ty::A(sc, dims)), true)
+                if result_cap.is_none()
+                    && !matches!(info.ty, Type::Text(_))
+                    && dims.iter().all(|d| matches!(d, Dim::Fixed(_))) =>
+            {
+                let Some(elem) = self.boundary_leaf(*sc, &info.fname.norm, info.result_range)
+                else {
+                    return Err(why_result(
+                        "is an array whose elements can't cross (an array of records, texts or nullable values: LN-2328)",
+                    ));
+                };
+                let dims = dims
+                    .iter()
+                    .map(|d| match d {
+                        Dim::Fixed(n) => *n,
+                        Dim::Dynamic => 0,
+                    })
+                    .collect();
+                let r = Result_::Array {
+                    elem,
+                    sc: *sc,
+                    dims,
+                };
+                if r.bytes() > MAX_RESULT_BYTES {
+                    return Err(why_result(&format!(
+                        "is an array of {} bytes, past the {MAX_RESULT_BYTES} a result may take",
+                        r.bytes()
+                    )));
+                }
+                r
+            }
             (Some(_), true) => {
                 return Err(why_result(
-                    "is an array, text or collection: an array result crosses later (LN-2328)",
+                    "is text, an array whose length is known only when running, or a collection: those cross later (LN-2328)",
                 ))
             }
         };
@@ -812,7 +869,7 @@ impl<'p> Cg<'p> {
                 } => 1 + dims + usize::from(*text) + if *steps { *dims } else { 0 },
             };
         }
-        if matches!(plan.result, Result_::Record(_)) {
+        if matches!(plan.result, Result_::Record(_) | Result_::Array { .. }) {
             words += 1;
         }
         if words > MAX_WORDS {
@@ -833,11 +890,7 @@ impl<'p> Cg<'p> {
             }
         }
         let result_at = top.div_ceil(16) * 16;
-        top = result_at
-            + match plan.result {
-                Result_::Record(sc) => sc.size(),
-                _ => 8,
-            };
+        top = result_at + plan.result.bytes() as u32;
         let frame = top.div_ceil(16) * 16;
         self.a.store(W64, Mem::Symbol(lib.c_rsp, 0), Rsp);
         self.a.store(W64, Mem::Symbol(lib.c_rbp, 0), Rbp);
@@ -917,7 +970,7 @@ impl<'p> Cg<'p> {
                 }
             }
         }
-        if matches!(plan.result, Result_::Record(_)) {
+        if matches!(plan.result, Result_::Record(_) | Result_::Array { .. }) {
             self.a.lea(Rax, Mem::Base(Rsp, result_at as i32));
             self.a.store(W64, Mem::Base(Rsp, 8 * w), Rax);
         }
@@ -948,9 +1001,9 @@ impl<'p> Cg<'p> {
                         _ => self.a.store(W64, Mem::Base(Rdi, 0), Rax),
                     }
                 }
-                Result_::Record(sc) => {
+                Result_::Record(_) | Result_::Array { .. } => {
                     self.a.lea(Rsi, Mem::Base(Rsp, result_at as i32));
-                    self.a.mov_ri(W32, Rcx, sc.size() as i32);
+                    self.a.mov_ri(W32, Rcx, plan.result.bytes() as i32);
                     self.a.rep_movsb();
                 }
                 Result_::None => {}
@@ -1210,9 +1263,21 @@ pub fn build_library(
             "a library C calls can't use the process built-ins: the process belongs to the C program",
         ));
     }
+    // Each entry point's frame on Lane's stack: the argument words, the
+    // records' copies and the result, below what the routine needs.
     let lane_stack = plans
         .iter()
-        .map(|p| cg.funcs[p.func].stack)
+        .map(|p| {
+            let copies: u64 = p
+                .params
+                .iter()
+                .map(|q| match q {
+                    BParam::Record(sc) => u64::from(sc.size()) + 16,
+                    _ => 0,
+                })
+                .sum();
+            cg.funcs[p.func].stack + copies + p.result.bytes() + 16
+        })
         .fold(init_stack, u64::max)
         + 0x400;
     let stack = (lane_stack + STACK_BYTES + OS_STACK_BYTES).div_ceil(0x1_0000) * 0x1_0000;
@@ -1266,6 +1331,12 @@ pub fn build_library(
             size: starts.get(k + 1).map_or(end_at, |n| n.0) - at,
         })
         .collect();
+    let mut trace = std::mem::take(&mut cg.tracer.trace);
+    trace.stubs = cg
+        .stub_labels
+        .iter()
+        .map(|&(l, c, s)| (code.label_offset(l), c, s))
+        .collect();
     let object = match target {
         Target::LinuxX64 => crate::native::object::elf(&cg.img, &code, &exports_out),
         Target::WindowsX64 => crate::native::object::coff(&cg.img, &code, &exports_out),
@@ -1283,6 +1354,7 @@ pub fn build_library(
         code_bytes: code.code.len(),
         stack_bytes: stack,
         symbols: symbols.into_iter().map(|(_, n)| n).collect(),
+        trace,
     })
 }
 
@@ -1371,7 +1443,9 @@ impl<'p> Cg<'p> {
                 }
             }
             match &p.result {
-                Result_::Scalar(l, _) => note_leaf(l, &mut used_choices),
+                Result_::Scalar(l, _) | Result_::Array { elem: l, .. } => {
+                    note_leaf(l, &mut used_choices)
+                }
                 Result_::Record(sc) => self.needs(*sc, &mut records),
                 Result_::None => {}
             }
@@ -1505,12 +1579,31 @@ impl<'p> Cg<'p> {
                 Result_::Record(sc) => {
                     args.push(format!("{} *result", self.c_type(*sc, "", prefix)));
                 }
+                Result_::Array { elem, dims, .. } => {
+                    args.push(format!("{} *result", c_scalar(elem, prefix, &choices)));
+                    let shape: Vec<String> = dims.iter().map(|d| group(i128::from(*d))).collect();
+                    h.push_str(&format!(
+                        "   result: each {}, written to a buffer of {} elements, row after row\n",
+                        leaf_note(elem),
+                        shape.join(" by ")
+                    ));
+                }
                 Result_::None => {}
             }
             if args.is_empty() {
                 args.push("void".into());
             }
             h.push_str("*/\n");
+            if let Result_::Array { dims, .. } = &p.result {
+                let up_name = p.c_name.to_ascii_uppercase();
+                if dims.len() == 1 {
+                    h.push_str(&format!("#define {up_name}_RESULT_LENGTH {}\n", dims[0]));
+                } else {
+                    for (d, n) in dims.iter().enumerate() {
+                        h.push_str(&format!("#define {up_name}_RESULT_LENGTH_{} {n}\n", d + 1));
+                    }
+                }
+            }
             h.push_str(&format!(
                 "{prefix}__status {}({});\n\n",
                 p.c_name,
