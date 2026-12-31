@@ -16255,7 +16255,7 @@ owner's call. Recommended: (c) for the context as a whole, with (b) as
 well if programs need a per-arm fact.
 
 #### LN-2274: Fuzz seed 1793 isn't built natively (L0701, a view with steps as an argument)
-- Status: open
+- Status: open; fails the same way on main (e625fe1), so it predates this branch
 - Source: `LANE_FUZZ_SEEDS=2000 cargo test --release fuzz`, prover phase 3, part 2, 2026-12-30
 - Rules: related LN-980
 
@@ -16265,7 +16265,6 @@ of `x` is a view with steps of its own, which this parameter wasn't
 compiled to take" (L0701), so `random_programs_agree_on_every_engine`
 fails (every program that checks must build natively, LN-980). It
 reproduces alone (`LANE_FUZZ_START=1793 LANE_FUZZ_SEEDS=1`). The prover
-work on this branch changes no code a build makes (R110), so it is
-expected to fail on main too; see the status for the check against
-main. Proposed: compile the parameter to take a view with steps, or
+work on this branch changes no code a build makes (R110), and main
+(e625fe1) fails the same way on this seed. Proposed: compile the parameter to take a view with steps, or
 refuse the call when checking.
