@@ -674,7 +674,7 @@ fn a_run_stopped_inside_a_tree_counts_the_checks_before() {
         STOPS_IN_PLACE,
         &[],
         &["args", "callee", "list", "cond", "chain", "past_end"],
-        false,
+        true,
     );
     let failed = hits.checks.iter().filter(|h| h[1] > 0).count();
     assert_eq!(failed, 5, "{:?}", model.checks.len());
