@@ -679,3 +679,91 @@ fn a_run_stopped_inside_a_tree_counts_the_checks_before() {
     let failed = hits.checks.iter().filter(|h| h[1] > 0).count();
     assert_eq!(failed, 5, "{:?}", model.checks.len());
 }
+
+const CLOSED_PIPE: &str = "constant TIMES__COUNT_I := 200_000__count_i;
+procedure main(void) {
+    start loop_write if loop_write.restarts() < TIMES__COUNT_I {
+        write_output(\"a line of output\\n\");
+        restart loop_write;
+    } end loop_write;
+    write_error(\"finished\\n\");
+    return;
+} end main;
+";
+
+/// A failed write to standard output (LN-361) ends the executable with
+/// exit status 1, and it writes its counts first: the loop ran, and
+/// stopped part-way (with SIGPIPE ignored on Linux, as `lane run`'s
+/// tests run it; a process SIGPIPE ends writes none, L1456).
+#[test]
+fn a_failed_write_keeps_the_counts() {
+    let program = front(CLOSED_PIPE, &[]);
+    let (ir, model) = crate::ir::lower_covered(&program);
+    let dir = Dir::new("closed-pipe");
+    for target in [Target::WindowsX64, Target::LinuxX64] {
+        if target == Target::LinuxX64 && !wsl() {
+            continue;
+        }
+        let name = format!("pipe_{}", target.name());
+        let counts = dir.0.join(format!("{name}.counts"));
+        let spec = CoverSpec {
+            model: &model,
+            counts_path: match target {
+                Target::WindowsX64 => counts.display().to_string(),
+                Target::LinuxX64 => wsl_path(&counts),
+            },
+            object: false,
+        };
+        let start = crate::start::find(&program, "main")
+            .map(|f| (f.name.norm.clone(), crate::start::exit_codes(&program, f)));
+        let files = vec![(FILE.to_string(), CLOSED_PIPE.to_string())];
+        let built = codegen::build_covered(&ir, start, "main", files, target, &spec)
+            .unwrap_or_else(|d| panic!("{}", crate::diag::render_human(&d, FILE, CLOSED_PIPE)));
+        let layout = built.cover.expect("a covered build's layout");
+        let exe = dir.0.join(match target {
+            Target::WindowsX64 => format!("{name}.exe"),
+            Target::LinuxX64 => name.clone(),
+        });
+        std::fs::write(&exe, &built.exe).unwrap();
+        let (status, stderr) = match target {
+            Target::WindowsX64 => {
+                let mut child = std::process::Command::new(&exe)
+                    .stdout(std::process::Stdio::piped())
+                    .stderr(std::process::Stdio::piped())
+                    .spawn()
+                    .unwrap();
+                drop(child.stdout.take());
+                let out = child.wait_with_output().unwrap();
+                (
+                    out.status.code().unwrap_or(-1).to_string(),
+                    String::from_utf8(out.stderr).unwrap(),
+                )
+            }
+            Target::LinuxX64 => {
+                let out = std::process::Command::new("wsl.exe")
+                    .arg("--cd")
+                    .arg(&dir.0)
+                    .args([
+                        "-e",
+                        "bash",
+                        "-c",
+                        &format!("trap '' PIPE; ./{name} 2>&1 | true; echo ${{PIPESTATUS[0]}}"),
+                    ])
+                    .output()
+                    .unwrap();
+                (
+                    String::from_utf8(out.stdout).unwrap().trim().to_string(),
+                    String::new(),
+                )
+            }
+        };
+        assert_eq!((status.as_str(), stderr.as_str()), ("1", ""), "{name}");
+        let bytes = std::fs::read(&counts).unwrap_or_else(|e| panic!("{name}: no counts: {e}"));
+        let hits = layout.hits(&model, &bytes).unwrap().hits;
+        // The loop's statement ran, but not every time, and the program
+        // never reached its last write.
+        let ran: Vec<u64> = hits.statements.clone();
+        assert!(ran.iter().any(|&n| n > 1 && n < 200_000), "{name}: {ran:?}");
+        assert!(ran.contains(&0), "{name}: {ran:?}");
+    }
+}
