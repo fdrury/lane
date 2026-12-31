@@ -865,7 +865,9 @@ procedure fed(raw__rpm_i_shared range 0 .. 9_000__rpm_i,
   (LN-1301).
 - `lane timing sensor.lane` gives each function's WCET in cycles, each step's against its
   budget (L0874), and each task's response time against its deadline (L0873). A `target`
-  block gives the core: `cycles_per__microseconds: 100,`, `cost_div: 40,` (LN-510).
+  block gives the core: `cycles_per__microseconds: 100,`, `cost_div: 40,` (LN-510), and
+  may hold a function to a time on it, `budget_filtered__rpm_i: 50__microseconds_i,`
+  (L1436 if its WCET is longer, LN-1315).
   `lane check` reports a step with no WCET bound (L0875), and `lane build --checks none`
   refuses all three (LN-1310).
 

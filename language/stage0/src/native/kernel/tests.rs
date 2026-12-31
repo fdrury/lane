@@ -609,11 +609,16 @@ fn build_real_time(l: &Loaded, entry: &str, target: Target) -> Result<Vec<u8>, D
 
 /// Real-time mode (LN-2248): each instant waits for its time on the
 /// host's clock, so a job never starts before its release, and the run
-/// takes at least as long as the scenario's time; a job that takes
-/// longer than its budget on the host is written as a fault, its results
-/// kept. Everything else is written as the VM writes it.
+/// takes at least as long as the scenario's time. A job that takes
+/// longer than its budget on the host is stopped at its end, exactly as
+/// the VM stops a job the scenario overruns (LN-508, LN-2352): its task
+/// keeps its old state, nothing it published is seen, its fault is
+/// reported at its release plus its budget, and the health step is told.
+/// So the real-time run of `scenario` writes what the VM writes for
+/// `stopped`, which overruns the same three jobs, but for how long each
+/// ran on the host.
 #[test]
-fn real_time_mode_paces_the_instants_and_measures_the_jobs() {
+fn real_time_mode_paces_the_instants_and_stops_a_job_past_its_budget() {
     let bakery = "program sys {
     clock: release_microseconds,
 }
@@ -639,11 +644,21 @@ task pacer {
 
 task worker {
     program: sys,
-    step: worked,
+    step: worked__count_i,
+    initial: 0,
     every: 40__milliseconds_i,
     offset: 10__milliseconds_i,
     deadline: 40__milliseconds_i,
     budget: 1__microseconds_i,
+}
+
+health monitor {
+    program: sys,
+    step: told,
+    capacity: 4,
+    separation: 5__milliseconds_i,
+    deadline: 5__milliseconds_i,
+    budget: 5__milliseconds_i,
 }
 ";
     let source = "constant MOST__COUNT_I := 1_000__count_i;
@@ -662,16 +677,25 @@ procedure paced__count_i(old__count_i range 0 .. 1_000__count_i,
     return minimum(old__count_i + 1__count_i, MOST__COUNT_I);
 } end paced__count_i;
 
-procedure worked(total__count_i_shared range 0 .. 1_000__count_i) {
+procedure worked__count_i(old__count_i range 0 .. 1_000__count_i,
+        total__count_i_shared range 0 .. 1_000__count_i) range 0 .. 1_000__count_i {
+    constant RELEASED__RELEASE_MICROSECONDS_I := release_time();
     variable sum__count_i range 0 .. 1_000__count_i := 0;
     start loop_sum if loop_sum.restarts() < ROUNDS__COUNT_I {
         constant K__COUNT_I := 1__count_i + loop_sum.restarts();
         sum__count_i := (sum__count_i + K__COUNT_I) mod 1_000__count_i;
         restart loop_sum;
     } end loop_sum;
+    write_output(\"{RELEASED__RELEASE_MICROSECONDS_I}: worker job {old__count_i}\\n\");
     publish(total__count_i_shared, sum__count_i);
+    return minimum(old__count_i + 1__count_i, MOST__COUNT_I);
+} end worked__count_i;
+
+procedure told(fault__task_fault) {
+    constant AT__RELEASE_MICROSECONDS_I := fault__task_fault.at__release_microseconds_i;
+    write_output(\"{AT__RELEASE_MICROSECONDS_I}: the health step is told\\n\");
     return;
-} end worked;
+} end told;
 ";
     let test = "constant END__RELEASE_MICROSECONDS_I := 100_000__release_microseconds_i;
 
@@ -680,11 +704,35 @@ procedure scenario(total__count_i_shared range 0 .. 1_000__count_i) {
     run_until(END__RELEASE_MICROSECONDS_I);
     return;
 } end scenario;
+
+procedure stopped(total__count_i_shared range 0 .. 1_000__count_i) {
+    watch(total__count_i_shared);
+    overrun(WORKER__TASK_PART);
+    overrun(WORKER__TASK_PART);
+    overrun(WORKER__TASK_PART);
+    run_until(END__RELEASE_MICROSECONDS_I);
+    return;
+} end stopped;
 ";
     let l = project("real-time", bakery, RECIPE, source, test);
     let vm = on_vm(&l, "scenario");
     assert!(vm.error.is_none(), "{:?}", vm.error);
     assert!(vm.stdout.contains("80000: job 4 sees "), "{}", vm.stdout);
+    assert!(vm.stdout.contains("90000: worker job 2"), "{}", vm.stdout);
+    let vm = on_vm(&l, "stopped");
+    assert!(vm.error.is_none(), "{:?}", vm.error);
+    assert!(vm.stdout.contains("90000: worker job 0"), "{}", vm.stdout);
+    assert!(
+        !vm.stdout.contains("total__count_i_shared := "),
+        "{}",
+        vm.stdout
+    );
+    assert_eq!(
+        vm.stdout.matches("the health step is told").count(),
+        3,
+        "{}",
+        vm.stdout
+    );
     for target in [Target::host(), Target::LinuxX64] {
         if target == Target::LinuxX64 && Target::host() == Target::LinuxX64 {
             continue;
@@ -700,26 +748,92 @@ procedure scenario(total__count_i_shared range 0 .. 1_000__count_i) {
             "{target:?}: {took:?}"
         );
         assert_eq!(native.error, None, "{target:?}: {}", native.stdout);
-        assert!(
-            !native.stdout.contains("before its release"),
-            "{}",
-            native.stdout
-        );
-        // The worker's every job is measured past its 1 microsecond.
+        // The worker's every job is measured past its 1 microsecond and
+        // stopped; written as the VM writes a stopped job, with its time.
         let measured = native
             .stdout
             .lines()
-            .filter(|l| l.contains("ns on the host, past its budget of 1 microseconds"))
+            .filter(|l| l.contains(" ns on the host against 1 microseconds"))
             .count();
         assert_eq!(measured, 3, "{target:?}: {}", native.stdout);
-        let others: Vec<&str> = native
+        let lines: Vec<String> = native
             .stdout
             .lines()
-            .filter(|l| !l.contains("on the host"))
+            .map(|l| match (l.find(", after "), l.find(" microseconds (")) {
+                (Some(a), Some(b)) if a < b => {
+                    format!("{}{}", &l[..a], &l[b + " microseconds".len()..])
+                }
+                _ => l.to_string(),
+            })
             .collect();
         let expected: Vec<&str> = vm.stdout.lines().collect();
-        assert_eq!(others, expected, "{target:?}");
+        assert_eq!(lines, expected, "{target:?}");
     }
+}
+
+/// The health step stopped at its budget (LN-2355): its own overrun is
+/// written, never told to it, so it runs once for the worker's fault and
+/// not again for its own; natively as on the VM.
+#[test]
+fn the_health_step_is_not_told_of_its_own_overrun() {
+    let bakery = "program sys {
+    clock: release_microseconds,
+}
+
+program test {
+    tests: sys,
+    main: scenario,
+}
+
+task worker {
+    program: sys,
+    step: worked,
+    every: 10__milliseconds_i,
+    deadline: 10__milliseconds_i,
+    budget: 1__milliseconds_i,
+}
+
+health monitor {
+    program: sys,
+    step: told,
+    capacity: 4,
+    separation: 1__milliseconds_i,
+    deadline: 1__milliseconds_i,
+    budget: 1__milliseconds_i,
+}
+";
+    let source = "procedure worked(void) {
+    constant RELEASED__RELEASE_MICROSECONDS_I := release_time();
+    write_output(\"{RELEASED__RELEASE_MICROSECONDS_I}: worker\\n\");
+    return;
+} end worked;
+
+procedure told(fault__task_fault) {
+    constant AT__RELEASE_MICROSECONDS_I := fault__task_fault.at__release_microseconds_i;
+    write_output(\"{AT__RELEASE_MICROSECONDS_I}: the health step is told\\n\");
+    return;
+} end told;
+";
+    let test = "constant END__RELEASE_MICROSECONDS_I := 30_000__release_microseconds_i;
+
+procedure scenario(void) {
+    overrun(WORKER__TASK_PART);
+    overrun(MONITOR__TASK_PART);
+    run_until(END__RELEASE_MICROSECONDS_I);
+    return;
+} end scenario;
+";
+    let l = project("health-overrun", bakery, RECIPE, source, test);
+    let out = agree(&l, "scenario");
+    assert_eq!(out.matches("the health step is told").count(), 1, "{out}");
+    assert!(
+        out.contains("fault: `monitor` overran its budget and was stopped"),
+        "{out}"
+    );
+    assert!(
+        out.contains("fault: `worker` overran its budget and was stopped"),
+        "{out}"
+    );
 }
 
 /// A time table of partitions (LN-505, LN-2249): `control` runs in the
